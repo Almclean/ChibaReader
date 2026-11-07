@@ -1,6 +1,6 @@
-# EReader — Product Requirements (working title)
+# ChibaReader — Product Requirements
 
-> Status: draft v0.1 · Owner: Alistair McLean · Name TBD (repo is a codename)
+> Status: draft v0.1 · Owner: Alistair McLean · Name: ChibaReader (after Chiba City, _Neuromancer_)
 
 ## 1. Vision
 
@@ -147,7 +147,7 @@ mixed with warm, archival reading surfaces.
 
 ### 5.2 Corpus testing
 
-- **Private corpus**: the owner's large EPUB library, referenced by `EREADER_CORPUS` env var. **Never committed.**
+- **Private corpus**: the owner's large EPUB library, referenced by `CHIBA_CORPUS` env var. **Never committed.**
   Results stored locally (`test-results/`, git-ignored); only anonymised aggregate metrics may be shared.
 - **Public corpus** (committed or fetched in CI): Standard Ebooks / Project Gutenberg samples + W3C/EPUB test suite
   files, covering RTL, vertical CJK, fixed layout, MathML, SVG, embedded fonts, huge chapters, malformed files.
@@ -182,7 +182,6 @@ mixed with warm, archival reading surfaces.
 
 ## 7. Open questions
 
-- Product name.
 - License (closed / MIT / GPL?).
 - Sync conflict model for highlights.
 - Which AI providers to support first.

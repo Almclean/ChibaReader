@@ -2,7 +2,7 @@
   // Temporary M0 shell: proves reader-core renders inside the Tauri WebView.
   // Real open flow (#13), library (#35) and theming (#24) replace this.
   import { onMount } from "svelte";
-  import { Reader, type BookInfo, type ReaderLocation } from "@ereader/reader-core";
+  import { Reader, type BookInfo, type ReaderLocation } from "@chibareader/reader-core";
 
   let container: HTMLDivElement;
   let reader: Reader | null = null;
@@ -37,7 +37,7 @@
 
 <main>
   <header>
-    <span class="brand">EReader</span>
+    <span class="brand">ChibaReader</span>
     <label class="open">
       Open EPUB
       <input type="file" accept=".epub,application/epub+zip" onchange={openFile} />

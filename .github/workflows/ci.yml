@@ -78,6 +78,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
-          name: ereader-windows-debug
-          path: src-tauri/target/debug/ereader.exe
+          name: chibareader-windows-debug
+          path: src-tauri/target/debug/chibareader.exe
           retention-days: 14
