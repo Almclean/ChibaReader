@@ -44,6 +44,10 @@ interface FixtureSpec {
   chapters: number;
   paragraphs: number;
   seed: number;
+  /** EPUB 2 package with NCX navigation instead of an EPUB 3 nav document. */
+  epub2?: boolean;
+  /** Extra markup inserted into chapter 1 (used to provoke layout failures). */
+  extra?: string;
 }
 
 const makeEpub = (spec: FixtureSpec): Uint8Array => {
@@ -57,6 +61,7 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
       `<p>A note follows<a epub:type="noteref" href="#fn${n}" id="ref${n}">${n}</a>.</p>`,
       `<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120" width="400" height="120"><rect width="400" height="120" fill="#0b1020"/><text x="20" y="70" fill="#5ce1e6" font-size="32">Figure ${n}</text></svg></figure>`,
     );
+    if (n === 1 && spec.extra) paras.splice(4, 0, spec.extra);
     paras.push(`<aside epub:type="footnote" id="fn${n}"><p>Footnote ${n}.</p></aside>`);
     return {
       id: `ch${n}`,
@@ -70,20 +75,36 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
     .map((c) => `<li><a href="${c.href.replace("text/", "")}">${c.title}</a></li>`)
     .join("")}</ol></nav>`;
 
+  const ncx = `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <head><meta name="dtb:uid" content="urn:chibareader:fixture:${spec.name}"/></head>
+  <docTitle><text>${spec.title}</text></docTitle>
+  <navMap>${chapters
+    .map(
+      (c, i) =>
+        `<navPoint id="np${i + 1}" playOrder="${i + 1}"><navLabel><text>${c.title}</text></navLabel><content src="${c.href}"/></navPoint>`,
+    )
+    .join("")}</navMap>
+</ncx>`;
+
+  const navItem = spec.epub2
+    ? `<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>`
+    : `<item id="nav" href="text/nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>`;
+  const svgProp = spec.epub2 ? "" : ` properties="svg"`;
   const opf = `<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${spec.lang}">
+<package xmlns="http://www.idpf.org/2007/opf" version="${spec.epub2 ? "2.0" : "3.0"}" unique-identifier="uid" xml:lang="${spec.lang}">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:identifier id="uid">urn:chibareader:fixture:${spec.name}</dc:identifier>
     <dc:title>${spec.title}</dc:title>
     <dc:creator>ChibaReader Fixtures</dc:creator>
     <dc:language>${spec.lang}</dc:language>
-    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
+    ${spec.epub2 ? "" : `<meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>`}
   </metadata>
   <manifest>
-    <item id="nav" href="text/nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-    ${chapters.map((c) => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml" properties="svg"/>`).join("\n    ")}
+    ${navItem}
+    ${chapters.map((c) => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"${svgProp}/>`).join("\n    ")}
   </manifest>
-  <spine page-progression-direction="${spec.dir}">
+  <spine page-progression-direction="${spec.dir}"${spec.epub2 ? ` toc="ncx"` : ""}>
     ${chapters.map((c) => `<itemref idref="${c.id}"/>`).join("\n    ")}
   </spine>
 </package>`;
@@ -95,8 +116,9 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
   <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>`),
     "OEBPS/content.opf": strToU8(opf),
-    "OEBPS/text/nav.xhtml": strToU8(xhtml("Contents", nav, spec.lang, spec.dir)),
   };
+  if (spec.epub2) files["OEBPS/toc.ncx"] = strToU8(ncx);
+  else files["OEBPS/text/nav.xhtml"] = strToU8(xhtml("Contents", nav, spec.lang, spec.dir));
   for (const c of chapters) files[`OEBPS/${c.href}`] = strToU8(xhtml(c.title, c.body, spec.lang, spec.dir));
   // Fixed mtime keeps output byte-identical between runs.
   return zipSync(files, { mtime: new Date("2026-01-01T00:00:00Z") });
@@ -105,6 +127,30 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
 export const fixtures: FixtureSpec[] = [
   { name: "basic", title: "The Quiet Archive", lang: "en", dir: "ltr", chapters: 3, paragraphs: 40, seed: 1 },
   { name: "long-chapter", title: "One Long Corridor", lang: "en", dir: "ltr", chapters: 1, paragraphs: 600, seed: 2 },
+  {
+    name: "epub2-ncx",
+    title: "Old Map Room",
+    lang: "en",
+    dir: "ltr",
+    chapters: 3,
+    paragraphs: 20,
+    seed: 3,
+    epub2: true,
+  },
+  { name: "rtl", title: "Mirror Stacks", lang: "ar", dir: "rtl", chapters: 2, paragraphs: 20, seed: 4 },
+  {
+    name: "overflow",
+    title: "Things That Do Not Fit",
+    lang: "en",
+    dir: "ltr",
+    chapters: 1,
+    paragraphs: 10,
+    seed: 5,
+    // Must trip the layout invariants: a table wider than any column (both engines) and an
+    // overflow:hidden box taller than any page (clipped in Chromium; WebKit fragments it instead).
+    extra: `<div style="overflow: hidden; height: 4000px; border-left: 4px solid #ff2e88">tall block</div>
+<table style="width: 3000px; table-layout: fixed"><tr><td>wide</td><td>table</td></tr></table>`,
+  },
 ];
 
 mkdirSync(outDir, { recursive: true });
@@ -112,3 +158,8 @@ for (const spec of fixtures) {
   writeFileSync(`${outDir}${spec.name}.epub`, makeEpub(spec));
   console.log(`fixture: ${spec.name}.epub`);
 }
+
+// Truncated zip: must fail gracefully, never hang or crash the harness.
+const basic = makeEpub(fixtures[0]);
+writeFileSync(`${outDir}malformed.epub`, basic.slice(0, Math.floor(basic.length * 0.6)));
+console.log("fixture: malformed.epub");
