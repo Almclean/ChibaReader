@@ -1,0 +1,53 @@
+// CSS injected into book documents. Kept deliberately small for M0; the full
+// typography panel (#18) and theme tokens (#24) build on this.
+
+export interface Typography {
+  fontFamily: string;
+  /** Root font size in px. */
+  fontSize: number;
+  lineHeight: number;
+  justify: boolean;
+  hyphenate: boolean;
+  /** Override publisher font/colour choices. */
+  overridePublisher: boolean;
+  ink: string;
+  page: string;
+}
+
+export const defaultTypography: Typography = {
+  fontFamily: "Georgia, 'Times New Roman', serif",
+  fontSize: 18,
+  lineHeight: 1.5,
+  justify: true,
+  hyphenate: true,
+  overridePublisher: false,
+  ink: "#1a1a1a",
+  page: "#fbf8f1",
+};
+
+export const buildBookCss = (t: Typography): string => {
+  const important = t.overridePublisher ? " !important" : "";
+  return `
+@namespace epub "http://www.idpf.org/2007/ops";
+html {
+  color-scheme: light dark;
+  font-size: ${t.fontSize}px;
+  color: ${t.ink};
+  background: ${t.page};
+}
+body {
+  line-height: ${t.lineHeight}${important};
+  font-family: ${t.fontFamily}${important};
+}
+p, li, blockquote, dd {
+  text-align: ${t.justify ? "justify" : "start"}${important};
+  -webkit-hyphens: ${t.hyphenate ? "auto" : "manual"};
+  hyphens: ${t.hyphenate ? "auto" : "manual"};
+  widows: 2;
+  orphans: 2;
+}
+img, svg, video { max-width: 100%; height: auto; }
+pre { white-space: pre-wrap !important; }
+aside[epub|type~="footnote"], aside[epub|type~="endnote"] { display: none; }
+`;
+};
