@@ -131,7 +131,11 @@ if (worst.length) {
         const url = `/books/${corpus}/${row.key.split("/").map(encodeURIComponent).join("/")}`;
         await Promise.race([
           page.evaluate(
-            ([u, start]) => window.harness.open(u, { layout: { animated: false }, startAt: start ?? undefined }),
+            // Open at the problem section, then jump to its first offending element.
+            ([u, start]) =>
+              window.harness
+                .open(u, { layout: { animated: false }, startAt: start ?? undefined })
+                .then(() => window.harness.revealOffender()),
             [url, target(rec) ?? null] as const,
           ),
           new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 60_000)),
