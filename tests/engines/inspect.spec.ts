@@ -1,0 +1,48 @@
+// Keeps the corpus invariants (#8) honest: clean fixtures pass, broken ones are caught.
+import { expect, test, type Page } from "@playwright/test";
+import type {} from "../../packages/reader-core/harness/main";
+
+const inspect = (page: Page, url: string) => page.evaluate((u) => window.harness.inspect(u), url);
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => !!window.harness);
+});
+
+for (const name of ["basic", "long-chapter", "epub2-ncx", "rtl"]) {
+  test(`clean fixture passes invariants: ${name}`, async ({ page }) => {
+    const report = await inspect(page, `/books/fixtures/${name}.epub`);
+    expect(report.sections.every((s) => !s.error)).toBe(true);
+    expect(report.sections.map((s) => s.samples).flat()).toEqual([]);
+    expect(report.sections.reduce((n, s) => n + s.brokenImages + s.fontErrors, 0)).toBe(0);
+    expect(report.cfi.every((c) => c.ok)).toBe(true);
+    expect(report.totalPages).toBeGreaterThan(0);
+    expect(report.errors).toEqual([]);
+  });
+}
+
+test("EPUB 2 NCX navigation is read", async ({ page }) => {
+  const info = await page.evaluate(() => window.harness.open("/books/fixtures/epub2-ncx.epub"));
+  expect(info.toc.map((t) => t.label)).toEqual(["Chapter 1", "Chapter 2", "Chapter 3"]);
+});
+
+test("oversized content is detected", async ({ page, browserName }) => {
+  const report = await inspect(page, "/books/fixtures/overflow.epub");
+  const [section] = report.sections;
+  expect(section.tooWide).toBeGreaterThan(0);
+  // Engine difference (#12): Chromium treats overflow:hidden boxes as unbreakable and clips
+  // them at the page edge; WebKit fragments them across columns, so nothing is lost.
+  if (browserName === "chromium") expect(section.clipped).toBeGreaterThan(0);
+  else expect(section.clipped).toBe(0);
+});
+
+test("malformed EPUB fails cleanly", async ({ page }) => {
+  const error = await page.evaluate(() =>
+    window.harness.inspect("/books/fixtures/malformed.epub").then(
+      () => null,
+      (e: Error) => e.message,
+    ),
+  );
+  expect(error).toBeTruthy();
+  await expect(page.evaluate(() => 1 + 1)).resolves.toBe(2);
+});
