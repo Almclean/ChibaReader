@@ -1,0 +1,29 @@
+# Rust / Tauri
+target/
+src-tauri/target/
+src-tauri/gen/
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# Testing
+test-results/
+playwright-report/
+blob-report/
+.corpus-cache/
+
+# Never commit books
+*.epub
+!tests/corpus/public/**/*.epub
+
+# Env / OS / editors
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
