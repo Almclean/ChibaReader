@@ -1,0 +1,179 @@
+//! Opening book files (#13). The frontend never reads the filesystem directly: it asks Rust
+//! to register a path, then loads the bytes through the `book://` protocol.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::Serialize;
+use tauri::http::{Request, Response, StatusCode, header};
+use tauri::{AppHandle, Manager, State, UriSchemeContext, UriSchemeResponder};
+
+pub const SCHEME: &str = "book";
+
+/// Books registered in this session, by id.
+#[derive(Default)]
+pub struct Books {
+    next_id: AtomicU64,
+    paths: Mutex<HashMap<String, PathBuf>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedBook {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    /// Path to request on the `book://` protocol (`<id>/<file name>`).
+    pub protocol_path: String,
+}
+
+const ZIP_MAGIC: [u8; 4] = *b"PK\x03\x04";
+
+fn looks_like_zip(path: &PathBuf) -> std::io::Result<bool> {
+    let mut magic = [0u8; 4];
+    let read = File::open(path)?.read(&mut magic)?;
+    Ok(read == 4 && magic == ZIP_MAGIC)
+}
+
+/// Register a book file chosen by the user (dialog, drop or command line).
+#[tauri::command]
+pub fn open_book(path: String, books: State<'_, Books>) -> Result<OpenedBook, String> {
+    let path = PathBuf::from(path);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "book.epub".into());
+    let meta = std::fs::metadata(&path).map_err(|e| format!("Could not open “{name}”: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("“{name}” is not a file."));
+    }
+    match looks_like_zip(&path) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Err(format!(
+                "“{name}” is not an EPUB (it is not a zip archive)."
+            ));
+        }
+        Err(e) => return Err(format!("Could not read “{name}”: {e}")),
+    }
+    let id = books.next_id.fetch_add(1, Ordering::Relaxed).to_string();
+    books.paths.lock().unwrap().insert(id.clone(), path);
+    Ok(OpenedBook {
+        protocol_path: format!("{id}/{name}"),
+        id,
+        name,
+        size: meta.len(),
+    })
+}
+
+/// The first `.epub` argument the app was launched with (file association, CLI, E2E tests).
+#[tauri::command]
+pub fn initial_book() -> Option<String> {
+    first_epub_arg(std::env::args().skip(1))
+}
+
+fn first_epub_arg(args: impl IntoIterator<Item = String>) -> Option<String> {
+    args.into_iter()
+        .find(|a| !a.starts_with('-') && a.to_lowercase().ends_with(".epub"))
+}
+
+fn respond(status: StatusCode, body: Vec<u8>, content_type: &str) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, content_type)
+        // The webview origin differs from the protocol origin (http://book.localhost on Windows).
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(body)
+        .unwrap()
+}
+
+fn not_found() -> Response<Vec<u8>> {
+    respond(StatusCode::NOT_FOUND, Vec::new(), "text/plain")
+}
+
+/// Extract the book id from `/<id>/<name>` (or the encoded `/<id>%2F<name>` form).
+fn book_id(uri_path: &str) -> Option<String> {
+    let decoded = percent_decode(uri_path.trim_start_matches('/'));
+    decoded
+        .split('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok();
+            if let Some(b) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `book://` protocol handler: serves the registered file's bytes off the UI thread.
+pub fn handle_protocol<R: tauri::Runtime>(
+    ctx: UriSchemeContext<'_, R>,
+    request: Request<Vec<u8>>,
+    responder: UriSchemeResponder,
+) {
+    let app: AppHandle<R> = ctx.app_handle().clone();
+    let path = request.uri().path().to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = book_id(&path)
+            .and_then(|id| app.state::<Books>().paths.lock().unwrap().get(&id).cloned());
+        let response = match file.map(std::fs::read) {
+            Some(Ok(bytes)) => respond(StatusCode::OK, bytes, "application/epub+zip"),
+            Some(Err(_)) | None => not_found(),
+        };
+        responder.respond(response);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn book_id_from_plain_and_encoded_paths() {
+        assert_eq!(book_id("/3/Moby Dick.epub").as_deref(), Some("3"));
+        assert_eq!(book_id("/3%2FMoby%20Dick.epub").as_deref(), Some("3"));
+        assert_eq!(book_id("/"), None);
+    }
+
+    #[test]
+    fn first_epub_arg_skips_flags_and_other_files() {
+        let args = [
+            "--flag",
+            "notes.txt",
+            r"C:\Books\Moby Dick.EPUB",
+            "other.epub",
+        ]
+        .map(String::from);
+        assert_eq!(
+            first_epub_arg(args).as_deref(),
+            Some(r"C:\Books\Moby Dick.EPUB")
+        );
+        assert_eq!(first_epub_arg(["--x.epub".to_string()]), None);
+    }
+
+    #[test]
+    fn percent_decode_handles_trailing_percent() {
+        assert_eq!(percent_decode("a%20b"), "a b");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("x%2"), "x%2");
+    }
+}

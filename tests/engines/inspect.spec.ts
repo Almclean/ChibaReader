@@ -36,6 +36,14 @@ test("oversized content is detected", async ({ page, browserName }) => {
   else expect(section.clipped).toBe(0);
 });
 
+test("book scripts are blocked by CSP", async ({ page }) => {
+  const report = await inspect(page, "/books/fixtures/scripted.epub");
+  expect(report.sections[0].blockedScripts).toBeGreaterThan(0);
+  expect(
+    await page.evaluate(() => (window as unknown as { __bookScriptRan?: boolean }).__bookScriptRan),
+  ).toBeUndefined();
+});
+
 test("malformed EPUB fails cleanly", async ({ page }) => {
   const error = await page.evaluate(() =>
     window.harness.inspect("/books/fixtures/malformed.epub").then(
