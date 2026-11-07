@@ -151,6 +151,18 @@ export const fixtures: FixtureSpec[] = [
     extra: `<div style="overflow: hidden; height: 4000px; border-left: 4px solid #ff2e88">tall block</div>
 <table style="width: 3000px; table-layout: fixed"><tr><td>wide</td><td>table</td></tr></table>`,
   },
+  {
+    name: "scripted",
+    title: "Do Not Run",
+    lang: "en",
+    dir: "ltr",
+    chapters: 1,
+    paragraphs: 10,
+    seed: 6,
+    // Book scripts must never execute (CSP); if either runs, it flags the parent window.
+    extra: `<script>parent.__bookScriptRan = true;</script>
+<img src="missing.png" alt="" onerror="parent.__bookScriptRan = true"/>`,
+  },
 ];
 
 mkdirSync(outDir, { recursive: true });
