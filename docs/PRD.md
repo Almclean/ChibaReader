@@ -1,6 +1,6 @@
-# EReader — Product Requirements (working title)
+# ChibaReader — Product Requirements
 
-> Status: draft v0.1 · Owner: Alistair McLean · Name TBD (repo is a codename)
+> Status: draft v0.1 · Owner: Alistair McLean · Name: ChibaReader (after Chiba City, _Neuromancer_)
 
 ## 1. Vision
 
@@ -8,10 +8,11 @@ A Windows-first, cross-platform EPUB reader built for **long reading sessions on
 futuristic archive — a vast, quiet, softly glowing library — while the page itself stays calm, typographically
 excellent and easy on the eyes for hours.
 
-**Design principle:** *neon in the chrome, calm on the page.* Glow, holographic effects and saturated accents live
+**Design principle:** _neon in the chrome, calm on the page._ Glow, holographic effects and saturated accents live
 in the library, HUD and controls. Body text always uses low-glare, comfortable contrast.
 
 ### Goals
+
 - Best-in-class typography and pagination for reflowable EPUB 2/3.
 - Distinctive "Neon Archive" visual identity with multiple colour combinations and a custom theme editor.
 - Instant feel: open a book in < 500 ms (warm), page turns at 60 fps.
@@ -20,22 +21,24 @@ in the library, HUD and controls. Body text always uses low-glare, comfortable c
 - Local-first. No account required. Optional sync and optional AI.
 
 ### Non-goals
+
 - DRM'd books (DRM-free EPUB only).
 - PDF / comics in v1 (CBZ and fixed-layout EPUB may come later).
 - A book store.
 
 ## 2. Platform & stack
 
-| Layer | Choice | Notes |
-|---|---|---|
-| Shell | **Tauri 2** (Rust) | System WebView: WebView2 (Windows), WKWebView (macOS), WebKitGTK (Linux). Mobile later. |
-| Renderer | **foliate-js** (MIT) | Pagination, EPUB CFI, search, TTS hooks, footnotes, fixed-layout. Vendored/pinned. |
-| UI | **Svelte 5 + TypeScript + Vite** | Small, fast, fine-grained reactivity; good for animation-heavy chrome. |
-| Backend | Rust: `sqlx` (SQLite), `tantivy` (full-text), `image`, `zip`, `quick-xml` | Library indexing, covers, metadata, search off the UI thread. |
-| Windows polish | `window-vibrancy` | Mica / Acrylic backdrops on Windows 11. |
-| Package mgr | npm | (pnpm optional later) |
+| Layer          | Choice                                                                    | Notes                                                                                   |
+| -------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Shell          | **Tauri 2** (Rust)                                                        | System WebView: WebView2 (Windows), WKWebView (macOS), WebKitGTK (Linux). Mobile later. |
+| Renderer       | **foliate-js** (MIT)                                                      | Pagination, EPUB CFI, search, TTS hooks, footnotes, fixed-layout. Vendored/pinned.      |
+| UI             | **Svelte 5 + TypeScript + Vite**                                          | Small, fast, fine-grained reactivity; good for animation-heavy chrome.                  |
+| Backend        | Rust: `sqlx` (SQLite), `tantivy` (full-text), `image`, `zip`, `quick-xml` | Library indexing, covers, metadata, search off the UI thread.                           |
+| Windows polish | `window-vibrancy`                                                         | Mica / Acrylic backdrops on Windows 11.                                                 |
+| Package mgr    | npm                                                                       | (pnpm optional later)                                                                   |
 
 ### Engine reality check
+
 - Windows renders with **Chromium**; macOS/Linux with **WebKit** (different builds per OS). CSS multi-column
   pagination, hyphenation, font metrics and `column-fill` differ between them.
 - Therefore the reader core must be **engine-agnostic web code** that runs both inside Tauri and in a plain browser
@@ -47,6 +50,7 @@ A futuristic library: towering shelves receding into darkness, holographic book 
 mixed with warm, archival reading surfaces.
 
 ### Theme system
+
 - Themes are **token sets** (JSON): surface, page, ink, muted ink, accent A, accent B, glow, selection, highlight
   palette, grain, motion intensity.
 - Every theme has two independent parts: **Chrome palette** (UI, may be neon) and **Page palette** (reading surface,
@@ -54,17 +58,19 @@ mixed with warm, archival reading surfaces.
 - User can mix any chrome palette with any page palette, and create/save custom themes.
 
 ### Launch palettes (colour combinations)
-| Name | Chrome | Page | Feel |
-|---|---|---|---|
-| **Archivist** | deep navy `#0B1020`, holo-cyan `#5CE1E6`, brass `#C9A227` | dark slate, warm parchment ink `#E6DFCC` | Ancient archive lit by holograms (flagship) |
-| **Neon Noir** | near-black `#0A0A0F`, magenta `#FF2E88`, cyan `#00F0FF` | charcoal `#16161D`, soft lilac-grey ink | Rain-slick cyberpunk city |
-| **Synth Dusk** | violet `#1A1027`, amber `#FFB347`, rose `#FF6AA2` | plum-grey, warm ink | Synthwave sunset |
-| **Ion Amber** | graphite `#121212`, amber `#FFB000` | graphite, amber-tinted ink | Old terminal, very low blue light |
-| **Phosphor** | black, green `#39FF88` accents | dark green-grey, soft green-white ink | Retro CRT (accents only — never green body text) |
-| **Crystal** (light) | ice `#EEF3F8`, electric blue `#2F6BFF`, violet | pale paper, ink `#1A2233` | Daylight holo-lab |
-| **Paper / Sepia / E-ink** | quiet neutrals | classic | Traditional fallbacks |
+
+| Name                      | Chrome                                                    | Page                                     | Feel                                             |
+| ------------------------- | --------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------ |
+| **Archivist**             | deep navy `#0B1020`, holo-cyan `#5CE1E6`, brass `#C9A227` | dark slate, warm parchment ink `#E6DFCC` | Ancient archive lit by holograms (flagship)      |
+| **Neon Noir**             | near-black `#0A0A0F`, magenta `#FF2E88`, cyan `#00F0FF`   | charcoal `#16161D`, soft lilac-grey ink  | Rain-slick cyberpunk city                        |
+| **Synth Dusk**            | violet `#1A1027`, amber `#FFB347`, rose `#FF6AA2`         | plum-grey, warm ink                      | Synthwave sunset                                 |
+| **Ion Amber**             | graphite `#121212`, amber `#FFB000`                       | graphite, amber-tinted ink               | Old terminal, very low blue light                |
+| **Phosphor**              | black, green `#39FF88` accents                            | dark green-grey, soft green-white ink    | Retro CRT (accents only — never green body text) |
+| **Crystal** (light)       | ice `#EEF3F8`, electric blue `#2F6BFF`, violet            | pale paper, ink `#1A2233`                | Daylight holo-lab                                |
+| **Paper / Sepia / E-ink** | quiet neutrals                                            | classic                                  | Traditional fallbacks                            |
 
 ### Signature effects (all respect `prefers-reduced-motion` and a "motion intensity" setting)
+
 - Library as **"The Stacks"**: perspective shelves with subtle parallax; covers rendered as holographic cards with
   a scanline shimmer and accent-coloured edge glow on hover.
 - **Cover-derived ambient tint**: dominant colour of the current book subtly tints the chrome glow.
@@ -76,6 +82,7 @@ mixed with warm, archival reading surfaces.
 ## 4. Feature requirements
 
 ### 4.1 Core reading (MVP)
+
 - Open EPUB 2/3 (file dialog, drag-drop, file association).
 - Paginated and scrolled modes; single page / two-page spread (auto by window aspect).
 - Position persistence (CFI) per book; resume exactly.
@@ -87,12 +94,14 @@ mixed with warm, archival reading surfaces.
 - Per-book settings memory.
 
 ### 4.2 Library
+
 - Folder watching + import; Calibre library import.
 - Cover grid ("The Stacks"), list view, series grouping, collections, smart shelves, progress rings.
 - Metadata editing; optional Open Library lookup.
 - Full-text search across library (tantivy).
 
 ### 4.3 Navigation & annotation
+
 - Footnote popovers (EPUB3 `noteref` + heuristics for EPUB2).
 - Image lightbox; in-book search with context snippets.
 - Dictionary / Wikipedia lookup on selection.
@@ -101,22 +110,26 @@ mixed with warm, archival reading surfaces.
 - Export to Markdown / Obsidian / Readwise; quote cards (themed image of a highlight).
 
 ### 4.4 Comfort & focus
+
 - Zero-chrome mode (auto-hide after ~2s idle).
 - Focus dimming of non-current paragraphs; reading ruler.
 - Time-of-day automatic theme switching; in-app warmth (blue-light) filter.
 - Break nudges (20-20-20), session timer.
 
 ### 4.5 Read-aloud
+
 - System TTS (Windows SAPI/OneCore; platform equivalents) with sentence highlighting.
 - Optional local neural TTS (Kokoro / Piper), downloaded on demand.
 - Seamless read ↔ listen handoff.
 
 ### 4.6 Sync & stats
+
 - Progress/highlights sync via a user-chosen folder (OneDrive/Dropbox/iCloud Drive).
 - KOReader sync-server (kosync) compatibility.
 - Reading stats: streaks, heatmap, WPM, books finished.
 
 ### 4.7 AI companion (opt-in, spoiler-safe)
+
 - "Previously on…" recap of text up to current position only.
 - Character / term lookup grounded in text before the current position.
 - Provider-agnostic; local model option; nothing sent without explicit opt-in.
@@ -124,6 +137,7 @@ mixed with warm, archival reading surfaces.
 ## 5. Quality & testing strategy
 
 ### 5.1 Layers
+
 1. **Unit** — Rust (`cargo test`) and TS (`vitest`).
 2. **Cross-engine layout harness** — the reader core is served as a plain web page and driven by **Playwright with
    `chromium` and `webkit` projects running in parallel on Windows**. Same test, two engines, side-by-side results.
@@ -132,7 +146,8 @@ mixed with warm, archival reading surfaces.
 4. **Visual regression** — per-engine screenshot baselines + Chromium↔WebKit divergence report.
 
 ### 5.2 Corpus testing
-- **Private corpus**: the owner's large EPUB library, referenced by `EREADER_CORPUS` env var. **Never committed.**
+
+- **Private corpus**: the owner's large EPUB library, referenced by `CHIBA_CORPUS` env var. **Never committed.**
   Results stored locally (`test-results/`, git-ignored); only anonymised aggregate metrics may be shared.
 - **Public corpus** (committed or fetched in CI): Standard Ebooks / Project Gutenberg samples + W3C/EPUB test suite
   files, covering RTL, vertical CJK, fixed layout, MathML, SVG, embedded fonts, huge chapters, malformed files.
@@ -147,25 +162,26 @@ mixed with warm, archival reading surfaces.
   libraries.
 
 ### 5.3 Performance budgets
+
 - Cold start < 1.5 s; warm open < 500 ms; page turn < 16 ms main-thread work; library of 10k books scrolls at 60 fps.
 
 ## 6. Milestones
 
-| # | Milestone | Outcome |
-|---|---|---|
-| M0 | Foundations & cross-engine harness | Repo, CI, Tauri+Svelte scaffold, Playwright Chromium+WebKit harness, corpus runner |
-| M1 | Core reader (MVP) | Open, paginate, typography, position memory, TOC |
-| M2 | Neon Archive design system | Token-based theme engine, launch palettes, effects, Mica |
-| M3 | Library — "The Stacks" | Import, covers, grid, search, Calibre |
-| M4 | Navigation & annotation | Footnotes, search, highlights, notes, export, time-left |
-| M5 | Comfort & focus | Zero-chrome, focus dimming, ruler, warmth, breaks |
-| M6 | Read-aloud | System + neural TTS with highlighting |
-| M7 | Sync & stats | Folder sync, kosync, stats |
-| M8 | AI companion | Spoiler-safe recap & lookup |
-| M9 | Ship it | Installers, signing, auto-update, file associations, macOS/Linux builds, mobile spike |
+| #   | Milestone                          | Outcome                                                                               |
+| --- | ---------------------------------- | ------------------------------------------------------------------------------------- |
+| M0  | Foundations & cross-engine harness | Repo, CI, Tauri+Svelte scaffold, Playwright Chromium+WebKit harness, corpus runner    |
+| M1  | Core reader (MVP)                  | Open, paginate, typography, position memory, TOC                                      |
+| M2  | Neon Archive design system         | Token-based theme engine, launch palettes, effects, Mica                              |
+| M3  | Library — "The Stacks"             | Import, covers, grid, search, Calibre                                                 |
+| M4  | Navigation & annotation            | Footnotes, search, highlights, notes, export, time-left                               |
+| M5  | Comfort & focus                    | Zero-chrome, focus dimming, ruler, warmth, breaks                                     |
+| M6  | Read-aloud                         | System + neural TTS with highlighting                                                 |
+| M7  | Sync & stats                       | Folder sync, kosync, stats                                                            |
+| M8  | AI companion                       | Spoiler-safe recap & lookup                                                           |
+| M9  | Ship it                            | Installers, signing, auto-update, file associations, macOS/Linux builds, mobile spike |
 
 ## 7. Open questions
-- Product name.
+
 - License (closed / MIT / GPL?).
 - Sync conflict model for highlights.
 - Which AI providers to support first.

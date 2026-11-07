@@ -1,0 +1,10 @@
+packages/reader-core/vendor/
+build/
+.svelte-kit/
+src-tauri/target/
+src-tauri/gen/
+playwright-report/
+test-results/
+tests/fixtures/generated/
+.corpus-cache/
+package-lock.json

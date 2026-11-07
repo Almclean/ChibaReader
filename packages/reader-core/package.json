@@ -1,0 +1,14 @@
+{
+  "name": "@chibareader/reader-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Engine-agnostic EPUB rendering core (wraps foliate-js). No Tauri dependencies.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "harness": "vite --config harness/vite.config.ts"
+  },
+  "license": "MIT"
+}
