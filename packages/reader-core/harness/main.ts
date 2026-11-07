@@ -1,0 +1,42 @@
+// Harness entry: exposes `window.harness` so Playwright can drive reader-core identically
+// in every engine. Open a book manually with `?book=/books/fixtures/basic.epub`.
+import { Reader, type LayoutOptions, type Typography } from "../src/index";
+
+const container = document.getElementById("reader")!;
+let reader: Reader | null = null;
+const errors: string[] = [];
+// Chromium reports benign ResizeObserver loop notices as errors; they are not book failures.
+const benign = /ResizeObserver loop/;
+addEventListener("error", (e) => {
+  if (!benign.test(String(e.message))) errors.push(String(e.message));
+});
+addEventListener("unhandledrejection", (e) => errors.push(String(e.reason)));
+
+const harness = {
+  errors,
+  get reader() {
+    return reader;
+  },
+  async open(
+    url: string,
+    opts: { layout?: Partial<LayoutOptions>; typography?: Partial<Typography>; startAt?: string | number } = {},
+  ) {
+    reader?.close();
+    container.replaceChildren();
+    reader = new Reader(container, opts.layout, opts.typography);
+    const relocated = new Promise((r) => reader!.addEventListener("relocate", r, { once: true }));
+    const info = await reader.open(url, opts.startAt);
+    await relocated;
+    return info;
+  },
+};
+
+declare global {
+  interface Window {
+    harness: typeof harness;
+  }
+}
+window.harness = harness;
+
+const book = new URLSearchParams(location.search).get("book");
+if (book) harness.open(book);

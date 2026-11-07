@@ -1,0 +1,60 @@
+// Type surface for the parts of foliate-js view.js used by reader-core.
+// Not part of upstream foliate-js; keeps the vendored JS out of type-checking.
+
+export interface FoliateTocItem {
+  label: string;
+  href: string;
+  subitems?: FoliateTocItem[];
+}
+
+export interface FoliateSection {
+  id: unknown;
+  size: number;
+  linear?: string;
+  cfi?: string;
+}
+
+export interface FoliateBook {
+  sections: FoliateSection[];
+  toc?: FoliateTocItem[];
+  dir?: string;
+  metadata?: Record<string, unknown>;
+  rendition?: { layout?: string; spread?: string };
+}
+
+export interface FoliateRelocateDetail {
+  fraction: number;
+  section?: { current: number; total: number };
+  location?: { current: number; next: number; total: number };
+  tocItem?: { label?: string; href?: string };
+  cfi: string;
+  range: Range;
+}
+
+export interface FoliatePaginator extends HTMLElement {
+  setStyles(styles: string | [string, string]): void;
+  getContents(): { index: number; doc: Document }[];
+  readonly page: number;
+  readonly pages: number;
+}
+
+export declare class View extends HTMLElement {
+  book: FoliateBook;
+  renderer: FoliatePaginator;
+  lastLocation: FoliateRelocateDetail | null;
+  isFixedLayout: boolean;
+  open(book: Blob | File | string | FoliateBook): Promise<void>;
+  close(): void;
+  init(opts: { lastLocation?: string | number; showTextStart?: boolean }): Promise<void>;
+  goTo(target: string | number): Promise<unknown>;
+  goToFraction(fraction: number): Promise<void>;
+  prev(distance?: number): Promise<void>;
+  next(distance?: number): Promise<void>;
+  goLeft(): Promise<void>;
+  goRight(): Promise<void>;
+}
+
+export declare const makeBook: (file: Blob | File | string) => Promise<FoliateBook>;
+export declare class ResponseError extends Error {}
+export declare class NotFoundError extends Error {}
+export declare class UnsupportedTypeError extends Error {}
