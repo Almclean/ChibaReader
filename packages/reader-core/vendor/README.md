@@ -1,0 +1,16 @@
+# Vendored dependencies
+
+## foliate-js
+
+- Upstream: https://github.com/johnfactotum/foliate-js (MIT, see `foliate-js/LICENSE`)
+- Pinned commit: see `foliate-js/.pinned-commit`
+- Removed from upstream: `pdf.js` + `vendor/pdfjs` (PDF out of scope, ~13 MB), demo reader (`reader.html`, `reader.js`, `ui/`),
+  tests, build config and CI files.
+- Added locally: `view.d.ts` (type surface used by reader-core) and a `pdf.js` stub that throws
+  `UnsupportedTypeError` (view.js lazily imports it). No other upstream files are modified.
+
+### Upgrading
+
+1. Download the new commit's tarball into a fresh directory.
+2. Replace the upstream files here, re-apply the removals above, keep `view.d.ts`.
+3. Update `.pinned-commit`, then run `npm run test:engines` and the corpus suite before merging.
