@@ -1,7 +1,7 @@
 // Downloads the Microsoft Edge WebDriver matching the installed WebView2 runtime into
 // .tools/msedgedriver/ (git-ignored). tauri-driver uses it to drive the real app on Windows.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,9 +14,27 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const dir = join(root, ".tools/msedgedriver");
 const exe = join(dir, "msedgedriver.exe");
 
-const key = "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
-const query = execFileSync("reg", ["query", key, "/v", "pv"], { encoding: "utf8" });
-const version = query.match(/pv\s+REG_SZ\s+([\d.]+)/)?.[1];
+// The evergreen runtime loads the newest version folder installed, which can differ from the
+// registry's update record (seen on GitHub runners), so prefer the folders.
+const parse = (v: string) => v.split(".").map(Number);
+const newer = (a: string, b: string) => {
+  const [x, y] = [parse(a), parse(b)];
+  for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+};
+const runtimeDirs = ["ProgramFiles(x86)", "ProgramFiles"]
+  .map((v) => process.env[v] && join(process.env[v]!, "Microsoft", "EdgeWebView", "Application"))
+  .filter((d): d is string => !!d && existsSync(d));
+const installed = runtimeDirs.flatMap((d) =>
+  readdirSync(d).filter((v) => /^\d+\.\d+\.\d+\.\d+$/.test(v) && existsSync(join(d, v, "msedgewebview2.exe"))),
+);
+const fromRegistry = () => {
+  const key = "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+  const query = execFileSync("reg", ["query", key, "/v", "pv"], { encoding: "utf8" });
+  return query.match(/pv\s+REG_SZ\s+([\d.]+)/)?.[1];
+};
+const version = installed.sort(newer).at(-1) ?? fromRegistry();
+console.log(`WebView2 runtimes installed: ${installed.join(", ") || "none found"}; using ${version}`);
 if (!version) throw new Error("WebView2 runtime version not found");
 
 const stamp = join(dir, "VERSION");
