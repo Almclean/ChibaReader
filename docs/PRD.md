@@ -56,18 +56,25 @@ mixed with warm, archival reading surfaces.
 - Every theme has two independent parts: **Chrome palette** (UI, may be neon) and **Page palette** (reading surface,
   always comfort-checked: contrast ratio within a target band, not max contrast).
 - User can mix any chrome palette with any page palette, and create/save custom themes.
+- **Comfort band:** page ink/background contrast must sit between **7:1 and 15:1**. Pure white on black (21:1) is
+  flagged as too harsh for long sessions.
+- **Approved mockups (#22):** [ChibaReader Mockups](https://claude.ai/artifact/DX8TKEfFbmqQ1HSw5Ua1Pd) (private
+  design canvas) are the M2 build spec: reader (dark, light, Neon Noir, focus mode), The Stacks, typography panel
+  and theme mixer. Design rationale: [design/inspiration.md](design/inspiration.md).
 
 ### Launch palettes (colour combinations)
 
-| Name                      | Chrome                                                    | Page                                     | Feel                                             |
-| ------------------------- | --------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------ |
-| **Archivist**             | deep navy `#0B1020`, holo-cyan `#5CE1E6`, brass `#C9A227` | dark slate, warm parchment ink `#E6DFCC` | Ancient archive lit by holograms (flagship)      |
-| **Neon Noir**             | near-black `#0A0A0F`, magenta `#FF2E88`, cyan `#00F0FF`   | charcoal `#16161D`, soft lilac-grey ink  | Rain-slick cyberpunk city                        |
-| **Synth Dusk**            | violet `#1A1027`, amber `#FFB347`, rose `#FF6AA2`         | plum-grey, warm ink                      | Synthwave sunset                                 |
-| **Ion Amber**             | graphite `#121212`, amber `#FFB000`                       | graphite, amber-tinted ink               | Old terminal, very low blue light                |
-| **Phosphor**              | black, green `#39FF88` accents                            | dark green-grey, soft green-white ink    | Retro CRT (accents only — never green body text) |
-| **Crystal** (light)       | ice `#EEF3F8`, electric blue `#2F6BFF`, violet            | pale paper, ink `#1A2233`                | Daylight holo-lab                                |
-| **Paper / Sepia / E-ink** | quiet neutrals                                            | classic                                  | Traditional fallbacks                            |
+| Name                     | Chrome                                                    | Page                                                   | Feel                                                 |
+| ------------------------ | --------------------------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------- |
+| **Archivist**            | deep navy `#0B1020`, holo-cyan `#5CE1E6`, brass `#C9A227` | navy `#11162A`, warm parchment ink `#E6DFCC` (≈13.5:1) | Ancient archive lit by holograms (flagship, default) |
+| **Neon Noir**            | near-black `#0A0A0F`, magenta `#FF2E88`, cyan `#00F0FF`   | charcoal `#16161D`, soft lilac-grey ink                | Rain-slick cyberpunk city                            |
+| **Synth Dusk**           | violet `#1A1027`, amber `#FFB347`, rose `#FF6AA2`         | plum-grey, warm ink                                    | Synthwave sunset                                     |
+| **Ion Amber**            | graphite `#121212`, amber `#FFB000`                       | graphite, amber-tinted ink                             | Old terminal, very low blue light                    |
+| **Phosphor**             | black, green `#39FF88` accents                            | dark green-grey, soft green-white ink                  | Retro CRT (accents only — never green body text)     |
+| **Vellum** (light)       | cream `#F3EFE5`, teal `#0E7C83`, brass `#9A7412`          | cream `#FBF8F1`, ink `#2A2722`                         | Archivist by daylight (default light theme)          |
+| **Paper** (light)        | warm grey `#F1EEE8`, rust `#B4532A`                       | `#F6F1E7`, ink `#2B2622`                               | Quiet, bookish                                       |
+| **Crystal** (light)      | ice `#EEF2F7`, electric blue `#2F6BFF`, violet            | `#F7F9FC`, ink `#243047`                               | Daylight holo-lab                                    |
+| **Sepia / E-ink** (page) | —                                                         | classic                                                | Traditional page palettes for any chrome             |
 
 ### Signature effects (all respect `prefers-reduced-motion` and a "motion intensity" setting)
 

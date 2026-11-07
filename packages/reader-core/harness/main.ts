@@ -1,6 +1,7 @@
 // Harness entry: exposes `window.harness` so Playwright can drive reader-core identically
 // in every engine. Open a book manually with `?book=/books/fixtures/basic.epub`.
 import { Reader, type LayoutOptions, type Typography } from "../src/index";
+import { inspectBook, type InspectOptions } from "./inspect";
 
 const container = document.getElementById("reader")!;
 let reader: Reader | null = null;
@@ -28,6 +29,12 @@ const harness = {
     const info = await reader.open(url, opts.startAt);
     await relocated;
     return info;
+  },
+  /** Run layout invariants over a whole book (#8). Replaces any open reader. */
+  inspect(url: string, opts?: InspectOptions) {
+    reader?.close();
+    reader = null;
+    return inspectBook(container, url, errors, opts);
   },
 };
 
