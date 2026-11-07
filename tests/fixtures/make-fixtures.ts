@@ -73,9 +73,9 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
   const opf = `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${spec.lang}">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="uid">urn:ereader:fixture:${spec.name}</dc:identifier>
+    <dc:identifier id="uid">urn:chibareader:fixture:${spec.name}</dc:identifier>
     <dc:title>${spec.title}</dc:title>
-    <dc:creator>EReader Fixtures</dc:creator>
+    <dc:creator>ChibaReader Fixtures</dc:creator>
     <dc:language>${spec.lang}</dc:language>
     <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
   </metadata>

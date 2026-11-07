@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
 test("opens a book and reads metadata and TOC", async ({ page }) => {
   const info = await open(page, "/books/fixtures/basic.epub");
   expect(info.title).toBe("The Quiet Archive");
-  expect(info.authors).toEqual(["EReader Fixtures"]);
+  expect(info.authors).toEqual(["ChibaReader Fixtures"]);
   expect(info.sectionCount).toBe(3);
   expect(info.toc.map((t) => t.label)).toEqual(["Chapter 1", "Chapter 2", "Chapter 3"]);
   expect(await page.evaluate(() => window.harness.errors)).toEqual([]);

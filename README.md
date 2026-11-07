@@ -1,4 +1,4 @@
-# EReader (working title)
+# ChibaReader
 
 A Windows-first, cross-platform EPUB reader for long reading sessions — with a futuristic "Neon Archive" look.
 
@@ -33,4 +33,4 @@ npm run check            # svelte-check / TypeScript
 npm run lint:rust        # rustfmt + clippy
 ```
 
-Books under `$EREADER_CORPUS` are served by the harness at `/books/private/…` for local corpus runs. They are never committed.
+Books under `$CHIBA_CORPUS` are served by the harness at `/books/private/…` for local corpus runs. They are never committed.

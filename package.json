@@ -1,5 +1,5 @@
 {
-  "name": "ereader",
+  "name": "chibareader",
   "version": "0.1.0",
   "description": "Windows-first cross-platform EPUB reader",
   "type": "module",
@@ -12,7 +12,7 @@
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "tauri": "tauri",
     "fixtures": "node tests/fixtures/make-fixtures.ts",
-    "harness": "npm run harness -w @ereader/reader-core",
+    "harness": "npm run harness -w @chibareader/reader-core",
     "test:engines": "playwright test",
     "test:engines:ui": "playwright test --ui",
     "lint": "prettier --check . && eslint .",
@@ -22,7 +22,7 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@ereader/reader-core": "*",
+    "@chibareader/reader-core": "*",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2"
   },
