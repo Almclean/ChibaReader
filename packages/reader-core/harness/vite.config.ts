@@ -14,7 +14,7 @@ export const HARNESS_PORT = 5174;
 const mounts: Record<string, string | undefined> = {
   fixtures: resolve(root, "tests/fixtures/generated"),
   public: resolve(root, ".corpus-cache/public"),
-  private: process.env.CHIBA_CORPUS,
+  private: process.env.CHIBA_CORPUS ? resolve(process.env.CHIBA_CORPUS) : undefined,
 };
 
 const serveBooks = (): Plugin => ({

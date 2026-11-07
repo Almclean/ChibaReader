@@ -1,0 +1,117 @@
+{
+  "description": "Public test corpus (#6). Downloaded into .corpus-cache/public by `npm run corpus:fetch`; never committed. sha256 values are pinned on first fetch.",
+  "source": "IDPF EPUB 3 samples, release 20230704 (https://github.com/IDPF/epub3-samples), mostly CC BY-SA",
+  "baseUrl": "https://github.com/IDPF/epub3-samples/releases/download/20230704/",
+  "books": [
+    {
+      "file": "moby-dick.epub",
+      "covers": ["long novel", "epub3 nav"],
+      "sha256": "81bc079841a38e91a02a7776d04786a2fc311cfd300064e9fc533ce7c54cf7b4"
+    },
+    {
+      "file": "wasteland.epub",
+      "covers": ["poetry", "notes"],
+      "sha256": "1653b9fbe225b89a008f980744d6b89940504a4533b9036821f9d99daf8f6c9c"
+    },
+    {
+      "file": "wasteland-otf-obf.epub",
+      "covers": ["embedded OTF", "font obfuscation"],
+      "sha256": "f941572da9c8c816549f68163fbcb632d6f9857af42aa0a618b86e8c9c3895be"
+    },
+    {
+      "file": "wasteland-woff.epub",
+      "covers": ["embedded WOFF"],
+      "sha256": "25b0775d975c3f3ef8b57c2887636c5309028d5382d73881b10c929c9c3d2cae"
+    },
+    {
+      "file": "accessible_epub_3.epub",
+      "covers": ["technical book", "tables", "images"],
+      "sha256": "67f75b8e3cd1abe4bb143d91d5424191d5af3115c9d26ff029a38e19f8d16feb"
+    },
+    {
+      "file": "georgia-cfi.epub",
+      "covers": ["CFI targets"],
+      "sha256": "85d17e1ee1d39d3e9f59ee959e92a808456c5c371036cba560634c01292c5e06"
+    },
+    {
+      "file": "internallinks.epub",
+      "covers": ["internal links"],
+      "sha256": "deaf03a1843f52cc5e4cedb226ca8659610efe1be5e810fccf615bcb549238aa"
+    },
+    {
+      "file": "epub30-spec.epub",
+      "covers": ["specification", "code blocks", "tables"],
+      "sha256": "def6a7a1d2302689c77d7c04585f9eb2da825a7ef546888cfe2f5fbba92d51ce"
+    },
+    {
+      "file": "indexing-for-eds-and-auths-3f.epub",
+      "covers": ["index"],
+      "sha256": "6aa6b2b10bdf1395722c93d7d4df55dece8887c1ca7b0f7f42fcad62248a824a"
+    },
+    {
+      "file": "linear-algebra.epub",
+      "covers": ["MathML"],
+      "sha256": "87e523d8e16c2d1f4b211b47c0495841687a3573c828d3ef36b1f77f91b2abd4"
+    },
+    {
+      "file": "regime-anticancer-arabic.epub",
+      "covers": ["RTL", "Arabic"],
+      "sha256": "5d10bf6a73f461b7b23294b6e34b72f2a1184c9543a424b4a0f737ed33967e96"
+    },
+    {
+      "file": "israelsailing.epub",
+      "covers": ["RTL", "Hebrew"],
+      "sha256": "10c397036d2eb54db172d05c9e3cda4382d04e8e9ce3ddd8741ba7058c3dcd4a"
+    },
+    {
+      "file": "mahabharata.epub",
+      "covers": ["Devanagari", "large"],
+      "sha256": "fd1b19a1258857fe31081e2a22b3013e84663501c731d88a27bc06cf476a8a06"
+    },
+    {
+      "file": "kusamakura-japanese-vertical-writing.epub",
+      "covers": ["vertical CJK", "ruby"],
+      "sha256": "6d4d4ed5eda3f612e3263c54fa0f74ccfa87260f43e81bb58ea658636e52eeb7"
+    },
+    {
+      "file": "jlreq-in-japanese.epub",
+      "covers": ["vertical CJK", "technical"],
+      "sha256": "22ab584f27026c653057d0b88e3168dc57a4badbc86585dd68d789cf6de630a3"
+    },
+    {
+      "file": "childrens-literature.epub",
+      "covers": ["illustrated"],
+      "sha256": "191d14d07bcaefde647e494256f73d789f265c8edc46c404320641b23c86b76a"
+    },
+    {
+      "file": "svg-in-spine.epub",
+      "covers": ["SVG in spine"],
+      "sha256": "ed6b1b9e99245ac7747ced1a2f90bad1acab558280cffc7daed3e54ee48e49bb"
+    },
+    {
+      "file": "page-blanche.epub",
+      "covers": ["fixed layout", "comic"],
+      "sha256": "d2efb562f17d43cef50578d4d67dd7fd991f8f254b6f5a7c28bde7461ea783eb"
+    },
+    {
+      "file": "sous-le-vent.epub",
+      "covers": ["fixed layout", "French"],
+      "sha256": "1ac68b0a334d19ac97338574d6ad0d7a30723315c668c6d74021540b6b3f816d"
+    },
+    {
+      "file": "trees.epub",
+      "covers": ["small"],
+      "sha256": "4fbaa5713555ea104b2aed8fc6182700225416b0ab5369f0cb7293d486bb718f"
+    },
+    {
+      "file": "hefty-water.epub",
+      "covers": ["minimal"],
+      "sha256": "1133a872bbe50df15b9a4928c33f693fd264f83276041b478aa6b076b1183fb3"
+    },
+    {
+      "file": "quiz-bindings.epub",
+      "covers": ["scripted content (must not execute)"],
+      "sha256": "42fbc32c960d6a500de9cf151d1f8287c8eed9297faad6ad2e1a6a0e3d3ab69d"
+    }
+  ]
+}
