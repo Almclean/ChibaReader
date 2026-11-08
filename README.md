@@ -65,6 +65,8 @@ Three layers, all engine-aware:
 | ------------------------------- | --------------------------------------------------------------------- |
 | `src/`                          | SvelteKit (SPA) app UI                                                |
 | `src-tauri/`                    | Rust backend / Tauri shell (book registry, `book://` protocol)        |
+| `src-tauri/icons/`              | v3 app icon (`icon.svg` source; PNG, ICO, and ICNS bundles)           |
+| `static/`                       | Favicon (`favicon.ico`, `favicon.png`) and Apple touch icon           |
 | `packages/reader-core/`         | Engine-agnostic reader (wraps vendored foliate-js). No Tauri imports. |
 | `packages/reader-core/harness/` | Plain-browser page Playwright drives in Chromium and WebKit           |
 | `tests/engines/`                | Cross-engine Playwright tests                                         |
