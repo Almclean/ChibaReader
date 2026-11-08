@@ -2,9 +2,15 @@ name: Release
 
 # Push a version tag (e.g. v0.1.0) on a commit whose CI is green. Builds installers for all
 # three platforms and attaches them to a draft pre-release for review before publishing (#72).
+#
+# Run it by hand (Actions → Release → Run workflow) for a dry run: the same builds, uploaded as
+# workflow artifacts instead of a release.
+#
+# Signing is used when its secrets are set, and skipped otherwise; see docs/releasing.md.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -20,6 +26,7 @@ jobs:
           node-version: 26
           cache: npm
       - name: Tag matches app version
+        if: github.ref_type == 'tag'
         run: node scripts/version.mjs --check "${GITHUB_REF_NAME#v}"
       - run: npm ci
       - run: npm run lint
@@ -40,8 +47,11 @@ jobs:
             platform: macos-latest
             args: "--target universal-apple-darwin"
           - name: Linux
-            platform: ubuntu-latest
+            platform: ubuntu-22.04
             args: ""
+    env:
+      # Secrets can't be tested in `if:` directly; these say whether each kind is configured.
+      HAS_WINDOWS_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Linux WebKitGTK dependencies
@@ -60,13 +70,59 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+
+      # Windows code signing (#60) through Azure Artifact Signing (formerly Trusted Signing):
+      # the certificate never leaves Azure, so CI only holds a service principal.
+      - name: Windows signing
+        if: runner.os == 'Windows' && env.HAS_WINDOWS_SIGNING == 'true'
+        shell: bash
+        env:
+          ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          cargo install trusted-signing-cli --locked
+          node -e '
+            const { ENDPOINT, ACCOUNT, PROFILE } = process.env;
+            const cmd = `trusted-signing-cli -e ${ENDPOINT} -a ${ACCOUNT} -c ${PROFILE} -d ChibaReader %1`;
+            require("fs").writeFileSync("src-tauri/tauri.signing.conf.json",
+              JSON.stringify({ bundle: { windows: { signCommand: cmd } } }));
+          '
+          echo "SIGN_ARGS=--config src-tauri/tauri.signing.conf.json" >> "$GITHUB_ENV"
+
       - uses: tauri-apps/tauri-action@v0
+        id: tauri
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
         with:
-          tagName: ${{ github.ref_name }}
+          # No tag on a dry run: build only.
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: ChibaReader ${{ github.ref_name }}
           releaseBody: Release notes are being prepared.
           releaseDraft: true
           prerelease: true
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ env.SIGN_ARGS }}
+
+      - name: Collect dry-run builds
+        if: github.ref_type != 'tag'
+        shell: bash
+        env:
+          PATHS: ${{ steps.tauri.outputs.artifactPaths }}
+        run: |
+          node -e '
+            const fs = require("fs"), path = require("path");
+            fs.mkdirSync("dist", { recursive: true });
+            for (const p of JSON.parse(process.env.PATHS))
+              fs.cpSync(p, path.join("dist", path.basename(p)), { recursive: true });
+          '
+          ls -la dist
+      - name: Upload dry-run builds
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChibaReader-${{ runner.os }}
+          path: dist
+          if-no-files-found: error

@@ -164,6 +164,21 @@ fn first_epub_arg(args: impl IntoIterator<Item = String>) -> Option<String> {
         .find(|a| !a.starts_with('-') && a.to_lowercase().ends_with(".epub"))
 }
 
+/// The book a second launch was asked to open (`argv` includes the program), made absolute
+/// against that launch's working directory (#60).
+pub fn second_launch_book(argv: Vec<String>, cwd: &str) -> Option<String> {
+    let arg = first_epub_arg(argv.into_iter().skip(1))?;
+    let path = std::path::Path::new(&arg);
+    Some(if path.is_absolute() {
+        arg
+    } else {
+        std::path::Path::new(cwd)
+            .join(path)
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
 fn builder(status: StatusCode, content_type: &str) -> tauri::http::response::Builder {
     Response::builder()
         .status(status)
@@ -325,6 +340,20 @@ mod tests {
             Some(r"C:\Books\Moby Dick.EPUB")
         );
         assert_eq!(first_epub_arg(["--x.epub".to_string()]), None);
+    }
+
+    #[test]
+    fn second_launch_resolves_relative_books_against_its_directory() {
+        let cwd = std::env::temp_dir();
+        let argv = |a: &str| vec!["chibareader".to_string(), a.to_string()];
+        assert_eq!(
+            second_launch_book(argv("book.epub"), &cwd.to_string_lossy()),
+            Some(cwd.join("book.epub").to_string_lossy().into_owned())
+        );
+        let abs = cwd.join("abs.epub").to_string_lossy().into_owned();
+        assert_eq!(second_launch_book(argv(&abs), "/elsewhere"), Some(abs));
+        // The program itself is never taken for a book, nor a launch with nothing to open.
+        assert_eq!(second_launch_book(vec!["x.epub".to_string()], "/"), None);
     }
 
     #[test]
