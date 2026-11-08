@@ -210,3 +210,18 @@ export async function saveExport(defaultName: string, ext: "md" | "csv" | "png",
   await invoke("write_export", { path, contents: Array.from(bytes) });
   return true;
 }
+
+// Lookup (#45): online, opt-in. Only the selected text is sent.
+export interface Sense {
+  partOfSpeech: string;
+  definitions: string[];
+}
+export interface WikiSummary {
+  title: string;
+  extract: string;
+  url: string;
+}
+export const lookupDefine = (word: string, language?: string) =>
+  invoke<Sense[]>("lookup_define", { word, language: language ?? null });
+export const lookupWikipedia = (term: string, language?: string) =>
+  invoke<WikiSummary | null>("lookup_wikipedia", { term, language: language ?? null });

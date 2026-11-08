@@ -8,6 +8,7 @@
     chapter,
     page,
     minutesLeft,
+    speedNote = "In this chapter, at an average reading speed",
     onseek,
   }: {
     fraction: number;
@@ -15,6 +16,7 @@
     chapter?: string;
     page?: { current: number; total: number };
     minutesLeft?: number;
+    speedNote?: string;
     onseek: (fraction: number) => void;
   } = $props();
 
@@ -72,7 +74,7 @@
     <span class="chapter">{chapter ?? ""}</span>
     <span class="readouts">
       {#if page}<span data-testid="page-readout">p. {page.current}/{page.total}</span>{/if}
-      {#if timeLeft}<span title="In this chapter, at an average reading speed">{timeLeft}</span>{/if}
+      {#if timeLeft}<span title={speedNote} data-testid="time-left">{timeLeft}</span>{/if}
       <span class="pct" data-testid="progress" data-fraction={fraction}>{pct}%</span>
     </span>
   </div>

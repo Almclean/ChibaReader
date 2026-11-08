@@ -12,6 +12,7 @@
     onnote,
     oncopy,
     oncard,
+    onlookup,
     ondelete,
     onclose,
   }: {
@@ -25,6 +26,7 @@
     onnote: (note: string) => void;
     oncopy: () => void;
     oncard: () => void;
+    onlookup?: () => void;
     ondelete?: () => void;
     onclose: () => void;
   } = $props();
@@ -78,6 +80,11 @@
       ><Icon name="note" size={16} /></button
     >
     <button class="tool" onclick={oncopy} title="Copy"><Icon name="copy" size={16} /></button>
+    {#if onlookup}
+      <button class="tool" onclick={onlookup} title="Look up" data-testid="lookup-button"
+        ><Icon name="search" size={16} /></button
+      >
+    {/if}
     <button class="tool" onclick={oncard} title="Quote card" data-testid="quote-card"
       ><Icon name="card" size={16} /></button
     >

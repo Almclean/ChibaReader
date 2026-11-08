@@ -3,6 +3,7 @@ mod books;
 mod calibre;
 mod edits;
 mod library;
+mod lookup;
 mod openlibrary;
 mod search;
 mod shelves;
@@ -72,6 +73,8 @@ pub fn run() {
             annotations::annotation_save,
             annotations::annotation_delete,
             annotations::write_export,
+            lookup::lookup_define,
+            lookup::lookup_wikipedia,
             tint::cover_tint,
             shelves::shelves_list,
             shelves::shelf_create,
