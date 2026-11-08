@@ -13,6 +13,7 @@ import { FootnoteHandler } from "../vendor/foliate-js/footnotes.js";
 import { Overlayer } from "../vendor/foliate-js/overlayer.js";
 import { onPage, rangeRect, readSelection, type Selection } from "./annotations";
 import { BLOCKS, blocksIn, DIM_CLASS, focusCss, lineRects, markFocus } from "./focus";
+import { segments, type ReadAloudState, type SpeechEngine } from "./read-aloud";
 
 type DrawFn = (draw: (typeof Overlayer)["highlight"], opts: Record<string, unknown>) => void;
 import {
@@ -30,6 +31,7 @@ export { buildBookCss, columnWidth, defaultTypography, type Typography } from ".
 export { SOFT_HYPHEN, type HyphenationMode } from "./hyphenation";
 export type { ImageDetail, SearchGroup, SearchMatch, SearchOptions, SearchUpdate } from "./interactions";
 export type { Selection } from "./annotations";
+export { segments, type ReadAloudState, type SpeechEngine } from "./read-aloud";
 
 export type BookSource = Blob | File | string;
 export type Flow = "paginated" | "scrolled";
@@ -110,6 +112,8 @@ export type ReaderEvents = {
   annotation: CustomEvent<{ cfi: string; rect: Selection["rect"] }>;
   /** The mouse moved over the book (for showing hidden chrome, #48). */
   activity: Event;
+  /** Read aloud started, paused or stopped (#52). */
+  readaloud: CustomEvent<{ state: ReadAloudState }>;
 };
 
 const toToc = (items: FoliateTocItem[] | null | undefined): TocItem[] =>
@@ -242,6 +246,10 @@ export class Reader extends EventTarget {
     // overlay whenever a chapter is laid out again; re-add that chapter's highlights then.
     this.view.addEventListener("draw-annotation", (e) => {
       const { draw, annotation } = (e as CustomEvent<{ draw: DrawFn; annotation: { value: string } }>).detail;
+      if (annotation.value === this.#ttsCfi) {
+        draw(Overlayer.highlight, { color: this.readAloudColor });
+        return;
+      }
       const color = this.#highlights.get(annotation.value);
       if (color) draw(Overlayer.highlight, { color });
     });
@@ -393,6 +401,111 @@ export class Reader extends EventTarget {
     this.dispatchEvent(new CustomEvent("ruler", { detail: rect }));
   }
 
+  // Read aloud (#52) ---------------------------------------------------------------------------
+  #speech: { engine: SpeechEngine; lang?: string } | null = null;
+  #speechRun = 0;
+  #speechState: ReadAloudState = "stopped";
+  #ttsCfi: string | null = null;
+  /** Colour for the sentence being read. */
+  readAloudColor = "#5cb8ff";
+
+  get readAloudState(): ReadAloudState {
+    return this.#speechState;
+  }
+
+  #setSpeechState(state: ReadAloudState) {
+    this.#speechState = state;
+    this.dispatchEvent(new CustomEvent("readaloud", { detail: { state } }));
+  }
+
+  /** Mark the sentence being read and bring it into view (a page turn when needed). */
+  #highlightSentence = (range: Range) => {
+    const index = this.contents().find(({ doc }) => doc === range.startContainer.ownerDocument)?.sectionIndex;
+    // The reader went somewhere else (the contents, a link): stop rather than read off-screen.
+    if (index === undefined) return this.stopReading();
+    void this.view.renderer.scrollToAnchor(range, true);
+    if (this.#ttsCfi) this.view.deleteAnnotation({ value: this.#ttsCfi });
+    this.#ttsCfi = this.view.getCFI(index, range);
+    this.view.addAnnotation({ value: this.#ttsCfi });
+  };
+
+  async #initTts() {
+    await this.view.initTTS("sentence", this.#highlightSentence);
+  }
+
+  /** Start reading aloud from the visible page. */
+  async readAloud(engine: SpeechEngine): Promise<void> {
+    this.stopReading();
+    this.#speech = { engine, lang: this.#info?.language };
+    await this.#initTts();
+    const tts = this.view.tts!;
+    let ssml: string | undefined;
+    try {
+      ssml = this.#visibleRange ? tts.from(this.#visibleRange) : tts.start();
+    } catch {
+      // Nothing to read at or after the visible range in this section.
+      ssml = undefined;
+    }
+    void this.#speakFrom(ssml);
+  }
+
+  pauseReading(): void {
+    if (this.#speechState !== "playing") return;
+    this.#speechRun++;
+    this.#speech?.engine.stop();
+    this.#setSpeechState("paused");
+  }
+
+  /** Carry on from the sentence that was being read. */
+  resumeReading(): void {
+    if (this.#speechState !== "paused" || !this.view.tts) return;
+    this.#speakFrom(this.view.tts.resume());
+  }
+
+  /** Skip to the next (or previous) paragraph. */
+  skipReading(delta: 1 | -1): void {
+    if (this.#speechState === "stopped" || !this.view.tts) return;
+    this.#speech?.engine.stop();
+    this.#speakFrom(delta > 0 ? this.view.tts.next() : this.view.tts.prev());
+  }
+
+  stopReading(): void {
+    this.#speechRun++;
+    this.#speech?.engine.stop();
+    if (this.#ttsCfi) this.view.deleteAnnotation({ value: this.#ttsCfi });
+    this.#ttsCfi = null;
+    if (this.#speechState !== "stopped") this.#setSpeechState("stopped");
+  }
+
+  async #speakFrom(ssml: string | undefined): Promise<void> {
+    const run = ++this.#speechRun;
+    const speech = this.#speech;
+    if (!speech) return;
+    this.#setSpeechState("playing");
+    while (run === this.#speechRun) {
+      if (!ssml) {
+        // End of the chapter: on to the next one with text (skipping image-only pages).
+        const index = this.contents()[0]?.sectionIndex ?? this.#location?.sectionIndex ?? 0;
+        const total = this.#info?.sectionCount ?? 0;
+        for (let next = index + 1; next < total && !ssml; next++) {
+          await this.view.goTo(next);
+          if (run !== this.#speechRun) return;
+          await this.#initTts();
+          ssml = this.view.tts!.start();
+        }
+        if (!ssml) return this.stopReading();
+        continue;
+      }
+      for (const seg of segments(ssml)) {
+        if (run !== this.#speechRun) return;
+        if (seg.mark) this.view.tts!.setMark(seg.mark);
+        if (seg.text) await speech.engine.speak(seg.text, speech.lang);
+      }
+      if (run !== this.#speechRun) return;
+      ssml = this.view.tts!.next();
+    }
+  }
+
   /** Clear the text selection in the book. */
   clearSelection(): void {
     for (const { doc } of this.contents()) doc.getSelection()?.removeAllRanges();
@@ -507,6 +620,7 @@ export class Reader extends EventTarget {
   }
 
   close(): void {
+    this.stopReading();
     this.view.close();
     this.#location = null;
     this.#info = null;

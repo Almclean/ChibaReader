@@ -43,6 +43,20 @@ export interface FoliatePaginator extends HTMLElement {
   readonly page: number;
   readonly pages: number;
   render(): void;
+  /** Bring a range, element or fraction into view (`select` marks it as a selection move). */
+  scrollToAnchor(anchor: Range | Element | number, select?: boolean): Promise<void>;
+}
+
+/** foliate's text-to-speech walker over one section's blocks (tts.js); each call returns SSML
+ *  with a <mark> before each sentence (or word), or undefined past the end. */
+export interface FoliateTTS {
+  doc: Document;
+  start(): string | undefined;
+  resume(): string | undefined;
+  prev(paused?: boolean): string | undefined;
+  next(paused?: boolean): string | undefined;
+  from(range: Range): string | undefined;
+  setMark(mark: string): void;
 }
 
 export declare class View extends HTMLElement {
@@ -73,6 +87,9 @@ export declare class View extends HTMLElement {
     | { label: string; subitems: { cfi: string; excerpt: unknown }[] }
   >;
   clearSearch(): void;
+  tts: FoliateTTS | null;
+  /** Set up `tts` for the section on screen (a no-op when it already is). */
+  initTTS(granularity?: "word" | "sentence", highlight?: (range: Range) => void): Promise<void>;
   /** Show an annotation (a CFI); foliate then emits "draw-annotation" to draw it. */
   addAnnotation(annotation: { value: string }): Promise<unknown>;
   deleteAnnotation(annotation: { value: string }): Promise<unknown>;

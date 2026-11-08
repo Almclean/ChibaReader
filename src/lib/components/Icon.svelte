@@ -21,6 +21,11 @@
     trash: "M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13",
     bookmark: "M6 3h12v18l-6-5-6 5z",
     highlights: "M4 20h6 M14.5 4.5l5 5-9 9H5.5v-5z",
+    speak: "M4 9h4l5-4v14l-5-4H4z M16.5 8.5a5 5 0 0 1 0 7 M19 6a8.5 8.5 0 0 1 0 12",
+    play: "M7 5l12 7-12 7z",
+    pause: "M7 5h3v14H7z M14 5h3v14h-3z",
+    rewind: "M11 6l-7 6 7 6z M20 6l-7 6 7 6z",
+    forward: "M13 6l7 6-7 6z M4 6l7 6-7 6z",
   };
 </script>
 
