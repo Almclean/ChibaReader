@@ -57,11 +57,16 @@
         "name": "EPUB book",
         "description": "EPUB e-book",
         "mimeType": "application/epub+zip",
+        "contentTypes": ["org.idpf.epub-container"],
         "role": "Viewer"
       }
     ],
     "macOS": {
       "signingIdentity": "-"
+    },
+    "iOS": {
+      "developmentTeam": "4A9SDGY88J",
+      "bundleVersion": "6"
     },
     "resources": ["resources/dictionary-en.tsv.gz"]
   },

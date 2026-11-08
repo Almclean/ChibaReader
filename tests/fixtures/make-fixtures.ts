@@ -275,6 +275,28 @@ code { font-family: "Courier New", monospace; }`,
 <p id="code-para">Run <code id="code">make fixtures</code> first.</p>`,
   },
   {
+    name: "publisher-colours",
+    title: "Inked Margins",
+    lang: "en",
+    dir: "ltr",
+    chapters: 1,
+    paragraphs: 4,
+    seed: 21,
+    // How some books colour their text: black set on every paragraph, and callouts in white boxes.
+    // A dark page has to stay readable, without losing colours that already work on it.
+    css: `body { background: #ffffff; color: #000000; }
+p { color: #111111; }
+.takeaway { background: #ffffff; padding: 8px; }
+.takeaway p { color: #1a1a2e; }
+.accent { color: #e05a3a; }
+.night { background: #202030; padding: 8px; }
+.night p { color: #f0f0f0; }`,
+    extra: `<p id="plain">Ordinary text.</p>
+<div class="takeaway" id="box"><p id="boxed">A callout in a white box.</p></div>
+<p class="accent" id="accent" style="color: #e05a3a">A coloured line.</p>
+<div class="night" id="night"><p id="night-text">Light text on its own dark box.</p></div>`,
+  },
+  {
     name: "image-pages",
     title: "Plates and Markers",
     lang: "en",

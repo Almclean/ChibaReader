@@ -9,8 +9,6 @@
     "dialog:allow-open",
     "dialog:allow-save",
     "core:window:allow-set-fullscreen",
-    "core:window:allow-is-fullscreen",
-    "updater:default",
-    "process:allow-restart"
+    "core:window:allow-is-fullscreen"
   ]
 }

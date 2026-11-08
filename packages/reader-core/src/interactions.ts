@@ -48,7 +48,7 @@ export interface ImageDetail {
 
 /** Turn a click inside a book document into an image to show, if it was on one (and not on a
  *  link, which wins). SVG is serialised to a blob URL so the lightbox can scale it crisply. */
-export function imageFromClick(e: MouseEvent): ImageDetail | null {
+export function imageFromClick(e: Pick<Event, "target">): ImageDetail | null {
   const target = e.target as Element | null;
   if (!target || target.closest("a[href]")) return null;
   const img = target.closest("img") as HTMLImageElement | null;

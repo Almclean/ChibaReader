@@ -260,8 +260,7 @@ test("effects can be turned off, persist, and never touch the reading page (#28,
     );
     assert.equal(frame.image, "none");
     assert.ok(frame.before === "none" || frame.before === "normal", frame.before);
-    await click(app, '[data-testid="theme-button"]');
-    await click(app, '[data-testid="theme-tab-effects"]');
+    await click(app, '[data-testid="settings-button"]');
     await click(app, '[data-testid="effect-grain"]');
     await click(app, '[data-testid="motion-off"]');
     const off = await app.waitFor<Record<string, string>>(
@@ -498,8 +497,7 @@ test("the glow around the page takes the cover's colour, and can be turned off (
        return { frame: getComputedStyle(document.querySelector(".frame")).backgroundColor, palette }`,
     );
     assert.equal(page.frame, page.palette);
-    await click(app, '[data-testid="theme-button"]');
-    await click(app, '[data-testid="theme-tab-effects"]');
+    await click(app, '[data-testid="settings-button"]');
     await click(app, '[data-testid="effect-tint"]');
     await app.waitFor(`return window.__chibaTest.tint() === null`);
   });
@@ -652,13 +650,13 @@ test("zero-chrome, focus ruler and session timer (#48, #49, #51)", async () => {
   await withApp("comfort", async (app) => {
     await openBook(app, "long-chapter");
     await app.waitFor<string>(title);
-    await click(app, '[data-testid="typography-button"]');
+    await click(app, '[data-testid="settings-button"]');
     await app.exec(
       `const s = document.querySelector('[data-testid="hide-chrome"]'); s.value = "2"; s.dispatchEvent(new Event("change", { bubbles: true }))`,
     );
     await click(app, '[data-testid="focus-ruler"]');
     await app.exec(
-      `[...document.querySelectorAll('[data-testid="typography-panel"] .toggle')].find((b) => b.textContent.includes("Session timer")).click()`,
+      `[...document.querySelectorAll('[data-testid="settings-panel"] .toggle')].find((b) => b.textContent.includes("Session timer")).click()`,
     );
     await app.exec(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`);
     // The ruler sits on a line and moves down with the arrow key.
@@ -739,6 +737,7 @@ test("warmth warms the page and schedules switch themes by time of day (#50)", a
     );
     // Night is now (night began an hour ago, day starts in an hour): Paper by day, Neon Noir by night.
     const now = new Date();
+    await click(app, '[data-testid="settings-button"]');
     await click(app, '[data-testid="schedule-times"]');
     await app.exec(
       `const [day, night] = document.querySelectorAll(".sched select"); day.value = "paper"; day.dispatchEvent(new Event("change", { bubbles: true }));
@@ -786,6 +785,8 @@ test("update checks can be turned off, and stay off (#61)", async () => {
     return;
   }
   await withApp("updates-off", async (app) => {
+    await app.waitFor(`return !!window.__chibaTest`);
+    await click(app, '[data-testid="settings-button"]');
     assert.equal(await app.waitFor<boolean>(`${box}?.checked`), true, "on by default");
     await click(app, '[data-testid="auto-update"]');
     await app.waitFor(`${box}.checked === false`);
@@ -793,6 +794,8 @@ test("update checks can be turned off, and stay off (#61)", async () => {
     assert.match(await app.exec<string>(`return document.querySelector("footer").textContent`), /v\d+\.\d+\.\d+/);
   });
   await withApp("updates-off-relaunch", async (app) => {
+    await app.waitFor(`return !!window.__chibaTest`);
+    await click(app, '[data-testid="settings-button"]');
     await app.waitFor(`return !!document.querySelector('[data-testid="auto-update"]')`);
     assert.equal(await app.exec<boolean>(`${box}.checked`), false);
     await click(app, '[data-testid="auto-update"]');
