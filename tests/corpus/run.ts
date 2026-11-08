@@ -30,6 +30,7 @@ import { parseArgs } from "node:util";
 import { chromium, webkit, type Browser, type BrowserType } from "@playwright/test";
 import { createServer } from "vite";
 import { classify, divergence, thresholds, type RunRecord, type Status } from "./invariants.ts";
+import { BUDGETS, percentile } from "../budgets.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const { values: args } = parseArgs({
@@ -236,6 +237,20 @@ const openTimes = engineNames.flatMap((e) =>
 );
 openTimes.sort((a, b) => a - b);
 const pct = (p: number) => openTimes[Math.min(openTimes.length - 1, Math.floor(openTimes.length * p))] ?? 0;
+// Performance (#21): every page turn and re-pagination across books and engines.
+const perfs = engineNames.flatMap((e) =>
+  [...results[e].values()].filter((r) => keys.has(r.key) && r.report?.perf).map((r) => r.report!.perf!),
+);
+const turns = perfs.flatMap((p) => p.turnMs);
+const repaginations = perfs.map((p) => p.repaginateMs);
+const perf = {
+  turnMs: { p50: percentile(turns, 0.5), p95: percentile(turns, 0.95), max: Math.max(0, ...turns) },
+  repaginateMs: {
+    p50: percentile(repaginations, 0.5),
+    p95: percentile(repaginations, 0.95),
+    max: Math.max(0, ...repaginations),
+  },
+};
 const summary = {
   corpus,
   books: rows.length,
@@ -243,6 +258,8 @@ const summary = {
   warn: count("warn"),
   fail: count("fail"),
   openMs: { p50: pct(0.5), p95: pct(0.95), max: openTimes.at(-1) ?? 0 },
+  perf,
+  budgets: BUDGETS,
   divergent: rows.filter((r) => r.divergence !== null && r.divergence > thresholds.maxPageDivergence).length,
   durationMin: +((Date.now() - started) / 60000).toFixed(1),
   rows,
@@ -252,6 +269,11 @@ writeFileSync(join(outDir, "summary.json"), JSON.stringify(summary, null, 2));
 console.log(
   `\n${summary.books} books: ${summary.pass} pass, ${summary.warn} warn, ${summary.fail} fail · ` +
     `open p50 ${summary.openMs.p50}ms p95 ${summary.openMs.p95}ms · ${summary.divergent} with page-count divergence · ${summary.durationMin} min`,
+);
+console.log(
+  `page turn p50 ${perf.turnMs.p50}ms p95 ${perf.turnMs.p95}ms (budget ${BUDGETS.pageTurnMs}) · ` +
+    `re-pagination p50 ${perf.repaginateMs.p50}ms p95 ${perf.repaginateMs.p95}ms (budget ${BUDGETS.repaginateMs}) · ` +
+    `open p95 vs warm-open budget ${BUDGETS.warmOpenMs}ms`,
 );
 for (const r of rows.filter((r) => r.status !== "pass").slice(0, 25)) {
   const detail = engineNames
