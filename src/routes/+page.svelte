@@ -161,8 +161,13 @@
   let importMode = $state(false);
   /** Mobile builds are touch-first. Desktop never turns this on, even on a touchscreen. */
   const touch = $derived(importMode);
-  /** Space above and below the text on iPad, where the desktop page has a 48px margin. */
-  const TOUCH_PAGE_MARGIN = 40;
+  /**
+   * Phone-sized space on a mobile build: "narrow" in portrait, "short" in landscape. It follows the
+   * space available, not the device, so a folding phone and iPad Split View get the right layout.
+   */
+  let compact = $state<"narrow" | "short" | undefined>();
+  /** Space above and below the text, where the desktop page has a 48px margin. On a phone it sits inside the safe area. */
+  const pageMargin = $derived(compact ? 16 : 40);
   const isMac = navigator.platform.startsWith("Mac");
   const modifier = isMac ? "⌘" : "Ctrl+";
   const comma = isMac ? "," : "comma";
@@ -418,6 +423,13 @@
     void narrowColumn;
     untrack(() => reader?.setTypography(typography(settings)));
   });
+  // Folding or unfolding a phone can change the page margin while a book is open.
+  $effect(() => {
+    const margin = pageMargin;
+    untrack(() => {
+      if (touch) reader?.setLayout({ margin });
+    });
+  });
   // A resize changes the column count without necessarily moving the reading position.
   $effect(() => {
     if (!stageWidth) return;
@@ -449,7 +461,7 @@
           animated: true,
           maxColumnCount: settings.spread ? 2 : 1,
           flow: settings.scrolled ? "scrolled" : "paginated",
-          ...(touch ? { margin: TOUCH_PAGE_MARGIN } : {}),
+          ...(touch ? { margin: pageMargin } : {}),
         },
         typography(settings),
         { extraCss: fontFaceCss(), footnoteHost: noteHost, touch },
@@ -464,7 +476,7 @@
       reader.addEventListener("image", (e) => (image = (e as CustomEvent<ImageDetail>).detail));
       reader.addEventListener("ruler", (e) => (ruler = (e as CustomEvent<Selection["rect"] | null>).detail));
       reader.addEventListener("activity", pointerActivity);
-      reader.addEventListener("tap", toggleChrome);
+      reader.addEventListener("tap", (e) => tapAt((e as CustomEvent<{ x: number }>).detail.x));
       reader.addEventListener(
         "readaloud",
         (e) => (readAloud = (e as CustomEvent<{ state: ReadAloudState }>).detail.state),
@@ -674,13 +686,22 @@
     }
   }
 
+  /** A tap on the page. A phone has no side margins, so the outer quarters of the screen turn the page. */
+  function tapAt(x: number) {
+    if (compact && !settings.scrolled && (x < innerWidth * 0.25 || x > innerWidth * 0.75)) {
+      if (x < innerWidth * 0.25) reader?.left();
+      else reader?.right();
+      if (canHideChrome()) chromeHidden = true;
+    } else toggleChrome();
+  }
+
   /** iPad: the side margins turn the page, along their whole height. */
   function onStageTap(event: MouseEvent) {
     if (!touch || !info || (event.target as Element).closest("button, a, input, .note")) return;
     const frame = container.parentElement!.getBoundingClientRect();
     if (event.clientX < frame.left) reader?.left();
     else if (event.clientX > frame.right) reader?.right();
-    else toggleChrome();
+    else tapAt(event.clientX);
   }
 
   async function toggleFullscreen() {
@@ -937,6 +958,13 @@
       };
       viewport?.addEventListener("resize", fitKeyboard);
       viewport?.addEventListener("scroll", fitKeyboard);
+      const fitSpace = () => {
+        compact = innerWidth < 600 ? "narrow" : innerHeight < 500 ? "short" : undefined;
+        if (compact) document.documentElement.dataset.compact = compact;
+        else delete document.documentElement.dataset.compact;
+      };
+      window.addEventListener("resize", fitSpace);
+      fitSpace();
       fitTextSize();
       document.addEventListener("visibilitychange", fitTextSize);
       (window as unknown as { __chibaCommand: typeof runCommand }).__chibaCommand = runCommand;
@@ -1128,6 +1156,7 @@
   data-dragging={dragging}
   data-chrome={chromeHidden ? "hidden" : "shown"}
   data-touch={touch ? "on" : undefined}
+  data-compact={compact}
   data-reading={info ? "true" : "false"}
   data-testid="main"
 >
@@ -1227,7 +1256,7 @@
     </div>
   </header>
 
-  <div class="body" class:sheet={touch && panel !== "none"}>
+  <div class="body" class:sheet={touch && (panel !== "none" || (!!compact && (tocOpen || notesOpen)))}>
     {#if touch && (tocOpen || notesOpen) && info}
       <button class="drawer-scrim" aria-label="Close panel" onclick={() => ((tocOpen = false), (notesOpen = false))}
       ></button>
@@ -1508,8 +1537,10 @@
     z-index: 10;
   }
   main[data-touch="on"] > header {
+    box-sizing: border-box;
     top: 0;
-    height: 52px;
+    height: calc(52px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
   }
   main[data-touch="on"] > footer {
     bottom: 0;
@@ -1522,13 +1553,22 @@
   main[data-touch="on"] .stage {
     padding: 0 64px;
   }
+  main[data-touch="on"] .reader {
+    inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  /* The inner screen of a folding phone: too small to give up 128px to the margins. */
+  @media (max-width: 999px) and (max-height: 999px) {
+    main[data-touch="on"] .stage {
+      padding: 0 48px;
+    }
+  }
   /* The drawers start and end clear of the floating toolbars. */
   main[data-touch="on"] .body > :global(aside.drawer) {
-    padding-top: 52px;
+    padding-top: calc(52px + env(safe-area-inset-top));
     padding-bottom: calc(52px + env(safe-area-inset-bottom));
   }
   main[data-touch="on"] .empty {
-    inset: 52px 0 0 0;
+    inset: calc(52px + env(safe-area-inset-top)) 0 0 0;
   }
   main[data-touch="on"] .brand,
   main[data-touch="on"] .label {
@@ -1639,6 +1679,120 @@
       border: 0;
       background: rgba(0, 0, 0, 0.35);
     }
+  }
+  /* Phones and other small spaces. The page fills the screen edge to edge and its text stays inside
+     the safe area, so nothing shows behind the Dynamic Island and no band of another colour appears. */
+  main[data-compact] .stage {
+    padding: 0;
+  }
+  main[data-compact] .reader {
+    inset: env(safe-area-inset-top) max(6px, env(safe-area-inset-right)) env(safe-area-inset-bottom)
+      max(6px, env(safe-area-inset-left));
+  }
+  /* Taps on the page turn it here, so the arrows are for VoiceOver only. */
+  main[data-compact] .turn,
+  main[data-compact][data-touch="on"][data-chrome="hidden"] .turn {
+    opacity: 0;
+    pointer-events: none;
+  }
+  main[data-compact] > header {
+    padding-left: max(8px, env(safe-area-inset-left));
+    padding-right: max(8px, env(safe-area-inset-right));
+  }
+  main[data-compact] > footer {
+    box-sizing: border-box;
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+  main[data-compact] .empty {
+    padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+  /* In portrait the reading tools move to the bottom of the screen, within reach of a thumb. */
+  main[data-compact="narrow"][data-reading="true"] > header {
+    z-index: 11;
+  }
+  main[data-compact="narrow"][data-reading="true"] .right {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: env(safe-area-inset-bottom);
+    height: 52px;
+    justify-content: space-around;
+    padding: 0 8px;
+  }
+  main[data-compact="narrow"][data-reading="true"] > footer {
+    height: calc(104px + env(safe-area-inset-bottom));
+    padding-bottom: calc(52px + env(safe-area-inset-bottom));
+  }
+  /* Sheets and full-screen drawers cover the toolbars, and have their own close buttons. */
+  main[data-compact]:has(.body.sheet) > header {
+    z-index: 10;
+  }
+  main[data-compact="narrow"] .popover {
+    top: calc(env(safe-area-inset-top) + 8px);
+    left: 0;
+    right: 0;
+    bottom: var(--keyboard, 0px);
+    justify-content: center;
+    align-items: flex-end;
+  }
+  main[data-compact="narrow"] .popover :global(.panel) {
+    width: 100%;
+    border-width: 1px 0 0;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
+  }
+  main[data-compact="short"] .popover {
+    top: max(8px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + var(--keyboard, 0px));
+  }
+  main[data-compact] .body > :global(aside.drawer) {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    z-index: 8;
+    box-sizing: border-box;
+    max-width: none;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  main[data-compact="narrow"] .body > :global(aside.drawer) {
+    left: 0;
+    right: 0;
+    width: auto;
+    border: 0;
+  }
+  main[data-compact="short"] .body > :global(aside[data-testid="toc"]) {
+    left: 0;
+    width: calc(340px + env(safe-area-inset-left));
+    padding-left: env(safe-area-inset-left);
+  }
+  main[data-compact="short"] .body > :global(aside[data-testid="annotations-panel"]) {
+    right: 0;
+    width: calc(360px + env(safe-area-inset-right));
+    padding-right: env(safe-area-inset-right);
+  }
+  main[data-compact] .drawer-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 7;
+    border: 0;
+    background: rgba(0, 0, 0, 0.35);
+  }
+  :global(html[data-compact]) .nudge {
+    bottom: calc(env(safe-area-inset-bottom) + 116px);
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    box-sizing: border-box;
+  }
+  main[data-compact] .error {
+    left: 12px;
+    right: 12px;
+    bottom: calc(env(safe-area-inset-bottom) + 116px);
+    transform: none;
   }
   .aa-themes {
     display: grid;
