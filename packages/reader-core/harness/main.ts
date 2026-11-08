@@ -2,6 +2,7 @@
 // in every engine. Open a book manually with `?book=/books/fixtures/basic.epub`.
 import { Reader, type LayoutOptions, type Typography } from "../src/index";
 import { inspectBook, revealFirstOffender, type InspectOptions } from "./inspect";
+import { measure } from "./perf";
 import { search as foliateSearch } from "../vendor/foliate-js/search.js";
 
 const container = document.getElementById("reader")!;
@@ -48,6 +49,11 @@ const harness = {
           ? strs[startIndex].slice(startOffset, endOffset)
           : strs[startIndex].slice(startOffset) + "|" + strs[endIndex].slice(0, endOffset),
     );
+  },
+  /** Time page turns and re-pagination in the open book (#21). */
+  perf(turns?: number) {
+    if (!reader) throw new Error("no book open");
+    return measure(reader, turns);
   },
   /** Move the open book to its first layout offender (report screenshots, #9). */
   revealOffender() {
