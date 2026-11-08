@@ -67,6 +67,17 @@
   import ProgressRail from "$lib/components/ProgressRail.svelte";
   import Library from "$lib/components/Library.svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import {
+    breakDue,
+    defaultComfort,
+    loadComfort,
+    saveComfort,
+    sessionMinutes,
+    touchSession,
+    type Comfort,
+    type Session,
+  } from "$lib/comfort";
   import {
     addSample,
     initialSpeed,
@@ -286,6 +297,8 @@
         (e) => (canGoBack = (e as CustomEvent<{ canGoBack: boolean }>).detail.canGoBack),
       );
       reader.addEventListener("image", (e) => (image = (e as CustomEvent<ImageDetail>).detail));
+      reader.addEventListener("ruler", (e) => (ruler = (e as CustomEvent<Selection["rect"] | null>).detail));
+      reader.addEventListener("activity", activity);
       reader.addEventListener("selection", (e) => {
         const s = (e as CustomEvent<Selection | null>).detail;
         // Clearing the book's selection doesn't close the toolbar while a note is being typed.
@@ -302,6 +315,8 @@
       info = await reader.open(url, book.saved?.cfi ?? undefined);
       retrieving = true;
       annotations = await annotationsList(book.key).catch(() => []);
+      reader.setFocusMode({ dim: comfort.dim, ruler: comfort.ruler });
+      activity();
       markers = reader.tocMarkers();
       // Awaited so the first saved position always has a library row to land in.
       await bookOpened(book.key, path, info.title, info.authors.join(" & ")).catch(() => {});
@@ -382,6 +397,52 @@
 
   // Save the reading position shortly after it settles (#16).
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  // Comfort and focus (#48, #49, #51) ---------------------------------------------------------
+  let comfort = $state<Comfort>({ ...defaultComfort });
+  let ruler = $state<Selection["rect"] | null>(null);
+  let chromeHidden = $state(false);
+  let session = $state<Session | null>(null);
+  let breakNudge = $state(false);
+  let now = $state(Date.now());
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function changeComfort(patch: Partial<Comfort>) {
+    comfort = { ...comfort, ...patch };
+    saveComfort(comfort).catch(() => {});
+    if ("dim" in patch || "ruler" in patch) reader?.setFocusMode({ dim: comfort.dim, ruler: comfort.ruler });
+    activity();
+  }
+
+  /** Something happened: show the interface, and fade it again after the chosen stillness (#48). */
+  function activity() {
+    chromeHidden = false;
+    clearTimeout(idleTimer);
+    if (comfort.hideChromeAfter > 0)
+      idleTimer = setTimeout(() => {
+        // Only while simply reading: never over panels, menus or notes.
+        if (info && panel === "none" && !tocOpen && !notesOpen && !selection && !footnote && !lookup && !breakNudge)
+          chromeHidden = true;
+      }, comfort.hideChromeAfter * 1000);
+  }
+
+  async function toggleFullscreen() {
+    const w = getCurrentWindow();
+    await w.setFullscreen(!(await w.isFullscreen())).catch(() => {});
+  }
+
+  /** At a page turn (#51): count reading time, and nudge only between pages, never mid-page. */
+  function onPageTurn() {
+    const t = Date.now();
+    session = touchSession(session, t);
+    now = t;
+    if (breakDue(session, comfort.breakEvery, t)) breakNudge = true;
+  }
+
+  function dismissBreak() {
+    breakNudge = false;
+    if (session) session = { ...session, lastBreak: Date.now() };
+  }
+
   // Reading speed (#43): each forward page turn is a sample of the page just read.
   let speed = $state<Speed>(initialSpeed);
   let pageOpenedAt = performance.now();
@@ -405,6 +466,7 @@
 
   function onRelocate(loc: ReaderLocation) {
     sampleSpeed(location, loc);
+    onPageTurn();
     location = loc;
     const key = bookKey;
     clearTimeout(saveTimer);
@@ -466,6 +528,12 @@
 
   // Keyboard (#17). Also receives keys pressed inside the book (forwarded by reader-core).
   function onKey(event: KeyboardEvent) {
+    activity();
+    if (event.key === "F11") {
+      event.preventDefault();
+      toggleFullscreen();
+      return;
+    }
     const target = event.target as HTMLElement | null;
     if (target?.closest?.("input, textarea, [role='slider']")) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
@@ -492,6 +560,12 @@
       return;
     }
     if (!reader || event.ctrlKey || event.metaKey || event.altKey) return;
+    // Focus dimming and the ruler (#49): up and down move by line or paragraph.
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && (comfort.dim || comfort.ruler)) {
+      event.preventDefault();
+      reader.moveFocus(event.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
     const actions: Record<string, () => unknown> = {
       ArrowRight: () => reader?.right(),
       ArrowLeft: () => reader?.left(),
@@ -543,6 +617,9 @@
 
     applyEffects(effects);
     backdropSupported().then((s) => (micaSupported = s));
+    loadComfort()
+      .then((c) => (comfort = c))
+      .catch(() => {});
     loadEffects()
       .then((e) => {
         effects = e;
@@ -661,9 +738,9 @@
   });
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onmousemove={activity} onwheel={activity} />
 
-<main data-dragging={dragging}>
+<main data-dragging={dragging} data-chrome={chromeHidden ? "hidden" : "shown"} data-testid="main">
   <header class="chrome-grain">
     <div class="left">
       <button class="icon glow-hover" aria-label="Library" title="Library" onclick={backToLibrary} disabled={!info}>
@@ -807,7 +884,14 @@
           {#if panel === "search" && reader}
             <SearchPanel {reader} path={bookPath} onclose={() => (panel = "none")} />
           {:else if panel === "typography"}
-            <TypographyPanel {settings} onchange={changeSettings} onclose={() => (panel = "none")} />
+            <TypographyPanel
+              {settings}
+              onchange={changeSettings}
+              onclose={() => (panel = "none")}
+              {comfort}
+              oncomfort={changeComfort}
+              onfullscreen={toggleFullscreen}
+            />
           {:else}
             <ThemePanel
               choice={themeChoice}
@@ -857,6 +941,7 @@
           ? `In this chapter, at your reading speed (about ${wordsPerMinute(speed)} words a minute). Book: ${personalMinutes(location?.minutesLeft?.book ?? 0, speed)} min.`
           : "In this chapter, at an average reading speed. ChibaReader learns yours as you read."}
         onseek={(f) => reader?.goToFraction(f)}
+        session={comfort.sessionTimer ? sessionMinutes(session, now) : undefined}
       />
     {:else}
       <span class="hud">Local-first · DRM-free EPUB</span>
@@ -866,6 +951,21 @@
 
 {#if image}
   <Lightbox {image} onclose={() => (image = null)} />
+{/if}
+{#if ruler && info}
+  <!-- Reading ruler (#49): drawn over the page, so it never touches pagination. -->
+  <div
+    class="ruler"
+    aria-hidden="true"
+    data-testid="ruler"
+    style="left: {ruler.x - 8}px; top: {ruler.y - 3}px; width: {ruler.width + 16}px; height: {ruler.height + 6}px"
+  ></div>
+{/if}
+{#if breakNudge}
+  <div class="nudge" role="status" data-testid="break-nudge">
+    <span>Time for a short break: look at something about 20 feet away for 20 seconds.</span>
+    <button onclick={dismissBreak}>Done</button>
+  </div>
 {/if}
 {#if selection}
   <SelectionToolbar
@@ -895,6 +995,66 @@
 {/if}
 
 <style>
+  /* Zero-chrome (#48): fade, never collapse, so nothing reflows. */
+  main > header,
+  main > footer,
+  .turn,
+  .back {
+    transition: opacity 0.4s ease;
+  }
+  main[data-chrome="hidden"] > header,
+  main[data-chrome="hidden"] > footer,
+  main[data-chrome="hidden"] .turn,
+  main[data-chrome="hidden"] .back {
+    opacity: 0;
+    pointer-events: none;
+  }
+  main[data-chrome="hidden"] {
+    cursor: none;
+  }
+  .ruler {
+    position: fixed;
+    z-index: 4;
+    pointer-events: none;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+    box-shadow:
+      inset 0 -2px 0 color-mix(in srgb, var(--accent) 55%, transparent),
+      0 0 18px color-mix(in srgb, var(--glow, var(--accent)) 12%, transparent);
+    transition:
+      top 0.12s ease,
+      left 0.12s ease,
+      width 0.12s ease;
+  }
+  :global(html[data-motion="off"]) .ruler {
+    transition: none;
+  }
+  .nudge {
+    position: fixed;
+    z-index: 24;
+    left: 50%;
+    bottom: 70px;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--raised);
+    color: var(--ui);
+    font-size: 13px;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.35);
+  }
+  .nudge button {
+    padding: 4px 12px;
+    border: 1px solid var(--accent);
+    border-radius: 7px;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+  }
   .icon.marked {
     color: var(--accentB);
   }

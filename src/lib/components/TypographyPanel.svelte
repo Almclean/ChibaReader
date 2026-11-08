@@ -5,11 +5,24 @@
   import { limits, type ReadingSettings } from "$lib/settings";
   import Icon from "./Icon.svelte";
 
+  import { breakOptions, hideOptions, type Comfort } from "$lib/comfort";
+
   let {
     settings,
     onchange,
     onclose,
-  }: { settings: ReadingSettings; onchange: (patch: Partial<ReadingSettings>) => void; onclose: () => void } = $props();
+    comfort,
+    oncomfort,
+    onfullscreen,
+  }: {
+    settings: ReadingSettings;
+    onchange: (patch: Partial<ReadingSettings>) => void;
+    onclose: () => void;
+    /** Focus and comfort (M5), shown below the typography settings. */
+    comfort?: Comfort;
+    oncomfort?: (patch: Partial<Comfort>) => void;
+    onfullscreen?: () => void;
+  } = $props();
 
   const step = (v: number, d: number, min: number, max: number) => Math.min(max, Math.max(min, +(v + d).toFixed(2)));
   const toggles: { key: "justify" | "hyphenate" | "publisherStyles" | "spread"; label: string }[] = [
@@ -98,6 +111,58 @@
       </button>
     {/each}
   </div>
+
+  {#if comfort && oncomfort}
+    <span class="kicker sub">FOCUS</span>
+    <div class="toggles">
+      <button
+        class="toggle"
+        aria-pressed={comfort.dim}
+        data-testid="focus-dim"
+        onclick={() => oncomfort({ dim: !comfort.dim })}
+        title="Fade every paragraph but the one you're reading (↑ ↓ to move)"
+        >Focus dimming<span class="switch" aria-hidden="true"><span></span></span></button
+      >
+      <button
+        class="toggle"
+        aria-pressed={comfort.ruler}
+        data-testid="focus-ruler"
+        onclick={() => oncomfort({ ruler: !comfort.ruler })}
+        title="A band on the line you're reading (↑ ↓ to move)"
+        >Reading ruler<span class="switch" aria-hidden="true"><span></span></span></button
+      >
+      <button
+        class="toggle"
+        aria-pressed={comfort.sessionTimer}
+        onclick={() => oncomfort({ sessionTimer: !comfort.sessionTimer })}
+        >Session timer<span class="switch" aria-hidden="true"><span></span></span></button
+      >
+    </div>
+    <div class="row">
+      <span>Hide interface</span>
+      <select
+        value={comfort.hideChromeAfter}
+        onchange={(e) => oncomfort({ hideChromeAfter: Number((e.target as HTMLSelectElement).value) })}
+        aria-label="Hide the interface after"
+        data-testid="hide-chrome"
+      >
+        {#each hideOptions as s (s)}<option value={s}>{s ? `after ${s} s` : "never"}</option>{/each}
+      </select>
+    </div>
+    <div class="row">
+      <span>Break reminder</span>
+      <select
+        value={comfort.breakEvery}
+        onchange={(e) => oncomfort({ breakEvery: Number((e.target as HTMLSelectElement).value) })}
+        aria-label="Break reminder"
+      >
+        {#each breakOptions as m (m)}<option value={m}>{m ? `every ${m} min` : "off"}</option>{/each}
+      </select>
+    </div>
+    {#if onfullscreen}
+      <button class="wide" onclick={onfullscreen} title="F11">Full screen</button>
+    {/if}
+  {/if}
 </div>
 
 <style>
@@ -158,6 +223,30 @@
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--muted);
+  }
+  .kicker.sub {
+    margin-top: 4px;
+    color: var(--muted);
+  }
+  select {
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--ui);
+    font: inherit;
+    font-size: 13px;
+  }
+  .wide {
+    height: 32px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ui);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
   }
   .row {
     display: flex;
