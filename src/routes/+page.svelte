@@ -787,7 +787,9 @@
     const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
     if (Math.abs(delta) < 4 || performance.now() < wheelLock) return;
     wheelLock = performance.now() + 350;
-    if (delta > 0) reader.next();
+    // On iPad a two-finger trackpad swipe arrives with the opposite sign to a desktop touchpad.
+    const forward = touch ? delta < 0 : delta > 0;
+    if (forward) reader.next();
     else reader.prev();
   }
 
