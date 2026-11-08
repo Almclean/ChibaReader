@@ -100,11 +100,57 @@ const segmenterSearch = function* (strs, query, options = {}) {
     }
 }
 
+// ChibaReader patch (#41): fast accent-insensitive search. The segmenter path compares every
+// grapheme with Intl.Collator, which took 13–35 s on a 325k-word book. Instead, fold the text
+// once (decompose, drop combining marks, optionally lowercase) keeping a map from folded to
+// original positions, and use indexOf. Used for substring search (not whole words).
+const fold = (s, lower, locales) => {
+    const out = []
+    const map = []
+    let i = 0
+    for (const ch of s) {
+        let f = ch.normalize('NFD').replace(/\p{M}/gu, '')
+        if (lower) f = f.toLocaleLowerCase(locales)
+        out.push(f)
+        // One entry per UTF-16 unit: indexOf counts units, not code points.
+        for (let k = 0; k < f.length; k++) map.push(i)
+        i += ch.length
+    }
+    return { text: out.join(''), map }
+}
+
+const foldedSearch = function* (strs, query, options = {}) {
+    const { locales = 'en', sensitivity } = options
+    const lower = sensitivity !== 'case'
+    const haystack = strs.join('')
+    const { text, map } = fold(haystack, lower, locales)
+    const needle = fold(query, lower, locales).text
+    if (!needle) return
+    let index = -1
+    let strIndex = -1
+    let sum = 0
+    while ((index = text.indexOf(needle, index + 1)) > -1) {
+        const start = map[index]
+        const lastChar = map[index + needle.length - 1]
+        // End after the whole original character the match ends in (surrogates, precomposed).
+        const end = lastChar + (haystack.codePointAt(lastChar) > 0xffff ? 2 : 1)
+        while (sum <= start) sum += strs[++strIndex].length
+        const startIndex = strIndex
+        const startOffset = start - (sum - strs[strIndex].length)
+        while (sum < end) sum += strs[++strIndex].length
+        const endIndex = strIndex
+        const endOffset = end - (sum - strs[strIndex].length)
+        const range = { startIndex, startOffset, endIndex, endOffset }
+        yield { range, excerpt: makeExcerpt(strs, range) }
+    }
+}
+
 export const search = (strs, query, options) => {
     const { granularity = 'grapheme', sensitivity = 'base' } = options
     if (!Intl?.Segmenter || granularity === 'grapheme'
     && (sensitivity === 'variant' || sensitivity === 'accent'))
         return simpleSearch(strs, query, options)
+    if (granularity === 'grapheme') return foldedSearch(strs, query, options)
     return segmenterSearch(strs, query, options)
 }
 

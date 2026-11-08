@@ -32,8 +32,9 @@ const MAX_HITS: usize = 40;
 // ---------------------------------------------------------------------------------------------
 // Text extraction
 
-/// Spine documents (zip paths) in reading order.
-pub fn spine(opf: &str, opf_path: &str) -> Vec<String> {
+/// Spine documents in reading order, one entry per spine item so positions match foliate's
+/// section indexes: Some(zip path) for (X)HTML, None for anything else (e.g. SVG pages).
+pub fn spine(opf: &str, opf_path: &str) -> Vec<Option<String>> {
     let mut reader = Reader::from_str(opf);
     let mut items: HashMap<String, (String, String)> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
@@ -65,9 +66,12 @@ pub fn spine(opf: &str, opf_path: &str) -> Vec<String> {
     }
     order
         .into_iter()
-        .filter_map(|id| items.get(&id))
-        .filter(|(_, mt)| mt.contains("html"))
-        .map(|(href, _)| crate::library::resolve_href(opf_path, href))
+        .map(|id| {
+            items
+                .get(&id)
+                .filter(|(_, mt)| mt.contains("html"))
+                .map(|(href, _)| crate::library::resolve_href(opf_path, href))
+        })
         .collect()
 }
 
@@ -166,7 +170,10 @@ fn read_entry(zip: &mut zip::ZipArchive<BufReader<File>>, name: &str) -> Option<
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
-fn open_spine(path: &Path) -> Option<(zip::ZipArchive<BufReader<File>>, Vec<String>)> {
+/// An open EPUB and its spine (see `spine`).
+type OpenSpine = (zip::ZipArchive<BufReader<File>>, Vec<Option<String>>);
+
+fn open_spine(path: &Path) -> Option<OpenSpine> {
     let mut zip = zip::ZipArchive::new(BufReader::new(File::open(path).ok()?)).ok()?;
     let container = read_entry(&mut zip, "META-INF/container.xml")?;
     let opf_path = container
@@ -187,7 +194,8 @@ pub fn section_texts(path: &Path) -> Option<Vec<String>> {
     Some(
         docs.iter()
             .map(|d| {
-                read_entry(&mut zip, d)
+                d.as_deref()
+                    .and_then(|d| read_entry(&mut zip, d))
                     .map(|h| html_text(&h))
                     .unwrap_or_default()
             })
@@ -197,7 +205,64 @@ pub fn section_texts(path: &Path) -> Option<Vec<String>> {
 
 fn section_text(path: &Path, section: usize) -> Option<String> {
     let (mut zip, docs) = open_spine(path)?;
-    read_entry(&mut zip, docs.get(section)?).map(|h| html_text(&h))
+    read_entry(&mut zip, docs.get(section)?.as_deref()?).map(|h| html_text(&h))
+}
+
+/// Fold text for matching like the reader's accent-insensitive search: decompose, drop
+/// combining marks, and lowercase unless case matters.
+pub fn fold(text: &str, match_case: bool) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    use unicode_normalization::char::is_combining_mark;
+    let stripped = text.nfd().filter(|c| !is_combining_mark(*c));
+    if match_case {
+        stripped.collect()
+    } else {
+        stripped.flat_map(char::to_lowercase).collect()
+    }
+}
+
+/// Chapters (section indexes) whose text contains `query`, for narrowing in-book search to
+/// chapters that can match (#41). Whitespace in the query matches any run of whitespace.
+pub fn sections_containing(
+    path: &Path,
+    query: &str,
+    match_case: bool,
+    match_diacritics: bool,
+) -> Option<Vec<usize>> {
+    let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let needle = norm(query);
+    if needle.is_empty() {
+        return Some(Vec::new());
+    }
+    let prep = |s: &str| match (match_case, match_diacritics) {
+        (true, true) => s.to_owned(),
+        (false, true) => s.to_lowercase(),
+        (case, false) => fold(s, case),
+    };
+    let needle = prep(&needle);
+    Some(
+        section_texts(path)?
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| !t.is_empty() && prep(t).contains(&needle))
+            .map(|(i, _)| i)
+            .collect(),
+    )
+}
+
+#[tauri::command]
+pub async fn book_search_sections(
+    path: String,
+    query: String,
+    match_case: bool,
+    match_diacritics: bool,
+) -> Result<Vec<usize>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        sections_containing(Path::new(&path), &query, match_case, match_diacritics)
+            .ok_or_else(|| "unreadable book".to_owned())
+    })
+    .await
+    .map_err(err)?
 }
 
 /// A short excerpt around the first occurrence of any query word.
@@ -541,8 +606,15 @@ mod tests {
         </manifest><spine><itemref idref="a"/><itemref idref="b"/><itemref idref="img"/></spine></package>"#;
         assert_eq!(
             spine(opf, "OEBPS/content.opf"),
-            ["OEBPS/text/a one.xhtml", "OEBPS/text/b.xhtml"]
+            [
+                Some("OEBPS/text/a one.xhtml".to_owned()),
+                Some("OEBPS/text/b.xhtml".to_owned()),
+                None
+            ],
+            "non-HTML spine items keep their place so indexes match foliate's sections"
         );
+        assert_eq!(fold("Café NAÏVE", false), "cafe naive");
+        assert_eq!(fold("Café", true), "Cafe");
     }
 
     #[test]
@@ -655,6 +727,25 @@ mod tests {
             size / 1_000_000
         );
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Local only: time the in-book search pre-filter on one big book (counts only).
+    ///   BIG_BOOK=... cargo test --release --manifest-path src-tauri/Cargo.toml prefilter_big -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn prefilter_big() {
+        let Ok(book) = std::env::var("BIG_BOOK") else {
+            return;
+        };
+        for q in ["the", "quintessential", "whale", "Café"] {
+            let t = std::time::Instant::now();
+            let s = sections_containing(Path::new(&book), q, false, false).unwrap();
+            println!(
+                "prefilter {q:>16}: {:>4} sections in {:.1?}",
+                s.len(),
+                t.elapsed()
+            );
+        }
     }
 
     /// Rewrite a test EPUB with one chapter in its spine.

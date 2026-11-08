@@ -462,6 +462,64 @@ test("the glow around the page takes the cover's colour, and can be turned off (
   });
 });
 
+test("footnotes open in a popover over the page (#40)", async () => {
+  await withApp("footnote", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    const { f: before } = await app.waitFor<{ f: number }>(progress());
+    await app.waitFor(`return window.__chibaTest.clickInBook('a[href^="#fn"], a[epub\\\\:type="noteref"]')`);
+    await app.waitFor(`return document.querySelector('[data-testid="footnote"]').classList.contains("open")`);
+    // The note's own view renders the note text (soft hyphens aside).
+    await app.waitFor(
+      `const v = document.querySelector('[data-testid="footnote"] foliate-view');
+       const doc = v?.renderer?.getContents?.()[0]?.doc;
+       return !!doc && doc.body.textContent.replaceAll("\\u00ad", "").includes("Footnote 1.")`,
+    );
+    const { f: after } = await app.waitFor<{ f: number }>(progress(-1));
+    assert.equal(after, before, "reading position unchanged");
+    await app.exec(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`);
+    await app.waitFor(`return !document.querySelector('[data-testid="footnote"]').classList.contains("open")`);
+  });
+});
+
+test("in-book search lists matches and jumps to one (#41)", async () => {
+  await withApp("book-search", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    await app.exec(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true }))`);
+    await app.waitFor(`return !!document.querySelector('[data-testid="book-search"]')`);
+    await app.exec(
+      `const s = document.querySelector('[data-testid="book-search"]'); s.value = "CHAPTER"; s.dispatchEvent(new Event("input", { bubbles: true })); s.form.requestSubmit()`,
+    );
+    const status = await app.waitFor<string>(
+      `const t = document.querySelector('[data-testid="search-status"]')?.textContent; return t && !t.includes("…") && t`,
+    );
+    assert.match(status, /[1-9]\d*\s+matches/);
+    const { f: start } = await app.waitFor<{ f: number }>(progress());
+    // The last match is in a later chapter.
+    await app.exec(`[...document.querySelectorAll('[data-testid="search-panel"] .hit')].at(-1).click()`);
+    await app.waitFor(progress(start + 0.05));
+  });
+});
+
+test("pictures open in a zoomable lightbox (#44)", async () => {
+  await withApp("lightbox", async (app) => {
+    await openBook(app, "image-pages");
+    await app.waitFor<string>(title);
+    await app.waitFor(`return window.__chibaTest.clickInBook("#plate_1")`);
+    await app.waitFor(`return !!document.querySelector('[data-testid="lightbox-image"]')?.complete`);
+    await click(app, 'button[aria-label="Zoom in"]');
+    assert.equal(
+      await app.waitFor<string>(`return document.querySelector('[data-testid="lightbox-zoom"]').textContent`),
+      "125%",
+    );
+    await app.exec(
+      `document.querySelector('[data-testid="lightbox"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+    );
+    await app.waitFor(`return !document.querySelector('[data-testid="lightbox"]')`);
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");
