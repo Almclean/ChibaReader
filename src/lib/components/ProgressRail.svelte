@@ -1,38 +1,80 @@
 <script lang="ts">
-  // HUD progress rail (#30 MVP slice): glowing fill, chapter ticks, click/arrow keys to seek.
+  // HUD progress rail (#30): glowing fill, chapter ticks with a hover preview, monospace
+  // readouts (page in chapter, time left, %). Keyboard: arrows nudge 1%, Page Up/Down jump
+  // between chapters, Home/End go to the start and end.
   let {
     fraction,
     markers,
     chapter,
+    page,
+    minutesLeft,
     onseek,
   }: {
     fraction: number;
     markers: { label: string; fraction: number }[];
     chapter?: string;
+    page?: { current: number; total: number };
+    minutesLeft?: number;
     onseek: (fraction: number) => void;
   } = $props();
 
   let rail: HTMLDivElement;
   const pct = $derived(Math.round(fraction * 100));
+  let hover = $state<{ x: number; label: string } | null>(null);
+
+  const at = (event: MouseEvent) => {
+    const r = rail.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (event.clientX - r.left) / r.width));
+  };
+  /** The chapter containing a fraction: the last marker at or before it. */
+  const chapterAt = (f: number) => markers.filter((m) => m.fraction <= f + 1e-9).at(-1)?.label ?? "";
 
   function seek(event: MouseEvent) {
-    const r = rail.getBoundingClientRect();
-    onseek(Math.min(1, Math.max(0, (event.clientX - r.left) / r.width)));
+    onseek(at(event));
+  }
+
+  function preview(event: MouseEvent) {
+    const f = at(event);
+    hover = { x: f * 100, label: chapterAt(f) };
   }
 
   function key(event: KeyboardEvent) {
-    const d = event.key === "ArrowRight" ? 0.01 : event.key === "ArrowLeft" ? -0.01 : 0;
-    if (!d) return;
+    const starts = markers.map((m) => m.fraction);
+    const next = starts.find((f) => f > fraction + 1e-4);
+    const prev = starts.filter((f) => f < fraction - 1e-4).at(-1);
+    const target: Record<string, number | undefined> = {
+      ArrowRight: fraction + 0.01,
+      ArrowLeft: fraction - 0.01,
+      PageDown: next ?? 1,
+      PageUp: prev ?? 0,
+      Home: 0,
+      End: 1,
+    };
+    if (!(event.key in target)) return;
     event.preventDefault();
     event.stopPropagation();
-    onseek(Math.min(1, Math.max(0, fraction + d)));
+    onseek(Math.min(1, Math.max(0, target[event.key]!)));
   }
+
+  const timeLeft = $derived(
+    minutesLeft === undefined
+      ? ""
+      : minutesLeft < 1
+        ? "under a min left"
+        : minutesLeft < 60
+          ? `${minutesLeft} min left`
+          : `${Math.floor(minutesLeft / 60)} h ${minutesLeft % 60} min left`,
+  );
 </script>
 
 <div class="hud">
   <div class="labels">
     <span class="chapter">{chapter ?? ""}</span>
-    <span class="pct" data-testid="progress" data-fraction={fraction}>{pct}%</span>
+    <span class="readouts">
+      {#if page}<span data-testid="page-readout">p. {page.current}/{page.total}</span>{/if}
+      {#if timeLeft}<span title="In this chapter, at an average reading speed">{timeLeft}</span>{/if}
+      <span class="pct" data-testid="progress" data-fraction={fraction}>{pct}%</span>
+    </span>
   </div>
   <div
     class="rail"
@@ -44,14 +86,20 @@
     aria-valuemax={100}
     aria-valuenow={pct}
     aria-valuetext="{pct}% {chapter ?? ''}"
+    aria-keyshortcuts="PageUp PageDown Home End"
     onclick={seek}
     onkeydown={key}
+    onmousemove={preview}
+    onmouseleave={() => (hover = null)}
   >
     {#each markers as m (m.fraction + m.label)}
-      <span class="tick" style="left: {m.fraction * 100}%" title={m.label}></span>
+      <span class="tick" style="left: {m.fraction * 100}%"></span>
     {/each}
     <span class="fill" style="width: {fraction * 100}%"></span>
     <span class="knob" style="left: {fraction * 100}%"></span>
+    {#if hover?.label}
+      <span class="preview" style="left: {hover.x}%" aria-hidden="true">{hover.label}</span>
+    {/if}
   </div>
 </div>
 
@@ -79,6 +127,11 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .readouts {
+    display: flex;
+    gap: 14px;
+    flex: none;
   }
   .pct {
     color: var(--accent);
@@ -115,7 +168,7 @@
     bottom: 0;
     border-radius: 2px;
     background: var(--accent);
-    box-shadow: 0 0 10px var(--accent);
+    box-shadow: 0 0 10px var(--glow, var(--accent));
   }
   .knob {
     position: absolute;
@@ -127,5 +180,25 @@
     background: var(--surface);
     border: 2px solid var(--accent);
     box-sizing: border-box;
+  }
+  .preview {
+    position: absolute;
+    bottom: 14px;
+    transform: translateX(-50%);
+    max-width: 280px;
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--raised);
+    color: var(--ui);
+    font:
+      11px "JetBrains Mono Variable",
+      ui-monospace,
+      monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
   }
 </style>
