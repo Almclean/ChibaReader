@@ -73,6 +73,8 @@ export interface ReaderLocation {
   /** Rough minutes left in the section and the book at an average reading speed. A personal
    *  reading speed replaces this in #43. */
   minutesLeft?: { section: number; book: number };
+  /** Characters of text on the visible page, for measuring reading speed (#43). */
+  pageChars?: number;
 }
 
 export interface BookInfo {
@@ -491,6 +493,7 @@ export class Reader extends EventTarget {
       tocLabel: d.tocItem?.label?.trim(),
       page: this.#sectionPage(),
       minutesLeft: d.time ? { section: Math.ceil(d.time.section), book: Math.ceil(d.time.total) } : undefined,
+      pageChars: d.range ? d.range.toString().replace(/\s+/g, " ").replaceAll("­", "").length : undefined,
     };
     this.dispatchEvent(new CustomEvent("relocate", { detail: this.#location }));
   }
