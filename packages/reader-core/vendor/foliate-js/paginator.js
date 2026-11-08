@@ -52,6 +52,18 @@ const uncollapse = range => {
     return range
 }
 
+// ChibaReader patch (#70): a range between element boundaries with no text in between (a
+// spread showing two full-page images: start in one <img>, end in the next) has no client
+// rects, so navigating to it silently stayed on the section's first page. Fall back to the
+// element where the range starts.
+const rangeStartRect = range => {
+    const { startContainer: c, startOffset: o } = range ?? {}
+    if (!c) return
+    const el = c.nodeType !== 1 ? c.parentElement
+        : c.childNodes[o]?.nodeType === 1 ? c.childNodes[o] : c
+    return el?.getBoundingClientRect()
+}
+
 const makeRange = (doc, node, start, end = start) => {
     const range = doc.createRange()
     range.setStart(node, start)
@@ -933,6 +945,7 @@ export class Paginator extends HTMLElement {
             // previous column, there is an extra zero width rect in that column
             const rect = Array.from(rects)
                 .find(r => r.width > 0 && r.height > 0) || rects[0]
+                || rangeStartRect(anchor)
             if (!rect) return
             await this.#scrollToRect(rect, reason)
             return

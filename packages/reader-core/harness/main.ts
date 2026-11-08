@@ -20,11 +20,19 @@ const harness = {
   },
   async open(
     url: string,
-    opts: { layout?: Partial<LayoutOptions>; typography?: Partial<Typography>; startAt?: string | number } = {},
+    opts: {
+      layout?: Partial<LayoutOptions>;
+      typography?: Partial<Typography>;
+      startAt?: string | number;
+      /** Insert soft hyphens even where the engine hyphenates natively (#20). */
+      hyphenationFallback?: boolean;
+    } = {},
   ) {
     reader?.close();
     container.replaceChildren();
-    reader = new Reader(container, opts.layout, opts.typography);
+    reader = new Reader(container, opts.layout, opts.typography, {
+      forceHyphenationFallback: opts.hyphenationFallback,
+    });
     const relocated = new Promise((r) => reader!.addEventListener("relocate", r, { once: true }));
     const info = await reader.open(url, opts.startAt);
     await relocated;

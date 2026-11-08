@@ -27,10 +27,16 @@ const paragraph = (rand: () => number, sentences: number): string =>
     return s[0].toUpperCase() + s.slice(1) + ".";
   }).join(" ");
 
-const xhtml = (title: string, body: string, lang: string, dir: string) => `<?xml version="1.0" encoding="UTF-8"?>
+const xhtml = (
+  title: string,
+  body: string,
+  lang: string,
+  dir: string,
+  css = "",
+) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${lang}" lang="${lang}" dir="${dir}">
-<head><title>${title}</title></head>
+<head><title>${title}</title>${css ? `<style>${css}</style>` : ""}</head>
 <body>
 ${body}
 </body>
@@ -48,6 +54,10 @@ interface FixtureSpec {
   epub2?: boolean;
   /** Extra markup inserted into chapter 1 (used to provoke layout failures). */
   extra?: string;
+  /** Publisher stylesheet for every chapter. */
+  css?: string;
+  /** Wrap each chapter title's text in a span (as Calibre conversions do). */
+  titleSpan?: boolean;
 }
 
 const makeEpub = (spec: FixtureSpec): Uint8Array => {
@@ -67,7 +77,7 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
       id: `ch${n}`,
       href: `text/ch${n}.xhtml`,
       title: `Chapter ${n}`,
-      body: `<section epub:type="chapter"><h1>Chapter ${n}</h1>\n${paras.join("\n")}</section>`,
+      body: `<section epub:type="chapter"><h1>${spec.titleSpan ? `<span class="title">Chapter ${n}</span>` : `Chapter ${n}`}</h1>\n${paras.join("\n")}</section>`,
     };
   });
 
@@ -119,7 +129,7 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
   };
   if (spec.epub2) files["OEBPS/toc.ncx"] = strToU8(ncx);
   else files["OEBPS/text/nav.xhtml"] = strToU8(xhtml("Contents", nav, spec.lang, spec.dir));
-  for (const c of chapters) files[`OEBPS/${c.href}`] = strToU8(xhtml(c.title, c.body, spec.lang, spec.dir));
+  for (const c of chapters) files[`OEBPS/${c.href}`] = strToU8(xhtml(c.title, c.body, spec.lang, spec.dir, spec.css));
   // Fixed mtime keeps output byte-identical between runs.
   return zipSync(files, { mtime: new Date("2026-01-01T00:00:00Z") });
 };
@@ -171,6 +181,56 @@ export const fixtures: FixtureSpec[] = [
 <table><tr><td style="width: 684px">a cell with a fixed width far wider than the column</td></tr></table>
 <table><tr><td>https://example.com/a/very/long/unbroken/path/segment-without-spaces-0123456789abcdefghijklmnopqrstuvwxyz</td></tr></table>
 <hr style="width: 600px"/>`,
+  },
+  {
+    name: "publisher-fonts",
+    title: "House Typefaces",
+    lang: "en",
+    dir: "ltr",
+    chapters: 1,
+    paragraphs: 8,
+    seed: 8,
+    // How Calibre/Kindle conversions set fonts: on body, on every p, and on generated classes.
+    // The reader's font choice must win over all of them, but code stays monospace.
+    css: `body { font-family: "Courier New", monospace; }
+p { font-family: "Trebuchet MS", sans-serif; }
+.calibre3 { font-family: Arial, sans-serif; }
+code { font-family: "Courier New", monospace; }`,
+    extra: `<p class="calibre3" id="classed">A paragraph with a <span class="calibre3" id="span">classed span</span>.</p>
+<p id="code-para">Run <code id="code">make fixtures</code> first.</p>`,
+  },
+  {
+    name: "image-pages",
+    title: "Plates and Markers",
+    lang: "en",
+    dir: "ltr",
+    chapters: 2,
+    paragraphs: 12,
+    seed: 9,
+    // Pages that hold only an image, as in picture books and Kindle page-image runs (#70). Their
+    // visible ranges run from one image to the next with no text between, so they have no client
+    // rects: restoring a position there used to land on the section's first page.
+    extra: `<div id="plates">${[1, 2, 3, 4]
+      .map(
+        (n) =>
+          `<svg xmlns="http://www.w3.org/2000/svg" id="plate_${n}" width="300" height="1200" viewBox="0 0 300 1200" style="display: block; background: #16204a"></svg>`,
+      )
+      .join("")}</div>`,
+  },
+  {
+    name: "tight-headings",
+    title: "Solid Leading",
+    lang: "en",
+    dir: "ltr",
+    chapters: 2,
+    paragraphs: 20,
+    seed: 10,
+    // #69: headings set solid (line-height equal to font-size) at the top of a column. The
+    // title span's content area is taller than its line, so its rect pokes a few px above the
+    // column although every glyph is visible. This is not clipping.
+    titleSpan: true,
+    css: `body { margin: 0; } section { margin: 0; padding: 0; }
+h1 { margin: 0; font-size: 36px; line-height: 1; }`,
   },
   {
     name: "scripted",

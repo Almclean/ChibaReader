@@ -12,6 +12,11 @@
   offer upstream):
   - `paginator.js` `View.render()` and `Paginator.render()`: skip rendering and re-anchoring while the section
     document has no `<body>` yet (#65).
+  - `paginator.js` `#scrollToAnchor()`: when a range has no client rects (it runs between element
+    boundaries with no text, e.g. a spread of two full-page images), scroll to the element where it
+    starts instead of not moving at all (#70).
+  - `epubcfi.js` `partsToNode()` and `nodeToParts()`: soft hyphens (U+00AD) are zero-width in character
+    offsets, so CFIs don't change when the reader inserts soft hyphens for hyphenation (#20).
 
 ### Upgrading
 

@@ -26,6 +26,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run check
+      - run: npm run test:unit
 
   engines:
     name: Engines (${{ matrix.os }})
