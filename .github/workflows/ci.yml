@@ -1,9 +1,13 @@
 name: CI
 
+# Docs-only changes skip the build and test jobs; docs.yml checks their formatting instead.
+# A change that touches any other file still runs everything.
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
 
 concurrency:
   group: ci-${{ github.ref }}
