@@ -2,6 +2,7 @@
   // MVP reading shell (#13, #14, #16, #17, #18): open, paginate, resume, navigate and style
   // books. Layout and look follow the approved mockups (#22); The Stacks (#35) comes later.
   import { onMount } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import {
     Reader,
@@ -225,6 +226,8 @@
         else if (p.paths.length) error = "Drop an .epub file to open it.";
       }
     });
+    // macOS: the OS asks a running app to open a double-clicked .epub (see lib.rs).
+    const unlistenOpen = listen<string>("open-file", (event) => openPath(event.payload));
     const ro = new ResizeObserver(([entry]) => (stageWidth = entry.contentRect.width));
     ro.observe(container);
 
@@ -260,6 +263,7 @@
 
     return () => {
       unlisten.then((fn) => fn());
+      unlistenOpen.then((fn) => fn());
       ro.disconnect();
       closeBook();
     };

@@ -138,10 +138,21 @@ pub fn set_pref(key: String, value: String, store: State<'_, Store>) -> Result<(
     store.set_pref(&key, &value).map_err(db_err)
 }
 
-/// The first `.epub` argument the app was launched with (file association, CLI, E2E tests).
+/// A book handed to the app by the OS before the window was ready to receive it (macOS
+/// delivers file-association opens as an `Opened` event, not a launch argument).
+#[derive(Default)]
+pub struct PendingOpen(pub Mutex<Option<String>>);
+
+/// The book the app was asked to open at launch: a pending OS open (macOS) or the first
+/// `.epub` launch argument (Windows/Linux file association, CLI).
 #[tauri::command]
-pub fn initial_book() -> Option<String> {
-    first_epub_arg(std::env::args().skip(1))
+pub fn initial_book(pending: State<'_, PendingOpen>) -> Option<String> {
+    pending
+        .0
+        .lock()
+        .unwrap()
+        .take()
+        .or_else(|| first_epub_arg(std::env::args().skip(1)))
 }
 
 fn first_epub_arg(args: impl IntoIterator<Item = String>) -> Option<String> {
