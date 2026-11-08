@@ -349,6 +349,22 @@ td { white-space: nowrap; }`,
     cover: true,
   },
   {
+    name: "inline-list",
+    title: "Long Bibliography",
+    lang: "en",
+    dir: "ltr",
+    chapters: 1,
+    paragraphs: 4,
+    seed: 14,
+    // #69: a whole list made inline-block, several pages long. Chromium doesn't split
+    // inline-blocks across columns, so everything after its first page was cut off.
+    css: `ol.refs { display: inline-block; }`,
+    extra: `<div><ol class="refs">${Array.from(
+      { length: 120 },
+      (_, i) => `<li><p>Reference ${i + 1}: an archive of lanterns and maps, second edition, with notes.</p></li>`,
+    ).join("")}</ol></div>`,
+  },
+  {
     name: "many-images",
     title: "Inline Marks",
     lang: "en",
