@@ -1,3 +1,4 @@
+mod annotations;
 mod books;
 mod calibre;
 mod edits;
@@ -67,6 +68,10 @@ pub fn run() {
             search::fulltext_status,
             search::fulltext_pause,
             search::book_search_sections,
+            annotations::annotations_list,
+            annotations::annotation_save,
+            annotations::annotation_delete,
+            annotations::write_export,
             tint::cover_tint,
             shelves::shelves_list,
             shelves::shelf_create,

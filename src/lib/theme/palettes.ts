@@ -49,8 +49,10 @@ export interface Preset {
   page: string;
 }
 
-const DARK_HIGHLIGHTS: PagePalette["highlights"] = ["#5c4a12", "#1e4a33", "#1d3a5c", "#5a2140"];
-const LIGHT_HIGHLIGHTS: PagePalette["highlights"] = ["#f6e39a", "#c8ebc4", "#c5dcf6", "#f4c6dc"];
+// Highlight inks are drawn at 30% opacity over the page (foliate overlayer): bright on dark
+// pages, mid-saturated on light ones.
+const DARK_HIGHLIGHTS: PagePalette["highlights"] = ["#ffd54a", "#5fe08a", "#5cb8ff", "#ff7ab8"];
+const LIGHT_HIGHLIGHTS: PagePalette["highlights"] = ["#f2c200", "#3cbf6a", "#3d8cff", "#ff5fa2"];
 
 export const chromePalettes: ChromePalette[] = [
   {

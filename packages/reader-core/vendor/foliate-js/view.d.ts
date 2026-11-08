@@ -73,6 +73,9 @@ export declare class View extends HTMLElement {
     | { label: string; subitems: { cfi: string; excerpt: unknown }[] }
   >;
   clearSearch(): void;
+  /** Show an annotation (a CFI); foliate then emits "draw-annotation" to draw it. */
+  addAnnotation(annotation: { value: string }): Promise<unknown>;
+  deleteAnnotation(annotation: { value: string }): Promise<unknown>;
   resolveCFI(cfi: string): { index: number; anchor: (doc: Document) => Range | Element };
   getSectionFractions(): number[];
   goToFraction(fraction: number): Promise<void>;

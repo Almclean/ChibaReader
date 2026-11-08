@@ -520,6 +520,56 @@ test("pictures open in a zoomable lightbox (#44)", async () => {
   });
 });
 
+test("highlights, notes, bookmarks and quote cards (#42, #47)", async () => {
+  const items = `document.querySelectorAll('[data-testid="annotation-item"]')`;
+  await withApp("annotations-1", async (app) => {
+    await openBook(app, "long-chapter");
+    await app.waitFor<string>(title);
+    // Select text: the toolbar appears; pick a colour.
+    await app.waitFor(`return window.__chibaTest.selectInBook("p", 30)`);
+    await click(app, '[data-testid="highlight-2"]');
+    await app.waitFor(`return !document.querySelector('[data-testid="selection-toolbar"]')`);
+    // A second selection gets a note.
+    await app.waitFor(`return window.__chibaTest.selectInBook("p + p", 20)`);
+    await click(app, '[data-testid="add-note"]');
+    await app.exec(
+      `const t = document.querySelector('[data-testid="note-input"]'); t.value = "Worth rereading"; t.dispatchEvent(new Event("input", { bubbles: true }))`,
+    );
+    await click(app, '[data-testid="note-save"]');
+    // Bookmark this page.
+    await click(app, '[data-testid="bookmark-button"]');
+    await app.waitFor(
+      `return document.querySelector('[data-testid="bookmark-button"]').getAttribute("aria-pressed") === "true"`,
+    );
+    // The notes panel lists all three.
+    await click(app, '[data-testid="notes-button"]');
+    await app.waitFor(`return ${items}.length === 3`);
+    assert.ok(
+      (
+        await app.exec<string>(`return document.querySelector('[data-testid="annotations-panel"]').textContent`)
+      ).includes("Worth rereading"),
+    );
+    // A quote card renders the highlight in the current palette.
+    await app.waitFor(`return window.__chibaTest.selectInBook("p", 30)`);
+    await click(app, '[data-testid="quote-card"]');
+    await app.waitFor(
+      `const c = document.querySelector('[data-testid="quote-canvas"]'); return !!c && c.width === 1080 && c.height >= 560`,
+    );
+  });
+  await withApp("annotations-2", async (app) => {
+    await openBook(app, "long-chapter");
+    await app.waitFor<string>(title);
+    await click(app, '[data-testid="notes-button"]');
+    await app.waitFor(`return ${items}.length === 3`);
+    // Unbookmark from the toolbar: the panel follows.
+    await app.waitFor(
+      `return document.querySelector('[data-testid="bookmark-button"]').getAttribute("aria-pressed") === "true"`,
+    );
+    await click(app, '[data-testid="bookmark-button"]');
+    await app.waitFor(`return ${items}.length === 2`);
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");
