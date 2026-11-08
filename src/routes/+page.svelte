@@ -1,7 +1,7 @@
 <script lang="ts">
   // MVP reading shell (#13, #14, #16, #17, #18): open, paginate, resume, navigate and style
   // books. Layout and look follow the approved mockups (#22); The Stacks (#35) comes later.
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import {
@@ -52,7 +52,8 @@
     settingsForBook,
     type ReadingSettings,
   } from "$lib/settings";
-  import { defaultChoice, resolveTheme, type PagePalette, type ThemeChoice } from "$lib/theme/palettes";
+  import { defaultChoice, presets, resolveTheme, type PagePalette, type ThemeChoice } from "$lib/theme/palettes";
+  import { warm } from "$lib/theme/warmth";
   import {
     applyBackdrop,
     applyEffects,
@@ -73,6 +74,7 @@
     defaultComfort,
     loadComfort,
     saveComfort,
+    scheduledPeriod,
     sessionMinutes,
     touchSession,
     type Comfort,
@@ -243,7 +245,36 @@
   let settings = $state<ReadingSettings>({ ...defaultSettings });
   let stageWidth = $state(0);
 
-  const theme = $derived(resolveTheme(themeChoice, customPages));
+  /** Comfort and focus settings (M5). */
+  let comfort = $state<Comfort>({ ...defaultComfort });
+
+  // Time-of-day themes and warmth (#50): a schedule picks the day or night preset; warmth is
+  // applied to whichever page palette is showing, within the comfort band.
+  let systemDark = $state(matchMedia("(prefers-color-scheme: dark)").matches);
+  let clock = $state(Date.now());
+  const period = $derived(scheduledPeriod(comfort.schedule, new Date(clock), systemDark));
+  const effectiveChoice = $derived<ThemeChoice>(
+    period ? { chrome: comfort.schedule[period], page: comfort.schedule[period] } : themeChoice,
+  );
+  const theme = $derived.by(() => {
+    const t = resolveTheme(effectiveChoice, customPages);
+    return { chrome: t.chrome, page: warm(t.page, comfort.warmth / 100) };
+  });
+
+  // Apply the theme whenever it changes; scheduled switches cross-fade.
+  let appliedPeriod: "day" | "night" | null | undefined;
+  $effect(() => {
+    const t = theme;
+    const apply = () => {
+      applyTheme(t.chrome, t.page);
+      untrack(() => reader?.setTypography(typography(settings)));
+    };
+    const switched = appliedPeriod !== undefined && period !== appliedPeriod;
+    appliedPeriod = period;
+    const vt = (document as Document & { startViewTransition?: (cb: () => void) => unknown }).startViewTransition;
+    if (switched && vt && document.documentElement.dataset.motion !== "off") vt.call(document, apply);
+    else apply();
+  });
   const typography = (s: ReadingSettings): Partial<Typography> => ({
     fontFamily: fontById(s.fontId).stack,
     fontSize: s.fontSize,
@@ -398,7 +429,6 @@
   // Save the reading position shortly after it settles (#16).
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   // Comfort and focus (#48, #49, #51) ---------------------------------------------------------
-  let comfort = $state<Comfort>({ ...defaultComfort });
   let ruler = $state<Selection["rect"] | null>(null);
   let chromeHidden = $state(false);
   let session = $state<Session | null>(null);
@@ -496,9 +526,17 @@
   }
 
   function pickTheme(choice: ThemeChoice) {
+    // With a schedule running, picking a preset sets the current period's theme; anything else
+    // (a mix, an accent) is a manual choice and turns the schedule off.
+    if (period) {
+      const preset = choice.chrome === choice.page && !choice.accent && presets.some((p) => p.id === choice.chrome);
+      if (preset) {
+        changeComfort({ schedule: { ...comfort.schedule, [period]: choice.chrome } });
+        return;
+      }
+      changeComfort({ schedule: { ...comfort.schedule, mode: "off" } });
+    }
     themeChoice = choice;
-    applyTheme(theme.chrome, theme.page);
-    reader?.setTypography(typography(settings));
     saveTheme(choice).catch(() => {});
   }
 
@@ -638,6 +676,11 @@
       if (document.visibilityState === "visible") pageOpenedAt = performance.now();
     };
     document.addEventListener("visibilitychange", onVisibility);
+    // Schedules (#50): the clock ticks each minute; the system's dark mode is followed live.
+    const tick = setInterval(() => (clock = Date.now()), 60_000);
+    const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+    const onDark = () => (systemDark = darkQuery.matches);
+    darkQuery.addEventListener("change", onDark);
 
     loadPrefs()
       .then((prefs) => {
@@ -648,7 +691,6 @@
       })
       .catch(() => {})
       .finally(() => {
-        applyTheme(theme.chrome, theme.page);
         refreshRecent();
         initialBookPath().then((path) => {
           if (path) openPath(path);
@@ -733,6 +775,8 @@
       ro.disconnect();
       reduced.removeEventListener("change", onReduced);
       document.removeEventListener("visibilitychange", onVisibility);
+      clearInterval(tick);
+      darkQuery.removeEventListener("change", onDark);
       closeBook();
     };
   });
@@ -898,6 +942,9 @@
               {customPages}
               {effects}
               {micaSupported}
+              {comfort}
+              oncomfort={changeComfort}
+              {period}
               onpick={pickTheme}
               oneffects={changeEffects}
               onsave={saveCustomPage}

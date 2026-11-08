@@ -635,6 +635,48 @@ test("zero-chrome, focus ruler and session timer (#48, #49, #51)", async () => {
   });
 });
 
+test("warmth warms the page and schedules switch themes by time of day (#50)", async () => {
+  const pageRgb = `const c = window.__chibaTest.bookColors(); return c && c.background`;
+  const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  await withApp("day-night", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    await click(app, '[data-testid="theme-button"]');
+    await click(app, '[data-testid="preset-archivist"]');
+    const before = await app.waitFor<string>(`const b = (() => { ${pageRgb} })(); return b === "rgb(17, 22, 42)" && b`);
+    await app.exec(
+      `const s = document.querySelector('[data-testid="warmth"]'); s.value = "100"; s.dispatchEvent(new Event("input", { bubbles: true }))`,
+    );
+    const warmed = await app.waitFor<string>(
+      `const b = (() => { ${pageRgb} })(); return b !== ${JSON.stringify(before)} && b`,
+    );
+    const [r, , b] = warmed.match(/\d+/g)!.map(Number);
+    assert.ok(r > 17 && b < 42, `warmer and less blue: ${warmed}`);
+    await app.exec(
+      `const s = document.querySelector('[data-testid="warmth"]'); s.value = "0"; s.dispatchEvent(new Event("input", { bubbles: true }))`,
+    );
+    // Night is now (night began an hour ago, day starts in an hour): Paper by day, Neon Noir by night.
+    const now = new Date();
+    await click(app, '[data-testid="schedule-times"]');
+    await app.exec(
+      `const [day, night] = document.querySelectorAll(".sched select"); day.value = "paper"; day.dispatchEvent(new Event("change", { bubbles: true }));
+       night.value = "noir"; night.dispatchEvent(new Event("change", { bubbles: true }));
+       const [dayFrom, nightFrom] = document.querySelectorAll('.sched input[type="time"]');
+       dayFrom.value = ${JSON.stringify(hhmm(new Date(now.getTime() + 3_600_000)))}; dayFrom.dispatchEvent(new Event("change", { bubbles: true }));
+       nightFrom.value = ${JSON.stringify(hhmm(new Date(now.getTime() - 3_600_000)))}; nightFrom.dispatchEvent(new Event("change", { bubbles: true }));`,
+    );
+    await app.waitFor(`return document.documentElement.dataset.theme === "noir/noir"`);
+    // Swap the times: it's day now.
+    await app.exec(
+      `const [dayFrom, nightFrom] = document.querySelectorAll('.sched input[type="time"]');
+       dayFrom.value = ${JSON.stringify(hhmm(new Date(now.getTime() - 3_600_000)))}; dayFrom.dispatchEvent(new Event("change", { bubbles: true }));
+       nightFrom.value = ${JSON.stringify(hhmm(new Date(now.getTime() + 3_600_000)))}; nightFrom.dispatchEvent(new Event("change", { bubbles: true }));`,
+    );
+    await app.waitFor(`return document.documentElement.dataset.theme === "paper/paper"`);
+    await click(app, '[data-testid="schedule-off"]');
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");
