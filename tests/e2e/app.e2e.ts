@@ -604,13 +604,19 @@ test("highlights, notes, bookmarks and quote cards (#42, #47)", async () => {
   });
 });
 
-test("online lookup asks first and sends nothing until allowed (#45)", async () => {
+test("lookup defines English words offline, and asks before going online (#45)", async () => {
   await withApp("lookup", async (app) => {
     await openBook(app, "basic");
     await app.waitFor<string>(title);
-    await app.waitFor(`return window.__chibaTest.selectInBook("p", 12)`);
+    // The first word of the first paragraph is "Archive".
+    await app.waitFor(`return window.__chibaTest.selectInBook("p", 7)`);
     await click(app, '[data-testid="lookup-button"]');
-    // The first lookup explains what is sent and waits for consent.
+    // The bundled dictionary answers at once, with nothing sent anywhere.
+    const offline = await app.waitFor<string>(
+      `return document.querySelector('[data-testid="offline-senses"]')?.textContent`,
+    );
+    assert.ok(/depository|records/i.test(offline), offline);
+    // Online lookup still explains what is sent and waits for consent.
     await app.waitFor(`return !!document.querySelector('[data-testid="lookup-allow"]')`);
     const text = await app.exec<string>(`return document.querySelector('[data-testid="lookup"]').textContent`);
     assert.ok(text.includes("Wiktionary and Wikipedia"), text);
