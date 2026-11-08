@@ -27,6 +27,7 @@ import {
 } from "./interactions";
 import { openRangeFile, type RangeFile, type RangeStats } from "./range-file";
 import { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
+import { adaptBookColours } from "./legibility";
 
 export { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
 export { SOFT_HYPHEN, type HyphenationMode } from "./hyphenation";
@@ -209,6 +210,7 @@ export class Reader extends EventTarget {
         this.dispatchEvent(new CustomEvent("selection", { detail }));
       };
       doc.addEventListener("pointerup", () => setTimeout(reportSelection, 0));
+      adaptBookColours(doc, this.#typography.ink, this.#typography.page);
       if (this.#touch) this.#watchTouch(doc, reportSelection);
       // Focus (#49): new chapters pick up dimming; the focus follows the mouse.
       doc.documentElement.classList.toggle(DIM_CLASS, this.#focus.dim);
@@ -805,6 +807,8 @@ export class Reader extends EventTarget {
   #applyTypography(): void {
     if (this.view.isFixedLayout) return;
     this.view.renderer?.setStyles(this.#extraCss + buildBookCss(this.#typography) + focusCss);
+    const { ink, page } = this.#typography;
+    for (const { doc } of this.view.renderer?.getContents() ?? []) adaptBookColours(doc, ink, page);
   }
 
   /** foliate's paginator keeps a blank page before and after the text, so text pages are
