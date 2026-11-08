@@ -100,7 +100,8 @@ pub fn run() {
             shelves::shelf_delete,
             shelves::shelf_set_book,
             window::backdrop_supported,
-            window::set_backdrop
+            window::set_backdrop,
+            updates_supported
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -122,4 +123,11 @@ pub fn run() {
                 }
             }
         });
+}
+
+/// Whether this copy can update itself (#61, #62): Windows and macOS installs can; on Linux only
+/// the AppImage can (packages and the Flatpak update through the system).
+#[tauri::command]
+fn updates_supported() -> bool {
+    !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()
 }

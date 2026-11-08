@@ -1,0 +1,47 @@
+# Flatpak build of ChibaReader (#62), repackaging the .deb from the release build (the approach in
+# Tauri's Flatpak guide). The release workflow copies the .deb here as chibareader.deb, then runs
+#   flatpak-builder --repo=flatpak-repo flatpak-build flatpak/dev.chibareader.app.yml
+# The GNOME runtime ships the WebKitGTK 4.1 and libsoup the app links against.
+id: dev.chibareader.app
+# GNOME runtimes are supported for about a year; move up with each GNOME release.
+runtime: org.gnome.Platform
+runtime-version: "50"
+sdk: org.gnome.Sdk
+command: chibareader
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # Online lookup (#45), only after the reader allows it.
+  - --share=network
+  # Library folders (#33) are read and watched in place; nothing is written to them. Exports
+  # and opened files go through the file chooser portal.
+  - --filesystem=home:ro
+  - --filesystem=/media:ro
+  - --filesystem=/run/media:ro
+  - --filesystem=/mnt:ro
+modules:
+  - name: chibareader
+    buildsystem: simple
+    sources:
+      - type: file
+        path: chibareader.deb
+      - type: file
+        path: dev.chibareader.app.metainfo.xml
+    build-commands:
+      - ar -x chibareader.deb
+      - tar -xf data.tar.*
+      - install -Dm755 usr/bin/chibareader /app/bin/chibareader
+      # The desktop entry and icons must be named after the app ID.
+      - >-
+        sed -e 's/^Icon=.*/Icon=dev.chibareader.app/' -e 's/^Exec=.*/Exec=chibareader %f/'
+        usr/share/applications/*.desktop > dev.chibareader.app.desktop
+      - install -Dm644 dev.chibareader.app.desktop /app/share/applications/dev.chibareader.app.desktop
+      - >-
+        for dir in usr/share/icons/hicolor/*x*/apps; do
+          size=$(basename "$(dirname "$dir")");
+          case "$size" in *@*) continue ;; esac;
+          install -Dm644 "$dir"/*.png "/app/share/icons/hicolor/$size/apps/dev.chibareader.app.png";
+        done
+      - install -Dm644 dev.chibareader.app.metainfo.xml /app/share/metainfo/dev.chibareader.app.metainfo.xml

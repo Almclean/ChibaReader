@@ -19,7 +19,7 @@ artifacts (`ChibaReader-Windows`, `ChibaReader-macOS`, `ChibaReader-Linux`), and
 | -------- | ------------------------------------------------- | ------------------------------------------------------------ |
 | Windows  | NSIS `-setup.exe`, `.msi`                         | Per-user install, Start menu entry, `.epub` file association |
 | macOS    | `.dmg`, `.app` (universal: Apple silicon + Intel) | `.epub` file association (Open With)                         |
-| Linux    | `.AppImage`, `.deb`, `.rpm`                       | Built on Ubuntu 22.04 so the AppImage runs on older distros  |
+| Linux    | `.AppImage`, `.deb`, `.rpm`, `.flatpak`           | Built on Ubuntu 22.04 so the AppImage runs on older distros  |
 
 Opening an EPUB while ChibaReader is already running hands it to the open window instead of starting a second copy
 (#60).
@@ -54,6 +54,41 @@ code-signing keys must now live in hardware.
 
 The workflow then signs the app executable and both installers with `trusted-signing-cli`.
 
+### macOS: Developer ID and notarisation
+
+Without a certificate, macOS builds are ad-hoc signed: they run, but Gatekeeper asks readers to confirm the first
+launch (Control-click → Open). With an Apple Developer account:
+
+| Name                         | Kind   | Value                                                                           |
+| ---------------------------- | ------ | ------------------------------------------------------------------------------- |
+| `APPLE_CERTIFICATE`          | secret | The **Developer ID Application** certificate exported as `.p12`, base64-encoded |
+| `APPLE_CERTIFICATE_PASSWORD` | secret | The `.p12` export password                                                      |
+| `APPLE_SIGNING_IDENTITY`     | secret | e.g. `Developer ID Application: Your Name (TEAMID)`                             |
+| `APPLE_ID`                   | secret | Apple ID email, for notarisation                                                |
+| `APPLE_PASSWORD`             | secret | An app-specific password for that Apple ID                                      |
+| `APPLE_TEAM_ID`              | secret | The team ID                                                                     |
+
+Encode the certificate with `base64 -i certificate.p12 | pbcopy`. The notarisation secrets are optional, but a
+signed build that isn't notarised still warns.
+
+## Flatpak (#62)
+
+The Linux job repackages the `.deb` as a Flatpak on the GNOME runtime (`flatpak/dev.chibareader.app.yml`) and
+attaches `ChibaReader_<version>_x86_64.flatpak` to the release. It reads library folders in your home folder and under
+`/media`, `/run/media` and `/mnt`, read-only. Exports and opened files go through the file chooser portal.
+
+To build it locally on Linux, copy a release `.deb` to `flatpak/chibareader.deb`, then run:
+
+```sh
+flatpak-builder --user --install-deps-from=flathub --force-clean --install flatpak-build flatpak/dev.chibareader.app.yml
+flatpak run dev.chibareader.app
+```
+
+Publishing on Flathub is a separate submission (a pull request to `flathub/flathub` with this manifest, pointing at
+the release `.deb`).
+
+The GNOME runtime is supported for about a year. Move `runtime-version` up with each GNOME release.
+
 ## Auto-update (#61)
 
 Installed copies check `https://github.com/Almclean/ChibaReader/releases/latest/download/latest.json` a few seconds
@@ -64,6 +99,8 @@ screen. When a newer version exists, a small card offers **Restart to update**; 
   `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
 - The package is downloaded completely and its signature checked before the installed copy is touched. A failed
   download or a bad signature leaves the current version as it is.
+- On Linux, only the AppImage updates itself. The `.deb`, `.rpm` and Flatpak update through the system, so they
+  have no update check and no toggle.
 - "Latest" means the latest **full** release. Tags with a suffix (`v1.1.0-beta.1`) become pre-releases, which the
   updater ignores.
 

@@ -112,6 +112,7 @@
     findUpdate,
     installUpdate,
     loadUpdatePrefs,
+    updatesSupported,
     saveUpdatePrefs,
     type UpdatePrefs,
   } from "$lib/updates";
@@ -775,7 +776,9 @@
       .catch(() => {});
     // A while after launch, so it never competes with opening a book. Not in E2E builds.
     let updateTimer: ReturnType<typeof setTimeout> | undefined;
-    loadUpdatePrefs().then((prefs) => {
+    updatesSupported().then(async (supported) => {
+      if (!supported) return;
+      const prefs = await loadUpdatePrefs();
       updatePrefs = prefs;
       if (import.meta.env.VITE_E2E !== "true" && checkDue(prefs, Date.now()))
         updateTimer = setTimeout(checkForUpdates, 8000);

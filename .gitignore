@@ -47,3 +47,9 @@ screens/
 
 # Written by the release workflow when signing is configured
 src-tauri/tauri.release.conf.json
+
+# Flatpak build output (#62)
+flatpak/chibareader.deb
+flatpak-build/
+flatpak-repo/
+.flatpak-builder/
