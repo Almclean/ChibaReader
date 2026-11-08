@@ -28,7 +28,8 @@
     "test:e2e:build": "npm run fixtures && tauri build --debug --no-bundle --config src-tauri/tauri.e2e.conf.json",
     "test:e2e": "node tests/e2e/fetch-edgedriver.ts && node --test --test-concurrency=1 --test-timeout=120000 tests/e2e/app.e2e.ts",
     "screenshots": "node tests/e2e/fetch-edgedriver.ts && node tests/e2e/screenshots.ts",
-    "version:set": "node scripts/version.mjs"
+    "version:set": "node scripts/version.mjs",
+    "test:visual": "playwright test --config playwright.visual.config.ts"
   },
   "license": "MIT",
   "dependencies": {
