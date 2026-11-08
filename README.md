@@ -6,6 +6,8 @@ A cross-platform EPUB reader for **Windows, macOS and Linux**, built for long re
 Built with Tauri 2 (Rust), Svelte 5 and foliate-js. Every platform renders through its own system WebView, so every
 layout change is tested in both engines those WebViews use: **Chromium** and **WebKit**.
 
+![ChibaReader in the Archivist theme: Moby-Dick in a two-page spread with the progress rail below](docs/screenshots/archivist.png)
+
 - Product requirements: [docs/PRD.md](docs/PRD.md) · design notes: [docs/design/inspiration.md](docs/design/inspiration.md)
 - Roadmap: GitHub milestones and issues
 
@@ -22,6 +24,16 @@ layout change is tested in both engines those WebViews use: **Chromium** and **W
   characters, justification, hyphenation, publisher styles; remembered per book
 - Contents drawer and a progress rail with chapter ticks
 - Book scripts are always blocked by the content security policy
+
+## Screenshots
+
+| Neon Noir                                          | Vellum (light)                                            |
+| -------------------------------------------------- | --------------------------------------------------------- |
+| ![Neon Noir theme](docs/screenshots/neon-noir.png) | ![Vellum light theme](docs/screenshots/vellum.png)        |
+| **Paper (light)**                                  | **Typography panel**                                      |
+| ![Paper light theme](docs/screenshots/paper.png)   | ![Typography panel open](docs/screenshots/typography.png) |
+
+Book text in the screenshots is _Moby-Dick_ (public domain), from the IDPF EPUB 3 samples.
 
 ## Platforms
 
