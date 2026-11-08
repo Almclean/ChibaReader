@@ -663,10 +663,16 @@
   /** Something happened: show the interface, and fade it again after the chosen stillness (#48). */
   function activity() {
     chromeHidden = false;
+    startIdleTimer();
+  }
+
+  function startIdleTimer() {
     clearTimeout(idleTimer);
     if (comfort.hideChromeAfter > 0)
       idleTimer = setTimeout(() => {
         if (canHideChrome()) chromeHidden = true;
+        // Touch has no pointer movement to start it again once a panel closes.
+        else if (touch && info) startIdleTimer();
       }, comfort.hideChromeAfter * 1000);
   }
 
@@ -675,12 +681,15 @@
     if (!touch) activity();
   }
 
-  /** iPad: a tap on the page shows or hides the toolbars, which then stay until the next tap. */
+  /** Touch: using a toolbar or panel counts as activity, so it doesn't fade while in use. */
+  function touchActivity() {
+    if (touch && !chromeHidden) startIdleTimer();
+  }
+
+  /** A tap on the page shows or hides the toolbars, which fade by themselves after the chosen time. */
   function toggleChrome() {
-    if (chromeHidden) {
-      chromeHidden = false;
-      clearTimeout(idleTimer);
-    } else if (canHideChrome()) {
+    if (chromeHidden) activity();
+    else if (canHideChrome()) {
       clearTimeout(idleTimer);
       chromeHidden = true;
     }
@@ -1150,7 +1159,7 @@
   });
 </script>
 
-<svelte:window onkeydown={onKey} onmousemove={pointerActivity} onwheel={activity} />
+<svelte:window onkeydown={onKey} onmousemove={pointerActivity} onwheel={activity} onpointerdown={touchActivity} />
 
 <main
   data-dragging={dragging}
@@ -1570,7 +1579,11 @@
   main[data-touch="on"] .empty {
     inset: calc(52px + env(safe-area-inset-top)) 0 0 0;
   }
-  main[data-touch="on"] .brand,
+  /* The wordmark names the app in the library. While reading, the book's title has the space. */
+  main[data-touch="on"][data-reading="false"] .brand {
+    display: inline;
+  }
+  main[data-touch="on"][data-reading="true"] .brand,
   main[data-touch="on"] .label {
     display: none;
   }

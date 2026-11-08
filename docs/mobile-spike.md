@@ -115,12 +115,12 @@ portrait and landscape.
 - **Reading space:** the page runs the full height of the screen, with a 40px top and bottom margin instead of 48px. The
   toolbars float over the page instead of taking space from it, and the system status bar is hidden throughout the app.
 - **Page turns:** the side margins stay as the forward and back controls, along their whole height, and swipes turn
-  pages too. Tapping the page shows or hides the toolbars, which stay until the next tap.
+  pages too. Tapping the page shows or hides the toolbars, which fade after the time set in Settings.
 - **Library:** shelves and filters share one row, the header's "Import…" replaces the Library's own button, the footer is
   gone, and covers grow to fill each row. Touching and holding a card opens the shelf and edit menu, which is right-click
   only on desktop.
 - **Toolbar:** Library, Contents, title, Search, Bookmark, Notes, Read aloud, Aa and Settings while reading. The wordmark
-  is gone on iPad and Import only appears in the library.
+  shows only in the library on iPad and iPhone, and Import only appears there too.
 - **Panels:** Aa, Theme, Search and Settings hang from the toolbar at the right, like an iPad popover, and scroll inside
   if they are taller than the screen. Aa holds type settings and theme swatches. Panels stop above the on-screen keyboard
   and scale with the Larger Text setting. Lookup is a bottom sheet.
