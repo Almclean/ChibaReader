@@ -3,12 +3,16 @@ mod store;
 
 use tauri::Manager;
 
+/// Event sent to the window when the OS asks a running app to open a book (macOS).
+pub const OPEN_FILE_EVENT: &str = "open-file";
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(books::Books::default())
+        .manage(books::PendingOpen::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -26,6 +30,24 @@ pub fn run() {
             books::get_pref,
             books::set_pref
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, _event| {
+            // macOS file association: double-clicking an .epub sends an Opened event.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                use tauri::Emitter;
+                let path = urls
+                    .iter()
+                    .filter_map(|u| u.to_file_path().ok())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .find(|p| p.to_lowercase().ends_with(".epub"));
+                if let Some(path) = path {
+                    // Queue it for initial_book in case the window is not listening yet,
+                    // and tell an already-running window directly.
+                    *_app.state::<books::PendingOpen>().0.lock().unwrap() = Some(path.clone());
+                    let _ = _app.emit(OPEN_FILE_EVENT, path);
+                }
+            }
+        });
 }

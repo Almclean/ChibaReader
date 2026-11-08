@@ -15,7 +15,7 @@ layout change is tested in both engines those WebViews use: **Chromium** and **W
 
 ## Features (v0.1.0)
 
-- Open with a dialog (Ctrl+O), drag and drop, or a `.epub` file association (Windows/Linux)
+- Open with a dialog (Ctrl+O), drag and drop, or a `.epub` file association
 - Paginated reading with an optional two-page spread; keyboard, mouse wheel, touchpad and on-screen page turns
 - Reading position saved and restored, even when a file is moved or renamed; recent books on the start screen
 - Typography panel: bundled Literata, Source Serif 4 and Atkinson Hyperlegible; size, line height, line length in
