@@ -25,6 +25,9 @@
   - `paginator.js` `#scrollToAnchor()`: page to the column of the range's first visible character (or the
     start character's own rect, e.g. a zero-width space), not the range's first rect. WebKit fragments table
     rows across columns, and a row's boxes can come first, one column early (#81).
+  - `epub.js` `Loader`: a section's `[src]` resources load 8 at a time instead of one by one, and parallel
+    loads of the same file share one load (so blob URLs and reference counts stay right). Chapters with
+    hundreds of small inline images took 10–16 s in WebKit and now take about 2 s (#71).
   - `paginator.js` scroll handler: after an anchored move, skip the next scroll report only if the view is
     still where the anchor put it. Upstream skipped it unconditionally, so when anchoring caused no scroll
     (opening at the top), the reader's first scroll in continuous mode was never reported or saved (#15).
