@@ -152,7 +152,7 @@
       <Icon name="search" size={16} />
       <input
         type="search"
-        placeholder="Search title, author, series"
+        placeholder="Search title, author, series, tags"
         bind:value={query}
         aria-label="Search the library"
         data-testid="library-search"
@@ -192,6 +192,9 @@
               {#each folders as f (f.id)}
                 <li>
                   <span class="fpath" title={f.path}>{f.path}</span>
+                  {#if f.calibre}<span class="badge" title="Calibre library: its metadata and covers are used"
+                      >Calibre</span
+                    >{/if}
                   <button class="link" aria-label="Remove {f.path}" onclick={() => onremovefolder(f.id)}>Remove</button>
                 </li>
               {/each}
@@ -484,6 +487,16 @@
     white-space: nowrap;
     direction: rtl;
     text-align: left;
+  }
+  .badge {
+    padding: 1px 6px;
+    border: 1px solid var(--accentB);
+    border-radius: 4px;
+    color: var(--accentB);
+    font:
+      10px "JetBrains Mono Variable",
+      ui-monospace,
+      monospace;
   }
   .factions {
     display: flex;

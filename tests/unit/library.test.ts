@@ -24,7 +24,7 @@ const books = [
   book({ title: "Neuromancer", author: "William Gibson", openedAt: 90, fraction: 1 }),
   book({ title: "Élan vital", author: "Zoë Ångström", exists: false, openedAt: 10, fraction: 0.2 }),
   book({ title: null, path: "D:/inbox/Untitled Draft.epub", author: null }),
-  book({ title: "Zero to One", author: "Thiel, Peter & Masters, Blake" }),
+  book({ title: "Zero to One", author: "Thiel, Peter & Masters, Blake", tags: "Business, Startups" }),
 ];
 const titles = (bs: ShelfBook[]) => bs.map(displayTitle);
 
@@ -34,6 +34,10 @@ test("search matches every word across title, author and series, ignoring accent
     "A Wizard of Earthsea",
   ]);
   assert.deepEqual(titles(shelve(books, { filter: "all", query: "angstrom elan", sort: "title" })), ["Élan vital"]);
+});
+
+test("search covers Calibre tags", () => {
+  assert.deepEqual(titles(shelve(books, { filter: "all", query: "startups", sort: "title" })), ["Zero to One"]);
 });
 
 test("filters combine with search", () => {
