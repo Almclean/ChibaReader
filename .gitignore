@@ -53,3 +53,6 @@ flatpak/chibareader.deb
 flatpak-build/
 flatpak-repo/
 .flatpak-builder/
+
+# Built from wordnet-db by scripts/build-dictionary.mjs (#45)
+src-tauri/resources/dictionary-en.tsv.gz

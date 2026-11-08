@@ -1,10 +1,11 @@
 <script lang="ts">
-  // Look up the selected word (#45): Wiktionary definitions and a Wikipedia summary. Online and
-  // opt-in: nothing is sent until the reader allows it here, once.
+  // Look up the selected word (#45). English definitions come from the bundled dictionary
+  // straight away (nothing leaves the machine). Wikipedia, and Wiktionary for other languages or
+  // words the dictionary lacks, are online and opt-in: nothing is sent until the reader allows it.
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
-  import { lookupDefine, lookupWikipedia, type Sense, type WikiSummary } from "$lib/books";
+  import { dictionaryDefine, lookupDefine, lookupWikipedia, type Sense, type WikiSummary } from "$lib/books";
   import Icon from "./Icon.svelte";
 
   let {
@@ -20,16 +21,27 @@
   } = $props();
 
   let allowed = $state<boolean | null>(null);
+  /** Offline definitions; null while loading, [] when none (or not an English book). */
+  let offline = $state<Sense[] | null>(null);
   let senses = $state<Sense[] | null>(null);
   let wiki = $state<WikiSummary | null>(null);
   let error = $state<string | null>(null);
+  let searched = $state(false);
+
   const word = $derived(term.trim().slice(0, 120));
+  const english = $derived(!language || /^en([-_]|$)/i.test(language));
   const top = $derived(Math.min(rect.y + rect.height + 12, innerHeight - 380));
   const left = $derived(Math.min(Math.max(12, rect.x + rect.width / 2 - 190), innerWidth - 392));
 
   async function run() {
     error = null;
-    const [d, w] = await Promise.allSettled([lookupDefine(word, language), lookupWikipedia(word, language)]);
+    searched = true;
+    // Wiktionary only when the offline dictionary had nothing to say.
+    const needDefinitions = !offline?.length;
+    const [d, w] = await Promise.allSettled([
+      needDefinitions ? lookupDefine(word, language) : Promise.resolve([]),
+      lookupWikipedia(word, language),
+    ]);
     senses = d.status === "fulfilled" ? d.value : [];
     wiki = w.status === "fulfilled" ? w.value : null;
     if (d.status === "rejected" && w.status === "rejected") error = String(d.reason);
@@ -42,10 +54,22 @@
   }
 
   onMount(async () => {
+    offline = english ? await dictionaryDefine(word).catch(() => []) : [];
     allowed = (await invoke<string | null>("get_pref", { key: "onlineLookup" }).catch(() => null)) === "true";
     if (allowed) run();
   });
 </script>
+
+{#snippet senseList(list: Sense[])}
+  {#each list as s, i (i)}
+    <section>
+      <h4>{s.partOfSpeech}</h4>
+      <ol>
+        {#each s.definitions as d, j (j)}<li>{d}</li>{/each}
+      </ol>
+    </section>
+  {/each}
+{/snippet}
 
 <div
   class="pop"
@@ -60,28 +84,27 @@
     <span class="word">{word}</span>
     <button class="icon" aria-label="Close" onclick={onclose}><Icon name="close" size={14} /></button>
   </header>
-  {#if allowed === false}
+
+  {#if offline?.length}
+    <div data-testid="offline-senses">{@render senseList(offline)}</div>
+  {/if}
+
+  {#if allowed === false && offline !== null}
     <p class="muted">
-      Look up sends the selected text, and nothing else, to Wiktionary and Wikipedia. Allow online lookup?
+      {offline.length ? "Also look it up online?" : "Not in the offline dictionary. Look it up online?"} That sends the selected
+      text, and nothing else, to Wiktionary and Wikipedia.
     </p>
     <div class="row">
       <button class="link" onclick={onclose}>Not now</button>
       <button class="primary" onclick={allow} data-testid="lookup-allow">Allow</button>
     </div>
-  {:else if allowed}
+  {:else if allowed && searched}
     {#if error}
       <p class="muted" role="alert">{error}</p>
     {:else if senses === null}
       <p class="muted">Looking up…</p>
     {:else}
-      {#each senses as s, i (i)}
-        <section>
-          <h4>{s.partOfSpeech}</h4>
-          <ol>
-            {#each s.definitions as d, j (j)}<li>{d}</li>{/each}
-          </ol>
-        </section>
-      {/each}
+      {@render senseList(senses)}
       {#if wiki}
         <section class="wiki">
           <h4>Wikipedia · {wiki.title}</h4>
@@ -89,8 +112,10 @@
           {#if wiki.url}<button class="link" onclick={() => openUrl(wiki!.url)}>Read more</button>{/if}
         </section>
       {/if}
-      {#if !senses.length && !wiki}<p class="muted">Nothing found.</p>{/if}
+      {#if !senses.length && !wiki && !offline?.length}<p class="muted">Nothing found.</p>{/if}
     {/if}
+  {:else if offline === null}
+    <p class="muted">Looking up…</p>
   {/if}
 </div>
 

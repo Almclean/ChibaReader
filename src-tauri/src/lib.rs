@@ -1,6 +1,7 @@
 mod annotations;
 mod books;
 mod calibre;
+mod dictionary;
 mod edits;
 mod library;
 mod lookup;
@@ -45,6 +46,7 @@ pub fn run() {
         .manage(library::Scans::default())
         .manage(watch::Watchers::default())
         .manage(tint::TintCache::default())
+        .manage(dictionary::Dictionary::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -92,6 +94,7 @@ pub fn run() {
             annotations::annotation_delete,
             annotations::write_export,
             lookup::lookup_define,
+            dictionary::dictionary_define,
             lookup::lookup_wikipedia,
             tint::cover_tint,
             shelves::shelves_list,

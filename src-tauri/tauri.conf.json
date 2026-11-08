@@ -62,7 +62,8 @@
     ],
     "macOS": {
       "signingIdentity": "-"
-    }
+    },
+    "resources": ["resources/dictionary-en.tsv.gz"]
   },
   "plugins": {
     "updater": {
