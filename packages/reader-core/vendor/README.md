@@ -7,7 +7,11 @@
 - Removed from upstream: `pdf.js` + `vendor/pdfjs` (PDF out of scope, ~13 MB), demo reader (`reader.html`, `reader.js`, `ui/`),
   tests, build config and CI files.
 - Added locally: `view.d.ts` (type surface used by reader-core) and a `pdf.js` stub that throws
-  `UnsupportedTypeError` (view.js lazily imports it). No other upstream files are modified.
+  `UnsupportedTypeError` (view.js lazily imports it).
+- Local patches to upstream files (each marked `ChibaReader patch (#issue)` in the code; re-apply on upgrade and
+  offer upstream):
+  - `paginator.js` `View.render()` and `Paginator.render()`: skip rendering and re-anchoring while the section
+    document has no `<body>` yet (#65).
 
 ### Upgrading
 

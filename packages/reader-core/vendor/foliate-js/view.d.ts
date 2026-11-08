@@ -36,6 +36,7 @@ export interface FoliatePaginator extends HTMLElement {
   getContents(): { index: number; doc: Document }[];
   readonly page: number;
   readonly pages: number;
+  render(): void;
 }
 
 export declare class View extends HTMLElement {
