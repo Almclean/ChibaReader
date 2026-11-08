@@ -28,6 +28,10 @@
     shelfRename,
     shelfSetBook,
     shelvesList,
+    fulltextPause,
+    fulltextStatus,
+    onFulltextProgress,
+    type TextIndexStatus,
     type ShelfDef,
     type LibraryBook,
     type LibraryFolder,
@@ -77,6 +81,13 @@
   let folders = $state<LibraryFolder[]>([]);
   let scan = $state<ScanProgress | null>(null);
   let shelves = $state<ShelfDef[]>([]);
+  let textIndex = $state<TextIndexStatus | null>(null);
+
+  /** Open a book at a full-text match (#38): the chapter, then the first match in it. */
+  async function openMatch(path: string, section: number, query: string) {
+    await openPath(path);
+    await reader?.goToMatch(section, query).catch(() => null);
+  }
   let panel = $state<"none" | "typography" | "theme">("none");
   let tocOpen = $state(false);
   let themeChoice = $state<ThemeChoice>({ ...defaultChoice });
@@ -328,6 +339,10 @@
     // macOS: the OS asks a running app to open a double-clicked .epub (see lib.rs).
     const unlistenOpen = listen<string>("open-file", (event) => openPath(event.payload));
     const unlistenScan = onScanProgress(onScan);
+    const unlistenText = onFulltextProgress((s) => (textIndex = s));
+    fulltextStatus()
+      .then((s) => (textIndex = s))
+      .catch(() => {});
     const ro = new ResizeObserver(([entry]) => (stageWidth = entry.contentRect.width));
     ro.observe(container);
 
@@ -399,6 +414,7 @@
       unlisten.then((fn) => fn());
       unlistenOpen.then((fn) => fn());
       unlistenScan.then((fn) => fn());
+      unlistenText.then((fn) => fn());
       ro.disconnect();
       reduced.removeEventListener("change", onReduced);
       closeBook();
@@ -483,6 +499,9 @@
               onshelfdelete={deleteShelf}
               onshelfset={setOnShelf}
               onedited={refreshRecent}
+              {textIndex}
+              ontextpause={(p) => fulltextPause(p).then((s) => (textIndex = s))}
+              onopenmatch={openMatch}
               onopen={openPath}
               onopenfile={chooseFile}
               onaddfolder={addFolder}
