@@ -258,6 +258,10 @@
             const doc = reader?.contents()[0]?.doc;
             return doc ? getComputedStyle(doc.documentElement).fontSize : null;
           },
+          bookHyphenation: () => ({
+            mode: reader?.info?.hyphenation ?? null,
+            softHyphens: !!reader?.contents()[0]?.doc.body.textContent?.includes("­"),
+          }),
           bookParagraphFont: () => {
             const p = reader?.contents()[0]?.doc.querySelector("p");
             return p ? getComputedStyle(p).fontFamily : null;

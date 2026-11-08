@@ -178,6 +178,9 @@ mixed with warm, archival reading surfaces.
 
 ## 6. Milestones
 
+M0–M6 make up v1.0, the free reader. M7–M9 are premium features that come after v1.0, behind a
+payment gate whose model is still being decided (#79).
+
 | #   | Milestone                          | Outcome                                                                               |
 | --- | ---------------------------------- | ------------------------------------------------------------------------------------- |
 | M0  | Foundations & cross-engine harness | Repo, CI, Tauri+Svelte scaffold, Playwright Chromium+WebKit harness, corpus runner    |
@@ -186,13 +189,14 @@ mixed with warm, archival reading surfaces.
 | M3  | Library — "The Stacks"             | Import, covers, grid, search, Calibre                                                 |
 | M4  | Navigation & annotation            | Footnotes, search, highlights, notes, export, time-left                               |
 | M5  | Comfort & focus                    | Zero-chrome, focus dimming, ruler, warmth, breaks                                     |
-| M6  | Read-aloud                         | System + neural TTS with highlighting                                                 |
-| M7  | Sync & stats                       | Folder sync, kosync, stats                                                            |
-| M8  | AI companion                       | Spoiler-safe recap & lookup                                                           |
-| M9  | Ship it                            | Installers, signing, auto-update, file associations, macOS/Linux builds, mobile spike |
+| M6  | Ship it (v1.0)                     | Installers, signing, auto-update, file associations, macOS/Linux builds, mobile spike |
+| M7  | Read-aloud (premium)               | System + neural TTS with highlighting                                                 |
+| M8  | Sync & stats (premium)             | Folder sync, kosync, stats                                                            |
+| M9  | AI companion (premium)             | Spoiler-safe recap & lookup                                                           |
 
 ## 7. Open questions
 
 - License (closed / MIT / GPL?).
+- Premium model and payment gate: one-off or subscription, payment provider, licence checks, what stays free (#79).
 - Sync conflict model for highlights.
 - Which AI providers to support first.

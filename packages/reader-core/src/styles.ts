@@ -61,8 +61,10 @@ body {
 ${fontRule(t.fontFamily)}
 p, li, blockquote, dd {
   text-align: ${t.justify ? "justify" : "start"}${important};
-  -webkit-hyphens: ${t.hyphenate ? "auto" : "manual"};
-  hyphens: ${t.hyphenate ? "auto" : "manual"};
+  /* none (not manual) when off: it also ignores the soft hyphens inserted for engines without
+     hyphenation dictionaries (#20), so switching stays live. */
+  -webkit-hyphens: ${t.hyphenate ? "auto" : "none"};
+  hyphens: ${t.hyphenate ? "auto" : "none"};
   widows: 2;
   orphans: 2;
 }

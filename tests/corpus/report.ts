@@ -173,7 +173,7 @@ const rowHtml = (row: Row) => {
   const issues = cells
     .map(
       (c, i) =>
-        `<div class="eng"><b>${engines[i]}</b> ${c.v?.issues.length ? c.v.issues.map(esc).join("; ") : "no issues"}</div>`,
+        `<div class="eng"><b>${engines[i]}</b> ${c.rec?.report?.hyphenation ? `<small>hyphenation: ${c.rec.report.hyphenation}</small> · ` : ""}${c.v?.issues.length ? c.v.issues.map(esc).join("; ") : "no issues"}</div>`,
     )
     .join("");
   const samples = cells

@@ -188,6 +188,22 @@ export const compare = (a, b) => {
 const isTextNode = ({ nodeType }) => nodeType === 3 || nodeType === 4
 const isElementNode = ({ nodeType }) => nodeType === 1
 
+// ChibaReader patch (#20): soft hyphens (U+00AD) are zero-width in CFI character offsets.
+// The reader inserts them for hyphenation where the engine has no dictionaries, and a position
+// must not depend on whether hyphenation is on.
+const SHY = '­'
+const visibleOffset = (text, offset) => {
+    let n = offset
+    for (let i = 0; i < offset && i < text.length; i++) if (text[i] === SHY) n--
+    return n
+}
+const visibleLength = text => visibleOffset(text, text.length)
+const rawOffset = (text, offset) => {
+    let i = 0
+    for (let v = 0; i < text.length && v < offset; i++) if (text[i] !== SHY) v++
+    return i
+}
+
 const getChildNodes = (node, filter) => {
     const nodes = Array.from(node.childNodes)
         // "content other than element and character data is ignored"
@@ -247,12 +263,13 @@ const partsToNode = (node, parts, filter) => {
         node = newNode
     }
     const { offset } = parts[parts.length - 1]
-    if (!Array.isArray(node)) return { node, offset }
+    if (!Array.isArray(node)) return node && offset != null && isTextNode(node)
+        ? { node, offset: rawOffset(node.nodeValue, offset) } : { node, offset }
     // get underlying text node and offset from the chunk
     let sum = 0
     for (const n of node) {
-        const { length } = n.nodeValue
-        if (sum + length >= offset) return { node: n, offset: offset - sum }
+        const length = visibleLength(n.nodeValue)
+        if (sum + length >= offset) return { node: n, offset: rawOffset(n.nodeValue, offset - sum) }
         sum += length
     }
 }
@@ -272,12 +289,12 @@ const nodeToParts = (node, offset, filter) => {
         let sum = 0
         for (const x of chunk) {
             if (x === node) {
-                sum += offset
+                sum += visibleOffset(x.nodeValue, offset)
                 break
-            } else sum += x.nodeValue.length
+            } else sum += visibleLength(x.nodeValue)
         }
         offset = sum
-    }
+    } else if (offset != null && isTextNode(node)) offset = visibleOffset(node.nodeValue, offset)
     const part = { id, index, offset }
     return (parentNode !== node.ownerDocument.documentElement
         ? nodeToParts(parentNode, null, filter).concat(part) : [part])

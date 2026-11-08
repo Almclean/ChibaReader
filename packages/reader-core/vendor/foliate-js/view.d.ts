@@ -19,6 +19,9 @@ export interface FoliateBook {
   toc?: FoliateTocItem[];
   dir?: string;
   metadata?: Record<string, unknown>;
+  /** Fires `data` with `{ data, type, name }` for each loaded resource; `data` may be replaced
+   *  (with a value or a promise) to transform the markup before it is parsed. */
+  transformTarget?: EventTarget;
   rendition?: { layout?: string; spread?: string };
   resolveHref?(href: string): { index: number } | undefined;
 }
@@ -50,6 +53,7 @@ export declare class View extends HTMLElement {
   init(opts: { lastLocation?: string | number; showTextStart?: boolean }): Promise<void>;
   goTo(target: string | number): Promise<unknown>;
   getCFI(index: number, range: Range): string;
+  resolveCFI(cfi: string): { index: number; anchor: (doc: Document) => Range | Element };
   getSectionFractions(): number[];
   goToFraction(fraction: number): Promise<void>;
   prev(distance?: number): Promise<void>;

@@ -12,7 +12,10 @@
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
     "noEmit": true
-  }
+  },
+  // Ambient declarations reader-core needs that nothing imports (`files` adds to the inherited
+  // `include` instead of replacing it).
+  "files": ["packages/reader-core/src/hyphen.d.ts"]
   // Path aliases are handled by https://svelte.dev/docs/kit/configuration#alias
   // except $lib which is handled by https://svelte.dev/docs/kit/configuration#files
   //

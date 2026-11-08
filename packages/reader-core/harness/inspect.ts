@@ -1,7 +1,7 @@
 // Layout invariants (#8). Walks a book section by section in the current engine and
 // measures things that make a book unreadable. Runs identically in Chromium and WebKit;
 // the corpus runner compares the results between engines.
-import { Reader } from "../src/index";
+import { Reader, type HyphenationMode } from "../src/index";
 
 export interface SectionReport {
   index: number;
@@ -39,6 +39,8 @@ export interface BookReport {
   fixedLayout: boolean;
   dir: string;
   vertical: boolean;
+  /** native, fallback (inserted soft hyphens) or unsupported (no patterns for the language). */
+  hyphenation: HyphenationMode;
   openMs: number;
   totalPages: number;
   /** Sections actually inspected (books with very many sections are sampled). */
@@ -327,6 +329,7 @@ export async function inspectBook(
     fixedLayout: info.fixedLayout,
     dir: info.dir,
     vertical,
+    hyphenation: info.hyphenation,
     openMs: Math.round(openMs),
     totalPages: sections.filter((s) => s.linear).reduce((n, s) => n + s.pages, 0),
     sections,
