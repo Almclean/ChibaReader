@@ -102,7 +102,8 @@ pub fn save_progress(
 
 /// Called once a book has actually opened: it then joins (or is refreshed in) the library.
 #[tauri::command]
-pub fn book_opened(
+pub fn book_opened<R: tauri::Runtime>(
+    app: AppHandle<R>,
     key: String,
     path: String,
     title: String,
@@ -111,7 +112,10 @@ pub fn book_opened(
 ) -> Result<(), String> {
     store
         .record_open(&key, &path, &title, &author)
-        .map_err(db_err)
+        .map_err(db_err)?;
+    // Books opened from anywhere get a cover and metadata on the shelves too (#34).
+    crate::library::index_opened(&app, path);
+    Ok(())
 }
 
 #[tauri::command]
@@ -184,7 +188,7 @@ fn book_id(uri_path: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -212,6 +216,17 @@ pub fn handle_protocol<R: tauri::Runtime>(
     let app: AppHandle<R> = ctx.app_handle().clone();
     let path = request.uri().path().to_owned();
     tauri::async_runtime::spawn_blocking(move || {
+        // Library thumbnails (#34): /cover/<key>
+        // convertFileSrc encodes the slash, so match on the decoded path.
+        if let Some(key) = percent_decode(&path).strip_prefix("/cover/") {
+            let dir = app.state::<crate::library::CoverDir>().0.clone();
+            let response = match crate::library::cover_bytes(&dir, key) {
+                Some(bytes) => respond(StatusCode::OK, bytes, "image/jpeg"),
+                None => not_found(),
+            };
+            responder.respond(response);
+            return;
+        }
         let file = book_id(&path)
             .and_then(|id| app.state::<Books>().paths.lock().unwrap().get(&id).cloned());
         let response = match file.map(std::fs::read) {

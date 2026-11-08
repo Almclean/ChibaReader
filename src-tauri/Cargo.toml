@@ -26,6 +26,10 @@ serde_json = "1"
 tauri-plugin-dialog = "2"
 rusqlite = { version = "0.37", features = ["bundled"] }
 sha2 = "0.11.1"
+zip = { version = "9.4.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.42.0"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+walkdir = "2.5.0"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -38,3 +42,9 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Dependencies (image decoding, zip, SQLite) are optimised even in dev and E2E builds: unoptimised
+# JPEG decoding made indexing a 700-book library take minutes instead of seconds.
+[profile.dev.package."*"]
+opt-level = 2
+

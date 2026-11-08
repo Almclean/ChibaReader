@@ -1,6 +1,7 @@
 // Bridge to the Rust book registry (#13) and library store (#16). Book bytes are served by the
 // `book://` protocol; the frontend never touches the filesystem itself.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
 export interface SavedBook {
@@ -52,3 +53,53 @@ export const saveProgress = (key: string, cfi: string, fraction: number) =>
 /** Record a successful open so the book joins the library (failed opens never do). */
 export const bookOpened = (key: string, path: string, title: string, author: string) =>
   invoke("book_opened", { key, path, title, author });
+
+// Library (#32–#36) --------------------------------------------------------------------------
+
+export interface LibraryBook {
+  key: string;
+  path: string;
+  title: string | null;
+  author: string | null;
+  series: string | null;
+  seriesIndex: number | null;
+  language: string | null;
+  hasCover: boolean;
+  fraction: number;
+  /** 0 when the book has never been opened. */
+  openedAt: number;
+  addedAt: number;
+  size: number | null;
+  exists: boolean;
+}
+
+export interface LibraryFolder {
+  id: number;
+  path: string;
+}
+
+export interface ScanProgress {
+  folderId: number;
+  done: number;
+  total: number;
+  added: number;
+  finished: boolean;
+}
+
+export const libraryBooks = () => invoke<LibraryBook[]>("library_books");
+export const libraryFolders = () => invoke<LibraryFolder[]>("library_folders");
+export const addLibraryFolder = (path: string) => invoke<LibraryFolder>("library_add_folder", { path });
+export const removeLibraryFolder = (id: number) => invoke("library_remove_folder", { id });
+export const rescanLibrary = () => invoke("library_rescan");
+
+/** Cached cover thumbnail, served by the `book://` protocol. */
+export const coverUrl = (key: string) => convertFileSrc(`cover/${key}`, "book");
+
+export const onScanProgress = (cb: (p: ScanProgress) => void) =>
+  listen<ScanProgress>("library-progress", (e) => cb(e.payload));
+
+/** Ask the user for a library folder. Resolves to null when cancelled. */
+export async function pickFolder(): Promise<string | null> {
+  const picked = await open({ multiple: false, directory: true });
+  return typeof picked === "string" ? picked : null;
+}
