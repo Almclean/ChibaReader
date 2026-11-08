@@ -44,6 +44,39 @@ test("a noteref opens its footnote instead of navigating (#40)", async ({ page }
   expect(r.moved).toBe(false);
 });
 
+test("note references to a bare marker show the note it marks (#40)", async ({ page }) => {
+  await open(page, "/books/fixtures/marker-notes.epub", { layout: { animated: false } });
+  const notes = await page.evaluate(async () => {
+    const reader = window.harness.reader!;
+    const out: string[] = [];
+    for (const id of ["r1", "r2", "r3", "r4"]) {
+      const text = new Promise<string>((resolve) => {
+        reader.addEventListener(
+          "footnote",
+          (e) => {
+            const { view } = (e as CustomEvent<{ view: HTMLElement }>).detail;
+            const r = view as unknown as { renderer?: { getContents(): { doc: Document }[] } };
+            const check = (tries: number) => {
+              const t = r.renderer?.getContents()[0]?.doc?.body?.textContent?.trim() ?? "";
+              if (t || tries > 40) resolve(t);
+              else setTimeout(() => check(tries + 1), 50);
+            };
+            check(0);
+          },
+          { once: true },
+        );
+      });
+      (reader.contents()[0].doc.getElementById(id) as HTMLElement).click();
+      out.push((await text).replaceAll("­", ""));
+    }
+    return out;
+  });
+  expect(notes[0]).toContain("Note one");
+  expect(notes[1]).toContain("Note two");
+  expect(notes[2]).toContain("Callout three");
+  expect(notes[3]).toContain("Callout four");
+});
+
 test("in-book search streams matches with excerpts, ignoring case and diacritics (#41)", async ({ page }) => {
   await open(page, "/books/fixtures/basic.epub");
   const r = await page.evaluate(async () => {

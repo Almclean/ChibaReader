@@ -251,6 +251,24 @@ const perf = {
     max: Math.max(0, ...repaginations),
   },
 };
+// Footnotes (#40): note references clicked, by outcome.
+const footnotes = Object.fromEntries(
+  engineNames.map((e) => {
+    const checks = [...results[e].values()]
+      .filter((r) => keys.has(r.key) && r.report?.footnotes)
+      .map((r) => r.report!.footnotes!);
+    const sum = (k: "shown" | "navigated" | "failed") => checks.reduce((n, c) => n + c[k], 0);
+    return [
+      e,
+      {
+        books: checks.filter((c) => c.refs).length,
+        shown: sum("shown"),
+        navigated: sum("navigated"),
+        failed: sum("failed"),
+      },
+    ];
+  }),
+);
 const summary = {
   corpus,
   books: rows.length,
@@ -259,6 +277,7 @@ const summary = {
   fail: count("fail"),
   openMs: { p50: pct(0.5), p95: pct(0.95), max: openTimes.at(-1) ?? 0 },
   perf,
+  footnotes,
   budgets: BUDGETS,
   divergent: rows.filter((r) => r.divergence !== null && r.divergence > thresholds.maxPageDivergence).length,
   durationMin: +((Date.now() - started) / 60000).toFixed(1),
@@ -270,6 +289,10 @@ console.log(
   `\n${summary.books} books: ${summary.pass} pass, ${summary.warn} warn, ${summary.fail} fail · ` +
     `open p50 ${summary.openMs.p50}ms p95 ${summary.openMs.p95}ms · ${summary.divergent} with page-count divergence · ${summary.durationMin} min`,
 );
+for (const [e, f] of Object.entries(footnotes))
+  console.log(
+    `footnotes (${e}): ${f.books} books with notes · ${f.shown} shown, ${f.navigated} followed as links, ${f.failed} failed`,
+  );
 console.log(
   `page turn p50 ${perf.turnMs.p50}ms p95 ${perf.turnMs.p95}ms (budget ${BUDGETS.pageTurnMs}) · ` +
     `re-pagination p50 ${perf.repaginateMs.p50}ms p95 ${perf.repaginateMs.p95}ms (budget ${BUDGETS.repaginateMs}) · ` +

@@ -3,6 +3,7 @@
 // the corpus runner compares the results between engines.
 import { Reader, type HyphenationMode } from "../src/index";
 import { measure as measurePerf, type PerfSample } from "./perf";
+import { checkFootnotes, noteRefs, type FootnoteCheck } from "./footnotes";
 
 export interface SectionReport {
   index: number;
@@ -50,6 +51,8 @@ export interface BookReport {
   cfi: CfiCheck[];
   /** Page turns and re-pagination in the longest chapter (#21); absent for fixed layout. */
   perf?: PerfSample;
+  /** Note references clicked and whether each opened (#40); absent for fixed layout. */
+  footnotes?: FootnoteCheck;
   errors: string[];
   durationMs: number;
 }
@@ -271,6 +274,7 @@ export async function inspectBook(
   }
 
   const sections: SectionReport[] = [];
+  const noteRefCounts = new Map<number, number>();
   let vertical = false;
   for (const index of indices) {
     const report: SectionReport = {
@@ -297,6 +301,7 @@ export async function inspectBook(
       await settle(current.doc);
       report.loadMs = Math.round(performance.now() - s);
       report.scripts = countScripts(current.doc);
+      if (report.linear && !info.fixedLayout) noteRefCounts.set(index, noteRefs(current.doc).length);
       if (info.fixedLayout) {
         report.pages = 1;
         report.brokenImages = [...current.doc.images].filter((img) => img.complete && img.naturalWidth === 0).length;
@@ -363,6 +368,16 @@ export async function inspectBook(
     cfi.push(check);
   }
 
+  // Footnotes (#40): a few note references, spread through the book.
+  let footnotes: FootnoteCheck | undefined;
+  if (!info.fixedLayout) {
+    try {
+      footnotes = await timeout(checkFootnotes(reader, noteRefCounts), sectionTimeoutMs * 4, "footnotes");
+    } catch {
+      // Reported as missing, not as a book failure.
+    }
+  }
+
   reader.close();
   return {
     title: info.title,
@@ -377,6 +392,7 @@ export async function inspectBook(
     sampled,
     cfi,
     perf,
+    footnotes,
     errors: errors.slice(errorsBefore),
     durationMs: Math.round(performance.now() - started),
   };
