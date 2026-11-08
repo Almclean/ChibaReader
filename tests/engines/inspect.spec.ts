@@ -64,3 +64,10 @@ test("malformed EPUB fails cleanly", async ({ page }) => {
   expect(error).toBeTruthy();
   await expect(page.evaluate(() => 1 + 1)).resolves.toBe(2);
 });
+
+test("a list made inline-block is split across pages, not cut off (#69)", async ({ page }) => {
+  const report = await inspect(page, "/books/fixtures/inline-list.epub");
+  const [section] = report.sections;
+  expect(section.pages).toBeGreaterThan(3);
+  expect(section.clipped, section.samples.join(" | ")).toBe(0);
+});
