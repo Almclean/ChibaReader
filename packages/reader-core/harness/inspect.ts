@@ -16,8 +16,10 @@ export interface SectionReport {
   sliced: number;
   brokenImages: number;
   fontErrors: number;
-  /** Scripts in the book blocked by CSP (books must never run script). */
-  blockedScripts: number;
+  /** Script elements and inline on* handlers in the section. CSP blocks them all. */
+  scripts: number;
+  /** CFI of the first offending element, for jumping straight to it in triage. */
+  offenderCfi?: string;
   /** Up to 5 short descriptions of offending elements (tag/id/class + size). No book text. */
   samples: string[];
   error?: string;
@@ -98,7 +100,19 @@ interface Measurement {
   brokenImages: number;
   fontErrors: number;
   vertical: boolean;
+  /** First offending element in document order, if any. */
+  first?: Element;
 }
+
+const countScripts = (doc: Document) =>
+  doc.querySelectorAll("script").length +
+  [...doc.querySelectorAll("*")].filter((el) => [...el.attributes].some((a) => a.name.startsWith("on"))).length;
+
+const cfiOf = (reader: Reader, index: number, el: Element) => {
+  const range = el.ownerDocument.createRange();
+  range.selectNode(el);
+  return reader.view.getCFI(index, range);
+};
 
 const REPLACED = new Set(["img", "svg", "video", "canvas", "iframe", "object", "embed"]);
 
@@ -175,12 +189,31 @@ const measure = (doc: Document): Measurement => {
     brokenImages: 0,
     fontErrors: 0,
     vertical,
+    first: [...clipped, ...wide, ...slicedEls].sort((a, b) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+    )[0],
   };
 
   result.brokenImages = [...doc.images].filter((img) => img.complete && img.naturalWidth === 0).length;
   result.fontErrors = doc.fonts ? [...doc.fonts].filter((f) => f.status === "error").length : 0;
   return result;
 };
+
+/**
+ * Jump an open reader to the first offending element in its current section, so triage
+ * screenshots show the problem rather than the start of the section. Returns false when the
+ * section has no layout offenders.
+ */
+export async function revealFirstOffender(reader: Reader): Promise<boolean> {
+  const current = reader.contents()[0];
+  if (!current || reader.view.isFixedLayout) return false;
+  await settle(current.doc);
+  const { first } = measure(current.doc);
+  if (!first) return false;
+  await reader.goTo(cfiOf(reader, current.sectionIndex, first));
+  await frames(3);
+  return true;
+}
 
 export async function inspectBook(
   container: HTMLElement,
@@ -194,13 +227,6 @@ export async function inspectBook(
 
   container.replaceChildren();
   const reader = new Reader(container, { animated: false });
-  let blockedScripts = 0;
-  reader.addEventListener("load", (e) => {
-    const { doc } = (e as CustomEvent<{ doc: Document }>).detail;
-    doc.addEventListener("securitypolicyviolation", (v) => {
-      if (v.effectiveDirective.startsWith("script")) blockedScripts++;
-    });
-  });
 
   const t0 = performance.now();
   const info = await reader.open(url);
@@ -227,10 +253,9 @@ export async function inspectBook(
       sliced: 0,
       brokenImages: 0,
       fontErrors: 0,
-      blockedScripts: 0,
+      scripts: 0,
       samples: [],
     };
-    const scriptsBefore = blockedScripts;
     try {
       const s = performance.now();
       await timeout(reader.goTo(index), sectionTimeoutMs, `section ${index}`);
@@ -241,6 +266,7 @@ export async function inspectBook(
       if (!current) throw new Error(`section ${index} did not render`);
       await settle(current.doc);
       report.loadMs = Math.round(performance.now() - s);
+      report.scripts = countScripts(current.doc);
       if (info.fixedLayout) {
         report.pages = 1;
         report.brokenImages = [...current.doc.images].filter((img) => img.complete && img.naturalWidth === 0).length;
@@ -256,11 +282,11 @@ export async function inspectBook(
           brokenImages: m.brokenImages,
           fontErrors: m.fontErrors,
         });
+        if (m.first) report.offenderCfi = cfiOf(reader, index, m.first);
       }
     } catch (e) {
       report.error = e instanceof Error ? e.message : String(e);
     }
-    report.blockedScripts = blockedScripts - scriptsBefore;
     sections.push(report);
   }
 

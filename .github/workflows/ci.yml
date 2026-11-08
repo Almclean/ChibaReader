@@ -81,3 +81,45 @@ jobs:
           name: chibareader-windows-debug
           path: src-tauri/target/debug/chibareader.exe
           retention-days: 14
+
+  e2e:
+    name: E2E real app (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux WebKitGTK + WebDriver dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf webkitgtk-webdriver xvfb
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: cargo install tauri-driver --locked
+      - run: npm ci
+      - run: npm run test:e2e:build
+      - name: E2E (Windows, WebView2)
+        if: runner.os == 'Windows'
+        # Non-blocking until #73 is fixed: msedgedriver cannot attach to WebView2 on GitHub
+        # runners (passes locally). Still runs and reports.
+        continue-on-error: true
+        run: npm run test:e2e
+      - name: E2E (Linux, WebKitGTK)
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-screenshots-${{ matrix.os }}
+          path: test-results/e2e/
+          retention-days: 14

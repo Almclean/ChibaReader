@@ -1,26 +1,63 @@
 # ChibaReader
 
-A Windows-first, cross-platform EPUB reader for long reading sessions — with a futuristic "Neon Archive" look.
+A cross-platform EPUB reader for **Windows, macOS and Linux**, built for long reading sessions — with a futuristic
+"Neon Archive" look: neon in the chrome, calm on the page.
 
-Built with Tauri 2 (Rust), Svelte 5 and foliate-js. Tested side by side in Chromium (WebView2) and WebKit.
+Built with Tauri 2 (Rust), Svelte 5 and foliate-js. Every platform renders through its own system WebView, so every
+layout change is tested in both engines those WebViews use: **Chromium** and **WebKit**.
 
-- Product requirements: [docs/PRD.md](docs/PRD.md)
-- Roadmap: see GitHub milestones and issues.
+- Product requirements: [docs/PRD.md](docs/PRD.md) · design notes: [docs/design/inspiration.md](docs/design/inspiration.md)
+- Roadmap: GitHub milestones and issues
+
+> Status: pre-MVP. The reader opens and paginates DRM-free EPUBs; the library, theming and the rest of the MVP are in
+> progress (milestone M1). The first release will be **v0.1.0** (#72).
+
+## Platforms
+
+| Platform | WebView (engine)    | Engine layout tests    | Real-app E2E                                    | App build |
+| -------- | ------------------- | ---------------------- | ----------------------------------------------- | --------- |
+| Windows  | WebView2 (Chromium) | ✓ Chromium + WebKit    | ✓ tauri-driver + Edge WebDriver (local; CI #73) | ✓         |
+| Linux    | WebKitGTK (WebKit)  | ✓ Chromium + WebKit    | ✓ tauri-driver + WebKitWebDriver                | ✓         |
+| macOS    | WKWebView (WebKit)  | covered by WebKit runs | not yet: no WebDriver for WKWebView apps (#12)  | ✓         |
+
+All of this runs in CI on every pull request. Windows real-app E2E passes locally but can't yet attach to WebView2
+on GitHub's runners, so that CI step reports without blocking until #73 is fixed.
+
+## Testing
+
+Three layers, all engine-aware:
+
+1. **Engine layout tests.** `packages/reader-core` runs in a plain browser page, so Playwright drives the same
+   reader in Chromium and WebKit side by side (`npm run test:engines`).
+2. **Real-app E2E.** The built app is driven through `tauri-driver`: open a book, turn pages, confirm book scripts
+   are blocked by the CSP, and reject damaged or non-EPUB files (`npm run test:e2e`).
+3. **Corpus runs.** Every book in a corpus is inspected section by section in both engines for clipped or too-wide
+   content, broken images and fonts, CFI round-trips, page-count divergence and timings, with a local HTML report.
+   Public corpus: `npm run corpus:fetch && npm run corpus:public`. Your own library: set `CHIBA_CORPUS`, run
+   `npm run corpus`, then `npm run corpus:report`. Books and results never leave your machine.
 
 ## Layout
 
 | Path                            | What                                                                  |
 | ------------------------------- | --------------------------------------------------------------------- |
 | `src/`                          | SvelteKit (SPA) app UI                                                |
-| `src-tauri/`                    | Rust backend / Tauri shell                                            |
+| `src-tauri/`                    | Rust backend / Tauri shell (book registry, `book://` protocol)        |
 | `packages/reader-core/`         | Engine-agnostic reader (wraps vendored foliate-js). No Tauri imports. |
 | `packages/reader-core/harness/` | Plain-browser page Playwright drives in Chromium and WebKit           |
 | `tests/engines/`                | Cross-engine Playwright tests                                         |
+| `tests/e2e/`                    | Real-app tests through tauri-driver                                   |
+| `tests/corpus/`                 | Corpus fetcher, runner, invariants and report                         |
 | `tests/fixtures/`               | Generator for synthetic, copyright-free test EPUBs                    |
 
 ## Development
 
-Prerequisites: Rust (stable, MSVC on Windows), Node 26+, WebView2 (built into Windows 11).
+Common: Rust (stable), Node 26+.
+
+| Platform | Also needs                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------------ |
+| Windows  | MSVC build tools; WebView2 (built into Windows 11)                                                           |
+| macOS    | Xcode Command Line Tools                                                                                     |
+| Linux    | `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf` (plus `webkitgtk-webdriver xvfb` for E2E) |
 
 ```bash
 npm install
@@ -33,4 +70,9 @@ npm run check            # svelte-check / TypeScript
 npm run lint:rust        # rustfmt + clippy
 ```
 
-Books under `$CHIBA_CORPUS` are served by the harness at `/books/private/…` for local corpus runs. They are never committed.
+Real-app E2E (Windows and Linux; needs `cargo install tauri-driver`):
+
+```bash
+npm run test:e2e:build
+npm run test:e2e
+```

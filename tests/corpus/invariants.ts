@@ -51,7 +51,7 @@ export function classify(rec: RunRecord): Verdict {
     status = worse(status, s);
     issues.push(msg);
   };
-  const sum = (k: "clipped" | "tooWide" | "sliced" | "brokenImages" | "fontErrors" | "blockedScripts") =>
+  const sum = (k: "clipped" | "tooWide" | "sliced" | "brokenImages" | "fontErrors") =>
     r.sections.reduce((n, s) => n + s[k], 0);
 
   const errored = r.sections.filter((s) => s.error);
@@ -61,7 +61,9 @@ export function classify(rec: RunRecord): Verdict {
   if (sum("sliced") > thresholds.maxSliced) flag("warn", `${sum("sliced")} image(s) split across columns`);
   if (sum("brokenImages") > thresholds.maxBrokenImages) flag("warn", `${sum("brokenImages")} broken image(s)`);
   if (sum("fontErrors") > thresholds.maxFontErrors) flag("warn", `${sum("fontErrors")} font(s) failed to load`);
-  if (sum("blockedScripts")) issues.push(`${sum("blockedScripts")} script(s) blocked (info)`);
+  // Older result files predate the `scripts` field; treat it as zero.
+  const scripts = r.sections.reduce((n, s) => n + (s.scripts ?? 0), 0);
+  if (scripts) issues.push(`${scripts} script(s) in book, blocked by CSP (info)`);
   const badCfi = r.cfi.filter((c) => !c.ok);
   if (badCfi.length) flag("fail", `${badCfi.length}/${r.cfi.length} CFI round-trip(s) failed`);
   if (r.openMs > thresholds.maxOpenMs) flag("warn", `slow open ${r.openMs}ms`);
