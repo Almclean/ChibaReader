@@ -1,0 +1,79 @@
+// Library search, filters, sorting and grid virtualisation (#35, #36): node --test tests/unit/
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { displayTitle, filterCounts, shelve, visibleRows, type ShelfBook } from "../../src/lib/library.ts";
+
+const book = (over: Partial<ShelfBook>): ShelfBook => ({
+  key: Math.random().toString(16).slice(2),
+  path: "C:/books/x.epub",
+  title: "Untitled",
+  author: null,
+  series: null,
+  seriesIndex: null,
+  fraction: 0,
+  openedAt: 0,
+  addedAt: 1,
+  exists: true,
+  ...over,
+});
+
+const books = [
+  book({ title: "The Left Hand of Darkness", author: "Ursula K. Le Guin", openedAt: 50, fraction: 0.4, addedAt: 3 }),
+  book({ title: "A Wizard of Earthsea", author: "Ursula K. Le Guin", series: "Earthsea", seriesIndex: 1 }),
+  book({ title: "The Tombs of Atuan", author: "Ursula K. Le Guin", series: "Earthsea", seriesIndex: 2, addedAt: 9 }),
+  book({ title: "Neuromancer", author: "William Gibson", openedAt: 90, fraction: 1 }),
+  book({ title: "Élan vital", author: "Zoë Ångström", exists: false, openedAt: 10, fraction: 0.2 }),
+  book({ title: null, path: "D:/inbox/Untitled Draft.epub", author: null }),
+  book({ title: "Zero to One", author: "Thiel, Peter & Masters, Blake" }),
+];
+const titles = (bs: ShelfBook[]) => bs.map(displayTitle);
+
+test("search matches every word across title, author and series, ignoring accents", () => {
+  assert.deepEqual(titles(shelve(books, { filter: "all", query: "le guin earthsea", sort: "title" })), [
+    "The Tombs of Atuan",
+    "A Wizard of Earthsea",
+  ]);
+  assert.deepEqual(titles(shelve(books, { filter: "all", query: "angstrom elan", sort: "title" })), ["Élan vital"]);
+});
+
+test("filters combine with search", () => {
+  assert.deepEqual(titles(shelve(books, { filter: "reading", query: "guin", sort: "recent" })), [
+    "The Left Hand of Darkness",
+  ]);
+  assert.deepEqual(titles(shelve(books, { filter: "finished", query: "", sort: "recent" })), ["Neuromancer"]);
+  assert.deepEqual(titles(shelve(books, { filter: "missing", query: "", sort: "recent" })), ["Élan vital"]);
+  const counts = filterCounts(books);
+  assert.deepEqual(counts, { all: 7, reading: 1, unread: 4, finished: 1, missing: 1 });
+});
+
+test("sorting: titles skip articles, authors by surname, series in order", () => {
+  assert.deepEqual(titles(shelve(books, { filter: "all", query: "", sort: "title" })).slice(0, 3), [
+    "Élan vital",
+    "The Left Hand of Darkness",
+    "Neuromancer",
+  ]);
+  const byAuthor = shelve(books, { filter: "all", query: "", sort: "author" }).map((b) => b.author);
+  assert.deepEqual(byAuthor.slice(0, 3), ["Zoë Ångström", "William Gibson", "Ursula K. Le Guin"]);
+  // Surname-first names (Kindle conversions) sort as written: Thiel after Le Guin (Guin).
+  assert.equal(byAuthor.indexOf("Thiel, Peter & Masters, Blake"), byAuthor.length - 2);
+  assert.equal(byAuthor.at(-1), null, "books without an author sort last");
+  assert.deepEqual(titles(shelve(books, { filter: "all", query: "", sort: "series" })).slice(0, 2), [
+    "A Wizard of Earthsea",
+    "The Tombs of Atuan",
+  ]);
+  assert.equal(titles(shelve(books, { filter: "all", query: "", sort: "recent" }))[0], "Neuromancer");
+});
+
+test("books without a title show their file name", () => {
+  assert.equal(displayTitle(books[5]), "Untitled Draft");
+});
+
+test("the virtualised grid renders only rows near the viewport", () => {
+  const v = visibleRows({ count: 10_000, columns: 8, rowHeight: 300, scrollTop: 30_000, viewport: 900 });
+  assert.equal(v.rows, 1250);
+  assert.equal(v.height, 375_000);
+  assert.deepEqual([v.first, v.last], [98, 105]);
+  const empty = visibleRows({ count: 0, columns: 8, rowHeight: 300, scrollTop: 0, viewport: 900 });
+  assert.equal(empty.rows, 0);
+  assert.ok(empty.last < empty.first, "nothing to render");
+});

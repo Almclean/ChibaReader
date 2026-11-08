@@ -1,4 +1,5 @@
 mod books;
+mod library;
 mod store;
 mod window;
 
@@ -14,10 +15,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(books::Books::default())
         .manage(books::PendingOpen::default())
+        .manage(library::Scans::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             app.manage(store::Store::open(&dir.join("library.db"))?);
+            let covers = dir.join("covers");
+            std::fs::create_dir_all(&covers)?;
+            app.manage(library::CoverDir(covers));
+            // Pick up books added or removed while the app was closed (#33).
+            library::rescan_all(app.handle());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol(books::SCHEME, books::handle_protocol)
@@ -30,6 +37,11 @@ pub fn run() {
             books::recent_books,
             books::get_pref,
             books::set_pref,
+            library::library_add_folder,
+            library::library_folders,
+            library::library_remove_folder,
+            library::library_rescan,
+            library::library_books,
             window::backdrop_supported,
             window::set_backdrop
         ])
