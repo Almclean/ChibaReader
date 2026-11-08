@@ -12,6 +12,8 @@
     type ImageDetail,
     type Selection,
     type ReaderLocation,
+    type ReadAloudState,
+    type SpeechEngine,
     type Typography,
   } from "@chibareader/reader-core";
   import {
@@ -101,6 +103,16 @@
   import { fileSafe, toMarkdown, toReadwiseCsv, type Annotation } from "$lib/annotations";
   import type { CardContent } from "$lib/quote-card";
   import { annotationDelete, annotationSave, annotationsList, saveExport } from "$lib/books";
+  import ReadAloudBar from "$lib/components/ReadAloudBar.svelte";
+  import {
+    listVoices,
+    loadSpeechPrefs,
+    saveSpeechPrefs,
+    speechAvailable,
+    voicesFor,
+    WebSpeechEngine,
+    type SpeechPrefs,
+  } from "$lib/speech";
 
   let container: HTMLDivElement;
   // Raw state: reactive for the template (search panel, Back) without proxying the Reader.
@@ -141,6 +153,46 @@
   /** A word being looked up (#45), with where to show it. */
   let lookup = $state<{ term: string; rect: Selection["rect"] } | null>(null);
   const bookmarks = $derived(annotations.filter((a) => a.kind === "bookmark"));
+
+  // Read aloud with the system voices (#52) ------------------------------------------------------
+  const canSpeak = speechAvailable();
+  let speech = $state<SpeechPrefs>(loadSpeechPrefs());
+  let readAloud = $state<ReadAloudState>("stopped");
+  let playerOpen = $state(false);
+  let allVoices = $state.raw<SpeechSynthesisVoice[]>([]);
+  const bookVoices = $derived(voicesFor(allVoices, info?.language).map((v) => ({ id: v.voiceURI, name: v.name })));
+  let engine: SpeechEngine | null = null;
+  /** E2E builds swap in a silent engine (CI machines may have no voices). */
+  let makeEngine = (): SpeechEngine => new WebSpeechEngine(speech, allVoices);
+
+  async function openPlayer() {
+    playerOpen = true;
+    if (!allVoices.length) allVoices = await listVoices();
+  }
+
+  async function playPause() {
+    if (!reader) return;
+    if (readAloud === "playing") reader.pauseReading();
+    else if (readAloud === "paused") reader.resumeReading();
+    else {
+      await openPlayer();
+      engine = makeEngine();
+      reader.readAloudColor = theme.page.highlights[2];
+      await reader.readAloud(engine);
+    }
+  }
+
+  function setSpeech(next: Partial<SpeechPrefs>) {
+    speech = { ...speech, ...next };
+    saveSpeechPrefs(speech);
+    // Takes effect from the next sentence.
+    if (engine instanceof WebSpeechEngine) engine.prefs = speech;
+  }
+
+  function closePlayer() {
+    reader?.stopReading();
+    playerOpen = false;
+  }
   const bookmarkHere = $derived(
     location && reader ? (reader.bookmarksOnPage(bookmarks.map((b) => b.cfi))[0] ?? null) : null,
   );
@@ -330,6 +382,10 @@
       reader.addEventListener("image", (e) => (image = (e as CustomEvent<ImageDetail>).detail));
       reader.addEventListener("ruler", (e) => (ruler = (e as CustomEvent<Selection["rect"] | null>).detail));
       reader.addEventListener("activity", activity);
+      reader.addEventListener(
+        "readaloud",
+        (e) => (readAloud = (e as CustomEvent<{ state: ReadAloudState }>).detail.state),
+      );
       reader.addEventListener("selection", (e) => {
         const s = (e as CustomEvent<Selection | null>).detail;
         // Clearing the book's selection doesn't close the toolbar while a note is being typed.
@@ -365,6 +421,9 @@
     reader?.close();
     reader?.view.remove();
     reader = null;
+    readAloud = "stopped";
+    playerOpen = false;
+    engine = null;
     bookKey = undefined;
     info = null;
     location = null;
@@ -699,6 +758,7 @@
 
     // E2E builds only (vite --mode e2e): tauri-driver cannot pass app arguments, so tests
     // open books through the same registration path the dialog and drop handlers use.
+    const spokenLog: string[] = [];
     if (import.meta.env.VITE_E2E === "true")
       Object.assign(window, {
         __chibaTest: {
@@ -764,6 +824,24 @@
             const p = reader?.contents()[0]?.doc.querySelector("p");
             return p ? getComputedStyle(p).fontFamily : null;
           },
+          // Read aloud (#52) with a silent engine that records what it would say.
+          silentSpeech: () => {
+            let cancel: (() => void) | null = null;
+            makeEngine = () => ({
+              speak: (text: string) =>
+                new Promise<void>((resolve) => {
+                  spokenLog.push(text);
+                  const t = setTimeout(resolve, 20);
+                  cancel = () => {
+                    clearTimeout(t);
+                    resolve();
+                  };
+                }),
+              stop: () => cancel?.(),
+            });
+          },
+          spoken: () => spokenLog,
+          readAloudState: () => readAloud,
         },
       });
 
@@ -836,6 +914,15 @@
         disabled={!info}
         onclick={() => (notesOpen = !notesOpen)}
         data-testid="notes-button"><Icon name="highlights" size={18} /></button
+      >
+      <button
+        class="icon glow-hover"
+        aria-label="Read aloud"
+        title={canSpeak ? "Read aloud" : "Read aloud isn't available on this system yet"}
+        aria-pressed={playerOpen}
+        disabled={!info || !canSpeak}
+        onclick={() => (playerOpen ? closePlayer() : playPause())}
+        data-testid="read-aloud-button"><Icon name="speak" size={18} /></button
       >
       <button
         class="tool glow-hover"
@@ -1007,6 +1094,19 @@
     data-testid="ruler"
     style="left: {ruler.x - 8}px; top: {ruler.y - 3}px; width: {ruler.width + 16}px; height: {ruler.height + 6}px"
   ></div>
+{/if}
+{#if playerOpen && info}
+  <ReadAloudBar
+    state={readAloud}
+    rate={speech.rate}
+    voice={speech.voice}
+    voices={bookVoices}
+    onplay={playPause}
+    onskip={(d) => reader?.skipReading(d)}
+    onrate={(rate) => setSpeech({ rate })}
+    onvoice={(voice) => setSpeech({ voice })}
+    onclose={closePlayer}
+  />
 {/if}
 {#if breakNudge}
   <div class="nudge" role="status" data-testid="break-nudge">
