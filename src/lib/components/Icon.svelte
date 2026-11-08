@@ -26,6 +26,8 @@
     pause: "M7 5h3v14H7z M14 5h3v14h-3z",
     rewind: "M11 6l-7 6 7 6z M20 6l-7 6 7 6z",
     forward: "M13 6l7 6-7 6z M4 6l7 6-7 6z",
+    settings:
+      "M4 7h9 M19 7h1 M4 17h1 M11 17h9 M16 4.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z M8 14.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z",
   };
 </script>
 

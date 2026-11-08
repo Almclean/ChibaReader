@@ -1,7 +1,7 @@
 <script lang="ts">
   // MVP reading shell (#13, #14, #16, #17, #18): open, paginate, resume, navigate and style
   // books. Layout and look follow the approved mockups (#22); The Stacks (#35) comes later.
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import {
@@ -91,6 +91,7 @@
     wordsPerMinute,
     type Speed,
   } from "$lib/reading-speed";
+  import SettingsScreen from "$lib/components/SettingsScreen.svelte";
   import ThemePanel from "$lib/components/ThemePanel.svelte";
   import TocDrawer from "$lib/components/TocDrawer.svelte";
   import TypographyPanel from "$lib/components/TypographyPanel.svelte";
@@ -155,6 +156,20 @@
     await reader?.goToMatch(section, query).catch(() => null);
   }
   let panel = $state<"none" | "typography" | "theme" | "search">("none");
+  // The full-window settings screen (#119). The page behind it is inert while it's open.
+  let settingsOpen = $state(false);
+  let settingsButton: HTMLButtonElement;
+
+  function openSettings() {
+    panel = "none";
+    settingsOpen = true;
+  }
+
+  async function closeSettings() {
+    settingsOpen = false;
+    await tick();
+    settingsButton.focus();
+  }
   // Reader interactions (#40, #44): an open footnote (its href), link history, a lightbox image.
   let footnote = $state<string | null>(null);
   let canGoBack = $state(false);
@@ -405,6 +420,7 @@
     error = null;
     loading = true;
     panel = "none";
+    settingsOpen = false;
     try {
       const { book, url } = await registerBook(path);
       closeBook();
@@ -553,7 +569,17 @@
     if (comfort.hideChromeAfter > 0)
       idleTimer = setTimeout(() => {
         // Only while simply reading: never over panels, menus or notes.
-        if (info && panel === "none" && !tocOpen && !notesOpen && !selection && !footnote && !lookup && !breakNudge)
+        if (
+          info &&
+          !settingsOpen &&
+          panel === "none" &&
+          !tocOpen &&
+          !notesOpen &&
+          !selection &&
+          !footnote &&
+          !lookup &&
+          !breakNudge
+        )
           chromeHidden = true;
       }, comfort.hideChromeAfter * 1000);
   }
@@ -674,6 +700,17 @@
     if (event.key === "F11") {
       event.preventDefault();
       toggleFullscreen();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key === ",") {
+      event.preventDefault();
+      if (settingsOpen) closeSettings();
+      else openSettings();
+      return;
+    }
+    // The settings screen owns the keyboard: nothing reaches the book behind it.
+    if (settingsOpen) {
+      if (event.key === "Escape") closeSettings();
       return;
     }
     const target = event.target as HTMLElement | null;
@@ -928,7 +965,7 @@
 
 <svelte:window onkeydown={onKey} onmousemove={activity} onwheel={activity} />
 
-<main data-dragging={dragging} data-chrome={chromeHidden ? "hidden" : "shown"} data-testid="main">
+<main inert={settingsOpen} data-dragging={dragging} data-chrome={chromeHidden ? "hidden" : "shown"} data-testid="main">
   <header class="chrome-grain">
     <div class="left">
       <button class="icon glow-hover" aria-label="Library" title="Library" onclick={backToLibrary} disabled={!info}>
@@ -995,6 +1032,14 @@
         aria-pressed={panel === "theme"}
         onclick={() => (panel = panel === "theme" ? "none" : "theme")}
         data-testid="theme-button"><Icon name="theme" size={18} />{theme.chrome.name}</button
+      >
+      <button
+        class="icon glow-hover"
+        aria-label="Settings"
+        title="Settings (Ctrl+,)"
+        bind:this={settingsButton}
+        onclick={openSettings}
+        data-testid="settings-button"><Icon name="settings" size={18} /></button
       >
       <button class="open glow-hover" onclick={chooseFile} data-testid="open-button"
         ><Icon name="folder" size={18} />Open EPUB…</button
@@ -1147,21 +1192,40 @@
       />
     {:else}
       <span class="hud">Local-first · DRM-free EPUB{appVersion ? ` · v${appVersion}` : ""}</span>
-      {#if updatePrefs}
-        <label class="hud updates" title="Once a day, ChibaReader asks GitHub whether a newer release exists">
-          <input
-            type="checkbox"
-            checked={updatePrefs.auto}
-            onchange={(e) => setAutoUpdate(e.currentTarget.checked)}
-            data-testid="auto-update"
-          />
-          Check for updates
-        </label>
-      {/if}
     {/if}
   </footer>
 </main>
 
+{#if settingsOpen}
+  <SettingsScreen
+    backLabel={info ? "Back to reading" : "Back to library"}
+    {settings}
+    onsettings={changeSettings}
+    {effects}
+    oneffects={changeEffects}
+    {micaSupported}
+    {comfort}
+    oncomfort={changeComfort}
+    {period}
+    rate={speech.rate}
+    onrate={(rate) => setSpeech({ rate })}
+    {canSpeak}
+    {folders}
+    scanning={!!scan && !scan.finished}
+    {error}
+    onaddfolder={addFolder}
+    onremovefolder={removeFolder}
+    onrescan={() => rescanLibrary()}
+    autoUpdate={updatePrefs?.auto ?? null}
+    onautoupdate={setAutoUpdate}
+    version={appVersion}
+    onopentheme={() => {
+      settingsOpen = false;
+      panel = "theme";
+    }}
+    onclose={closeSettings}
+  />
+{/if}
 {#if image}
   <Lightbox {image} onclose={() => (image = null)} />
 {/if}
@@ -1630,17 +1694,6 @@
     color: var(--ui);
     z-index: 6;
   }
-  .updates {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-left: auto;
-    cursor: pointer;
-  }
-  .updates input {
-    accent-color: var(--accent);
-    margin: 0;
-  }
   .hud {
     font:
       11px "JetBrains Mono Variable",
@@ -1650,13 +1703,26 @@
     color: var(--muted);
     text-transform: uppercase;
   }
+  /* Icons only once the labels would push the toolbar past the window (an iPad in portrait). */
+  @media (max-width: 900px) {
+    .tool,
+    .open {
+      font-size: 0;
+      gap: 0;
+    }
+  }
+  @media (max-width: 520px) {
+    .left,
+    .right {
+      gap: 0;
+    }
+    .open {
+      margin-left: 0;
+    }
+  }
   @media (max-width: 720px) {
     .stage {
       padding: 12px 44px;
-    }
-    .tool {
-      font-size: 0;
-      gap: 0;
     }
     .brand {
       display: none;

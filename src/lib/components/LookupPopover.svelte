@@ -2,10 +2,10 @@
   // Look up the selected word (#45). English definitions come from the bundled dictionary
   // straight away (nothing leaves the machine). Wikipedia, and Wiktionary for other languages or
   // words the dictionary lacks, are online and opt-in: nothing is sent until the reader allows it.
-  import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
   import { dictionaryDefine, lookupDefine, lookupWikipedia, type Sense, type WikiSummary } from "$lib/books";
+  import { loadOnlineLookup, saveOnlineLookup } from "$lib/settings";
   import Icon from "./Icon.svelte";
 
   let {
@@ -49,13 +49,13 @@
 
   async function allow() {
     allowed = true;
-    await invoke("set_pref", { key: "onlineLookup", value: "true" }).catch(() => {});
+    await saveOnlineLookup(true);
     run();
   }
 
   onMount(async () => {
     offline = english ? await dictionaryDefine(word).catch(() => []) : [];
-    allowed = (await invoke<string | null>("get_pref", { key: "onlineLookup" }).catch(() => null)) === "true";
+    allowed = await loadOnlineLookup();
     if (allowed) run();
   });
 </script>
