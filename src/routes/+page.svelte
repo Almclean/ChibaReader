@@ -1079,7 +1079,7 @@
         <span class="corner tr" aria-hidden="true"></span>
         <span class="corner bl" aria-hidden="true"></span>
         <span class="corner br" aria-hidden="true"></span>
-        {#if twoColumns}<span class="spine" aria-hidden="true"></span>{/if}
+        {#if twoColumns && !touch}<span class="spine" aria-hidden="true"></span>{/if}
         {#if canGoBack && info}
           <button class="back glow-hover" onclick={() => reader?.back()} title="Back (Alt+←)" data-testid="back"
             ><Icon name="prev" size={14} />Back</button
@@ -1399,17 +1399,6 @@
     margin: 0 -18px;
     padding: 14px 18px 10px;
     background: var(--raised);
-  }
-  /* A soft fold between the two pages, in place of the desktop's lit line. */
-  main[data-touch="on"] .spine {
-    top: 0;
-    bottom: 0;
-    width: 48px;
-    transform: translateX(-50%);
-    background: linear-gradient(to right, transparent, color-mix(in srgb, var(--ink) 8%, transparent), transparent);
-    box-shadow: none;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 6%, #000 32%, #000 68%, transparent 94%);
-    mask-image: linear-gradient(to bottom, transparent 6%, #000 32%, #000 68%, transparent 94%);
   }
   .scrim {
     position: fixed;
