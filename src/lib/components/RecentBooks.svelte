@@ -13,7 +13,7 @@
     {#each books as b (b.key)}
       <li>
         <button disabled={!b.exists} title={b.exists ? b.path : `Missing: ${b.path}`} onclick={() => onopen(b.path)}>
-          <span class="cover" aria-hidden="true">{(b.title ?? fileName(b.path)).slice(0, 1)}</span>
+          <span class="cover holo" aria-hidden="true">{(b.title ?? fileName(b.path)).slice(0, 1)}</span>
           <span class="meta">
             <span class="title">{b.title ?? fileName(b.path)}</span>
             <span class="author">{b.exists ? (b.author ?? "") : "File not found"}</span>

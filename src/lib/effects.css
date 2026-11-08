@@ -1,0 +1,137 @@
+/* Signature effects (#28). Chrome surfaces only: the reading page (.frame and the book inside it)
+   never gets grain, grid or glow. Everything is static or a single short transition, so it stays
+   cheap; motion follows data-motion, which already accounts for prefers-reduced-motion. */
+
+:root {
+  /* Static fractal-noise grain, tinted by the surface underneath (soft-light blend). */
+  --grain-img: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0.55 0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>");
+  --grid-line: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+/* Grain: painted above a surface's own background and below its content (isolated stacking
+   context, z-index -1), so text and controls are never grained. */
+.chrome-grain {
+  isolation: isolate;
+}
+html[data-grain="on"] .chrome-grain::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--grain-img);
+  background-size: 160px 160px;
+  mix-blend-mode: soft-light;
+  opacity: 0.35;
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* Grid backdrop around the page and on the start screen. */
+html[data-grid="on"] .chrome-grid {
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 48px 48px;
+  background-position: -1px -1px;
+}
+
+/* Accent edge glow on hover and focus for chrome controls. */
+html[data-glow="on"] .glow-hover {
+  transition: box-shadow 0.18s ease;
+}
+html[data-glow="on"] .glow-hover:hover:not(:disabled),
+html[data-glow="on"] .glow-hover:focus-visible {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 0 18px color-mix(in srgb, var(--glow, var(--accent)) 30%, transparent);
+}
+html[data-motion="off"] .glow-hover {
+  transition: none;
+}
+
+/* "Retrieve from archive": the page materialises when a book opens. Skippable by nature: it
+   never blocks input, and it is off with reduced motion. */
+@keyframes retrieve {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+@keyframes retrieve-subtle {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+html[data-motion="full"] .retrieving {
+  animation: retrieve 340ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+html[data-motion="subtle"] .retrieving {
+  animation: retrieve-subtle 180ms ease-out;
+}
+
+/* Holographic shimmer on cover cards (start screen now, The Stacks in M3). */
+html[data-glow="on"] .holo {
+  position: relative;
+  overflow: hidden;
+}
+html[data-glow="on"] .holo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(0deg, transparent 0 2px, color-mix(in srgb, var(--accent) 10%, transparent) 2px 3px),
+    linear-gradient(115deg, transparent 30%, color-mix(in srgb, var(--accent) 28%, transparent) 50%, transparent 70%);
+  background-size:
+    auto,
+    250% 100%;
+  background-position:
+    0 0,
+    100% 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+html[data-glow="on"] .holo:hover::after,
+html[data-glow="on"] :hover > .holo::after,
+html[data-glow="on"] :focus-visible > .holo::after {
+  opacity: 1;
+}
+html[data-glow="on"][data-motion="full"] .holo:hover::after,
+html[data-glow="on"][data-motion="full"] :hover > .holo::after {
+  animation: holo-sweep 1.2s ease-out;
+}
+@keyframes holo-sweep {
+  from {
+    background-position:
+      0 0,
+      100% 0;
+  }
+  to {
+    background-position:
+      0 0,
+      0% 0;
+  }
+}
+
+/* Mica backdrop (#29, Windows 11): the interface turns translucent over the system backdrop.
+   Set only after Rust confirms the effect is active. The reading frame stays opaque. */
+html[data-backdrop="mica"],
+html[data-backdrop="mica"] body {
+  background: transparent !important;
+}
+html[data-backdrop="mica"] main > header,
+html[data-backdrop="mica"] main > footer {
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
+}
+html[data-backdrop="mica"] main .stage,
+html[data-backdrop="mica"] main .empty {
+  background-color: color-mix(in srgb, var(--bg) 45%, transparent);
+}
