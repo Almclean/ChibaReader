@@ -207,6 +207,45 @@ test("mixing an interface palette with a page palette applies and persists (#24,
   });
 });
 
+test("effects can be turned off, persist, and never touch the reading page (#28, #29)", async () => {
+  const attrs = `const d = document.documentElement.dataset; return d.grain && { grain: d.grain, grid: d.grid, glow: d.glow, motion: d.motion, backdrop: d.backdrop ?? null }`;
+  await withApp("effects-1", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    const on = await app.waitFor<Record<string, string>>(attrs);
+    assert.equal(on.grain, "on");
+    // The reading frame has no grain, grid or glow: only the chrome around it.
+    const frame = await app.exec<{ image: string; before: string }>(
+      `const f = document.querySelector(".frame"); return { image: getComputedStyle(f).backgroundImage, before: getComputedStyle(f, "::before").content }`,
+    );
+    assert.equal(frame.image, "none");
+    assert.ok(frame.before === "none" || frame.before === "normal", frame.before);
+    await click(app, '[data-testid="theme-button"]');
+    await click(app, '[data-testid="theme-tab-effects"]');
+    await click(app, '[data-testid="effect-grain"]');
+    await click(app, '[data-testid="motion-off"]');
+    const off = await app.waitFor<Record<string, string>>(
+      `const d = document.documentElement.dataset; return d.grain === "off" && d.motion === "off" && d`,
+    );
+    assert.equal(off.grid, "on");
+    // Mica: offered only where Rust reports support (Windows 11), and active when switched on.
+    const micaOffered = await app.exec<boolean>(`return !!document.querySelector('[data-testid="effect-mica"]')`);
+    if (micaOffered) {
+      await click(app, '[data-testid="effect-mica"]');
+      await app.waitFor(`return document.documentElement.dataset.backdrop === "mica"`);
+    } else {
+      assert.equal(await app.exec(`return document.documentElement.dataset.backdrop ?? null`), null);
+    }
+  });
+  await withApp("effects-2", async (app) => {
+    await app.waitFor(`return !!window.__chibaTest`);
+    const saved = await app.waitFor<Record<string, string>>(
+      `const d = document.documentElement.dataset; return d.grain === "off" && d`,
+    );
+    assert.equal(saved.motion, "off");
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");

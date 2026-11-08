@@ -12,25 +12,43 @@
     type PagePalette,
     type ThemeChoice,
   } from "$lib/theme/palettes";
+  import { prefersReducedMotion, type Effects, type Motion } from "$lib/effects";
   import Icon from "./Icon.svelte";
 
   let {
     choice,
     customPages,
+    effects,
+    micaSupported = false,
     onpick,
+    oneffects,
     onsave,
     ondelete,
     onclose,
   }: {
     choice: ThemeChoice;
     customPages: PagePalette[];
+    effects: Effects;
+    micaSupported?: boolean;
     onpick: (choice: ThemeChoice) => void;
+    oneffects: (patch: Partial<Effects>) => void;
     onsave: (palette: PagePalette) => void;
     ondelete: (id: string) => void;
     onclose: () => void;
   } = $props();
 
-  let tab = $state<"presets" | "mix" | "custom">("presets");
+  let tab = $state<"presets" | "mix" | "custom" | "effects">("presets");
+  const reducedMotion = prefersReducedMotion();
+  const motions: [Motion, string][] = [
+    ["full", "Full"],
+    ["subtle", "Subtle"],
+    ["off", "Off"],
+  ];
+  const toggles: ["grain" | "grid" | "glow", string][] = [
+    ["grain", "Film grain"],
+    ["grid", "Grid backdrop"],
+    ["glow", "Edge glow and holo cards"],
+  ];
   const allPages = $derived([...pagePalettes, ...customPages]);
   const ratio = (p: PagePalette) => comfortCheck(p.ink, p.page).ratio.toFixed(1);
 
@@ -88,7 +106,7 @@
   </header>
 
   <div class="tabs" role="tablist" aria-label="Theme options">
-    {#each [["presets", "Presets"], ["mix", "Mix"], ["custom", "Custom"]] as [id, label] (id)}
+    {#each [["presets", "Presets"], ["mix", "Mix"], ["custom", "Custom"], ["effects", "Effects"]] as [id, label] (id)}
       <button
         role="tab"
         aria-selected={tab === id}
@@ -166,6 +184,50 @@
           <button class="link" onclick={() => onpick({ ...choice, accent: undefined })}>Reset</button>
         {/if}
       </div>
+    </section>
+  {:else if tab === "effects"}
+    <section>
+      <h3>Motion</h3>
+      <div class="segmented" role="radiogroup" aria-label="Motion">
+        {#each motions as [m, label] (m)}
+          <button
+            role="radio"
+            aria-checked={effects.motion === m}
+            data-testid="motion-{m}"
+            onclick={() => oneffects({ motion: m })}>{label}</button
+          >
+        {/each}
+      </div>
+      {#if reducedMotion}
+        <p class="check">Your system asks for reduced motion, so animations stay off.</p>
+      {/if}
+    </section>
+    <section class="toggles">
+      {#each toggles as [key, label] (key)}
+        <label class="toggle">
+          <span>{label}</span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={effects[key]}
+            data-testid="effect-{key}"
+            onchange={(e) => oneffects({ [key]: (e.target as HTMLInputElement).checked })}
+          />
+        </label>
+      {/each}
+      {#if micaSupported}
+        <label class="toggle">
+          <span>Translucent window (Mica)</span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={effects.mica}
+            data-testid="effect-mica"
+            onchange={(e) => oneffects({ mica: (e.target as HTMLInputElement).checked })}
+          />
+        </label>
+      {/if}
+      <p class="check">Effects only touch the interface. The reading page always stays plain.</p>
     </section>
   {:else}
     <section class="editor">
@@ -257,7 +319,7 @@
   }
   .tabs {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     border: 1px solid var(--line);
     border-radius: 8px;
     overflow: hidden;
@@ -502,6 +564,39 @@
     gap: 10px;
     align-items: center;
     font-size: 13px;
+  }
+  .segmented {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .segmented button {
+    padding: 6px 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ui);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .segmented button[aria-checked="true"] {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .toggles {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .toggle {
+    justify-content: space-between;
+    color: var(--ui);
+  }
+  .toggle input {
+    accent-color: var(--accent);
+    width: 18px;
+    height: 18px;
   }
   .icon {
     width: 32px;

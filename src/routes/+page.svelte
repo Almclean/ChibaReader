@@ -33,6 +33,15 @@
     type ReadingSettings,
   } from "$lib/settings";
   import { defaultChoice, resolveTheme, type PagePalette, type ThemeChoice } from "$lib/theme/palettes";
+  import {
+    applyBackdrop,
+    applyEffects,
+    backdropSupported,
+    defaultEffects,
+    loadEffects,
+    saveEffects,
+    type Effects,
+  } from "$lib/effects";
   import Icon from "$lib/components/Icon.svelte";
   import ProgressRail from "$lib/components/ProgressRail.svelte";
   import RecentBooks from "$lib/components/RecentBooks.svelte";
@@ -55,6 +64,14 @@
   let tocOpen = $state(false);
   let themeChoice = $state<ThemeChoice>({ ...defaultChoice });
   let customPages = $state<PagePalette[]>([]);
+  let effects = $state<Effects>({ ...defaultEffects });
+  let retrieving = $state(false);
+  let micaSupported = $state(false);
+
+  // Title bar colour and Mica follow the interface palette and the effects setting.
+  $effect(() => {
+    applyBackdrop(effects.mica && micaSupported, !theme.chrome.light);
+  });
   let defaults = $state<ReadingSettings>({ ...defaultSettings });
   let settings = $state<ReadingSettings>({ ...defaultSettings });
   let stageWidth = $state(0);
@@ -105,6 +122,7 @@
       reader.addEventListener("keydown", (e) => onKey((e as CustomEvent<KeyboardEvent>).detail));
       reader.addEventListener("wheel", (e) => onWheel((e as CustomEvent<WheelEvent>).detail));
       info = await reader.open(url, book.saved?.cfi ?? undefined);
+      retrieving = true;
       markers = reader.tocMarkers();
       // Awaited so the first saved position always has a library row to land in.
       await bookOpened(book.key, path, info.title, info.authors.join(", ")).catch(() => {});
@@ -177,6 +195,12 @@
     pickTheme({ ...themeChoice, page: palette.id });
   }
 
+  function changeEffects(patch: Partial<Effects>) {
+    effects = { ...effects, ...patch };
+    applyEffects(effects);
+    saveEffects(effects).catch(() => {});
+  }
+
   function deleteCustomPage(id: string) {
     customPages = customPages.filter((p) => p.id !== id);
     saveCustomPages(customPages).catch(() => {});
@@ -247,6 +271,18 @@
     const ro = new ResizeObserver(([entry]) => (stageWidth = entry.contentRect.width));
     ro.observe(container);
 
+    applyEffects(effects);
+    backdropSupported().then((s) => (micaSupported = s));
+    loadEffects()
+      .then((e) => {
+        effects = e;
+        applyEffects(e);
+      })
+      .catch(() => {});
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const onReduced = () => applyEffects(effects);
+    reduced.addEventListener("change", onReduced);
+
     loadPrefs()
       .then((prefs) => {
         themeChoice = prefs.theme;
@@ -298,6 +334,7 @@
       unlisten.then((fn) => fn());
       unlistenOpen.then((fn) => fn());
       ro.disconnect();
+      reduced.removeEventListener("change", onReduced);
       closeBook();
     };
   });
@@ -306,13 +343,13 @@
 <svelte:window onkeydown={onKey} />
 
 <main data-dragging={dragging}>
-  <header>
+  <header class="chrome-grain">
     <div class="left">
-      <button class="icon" aria-label="Library" title="Library" onclick={backToLibrary} disabled={!info}>
+      <button class="icon glow-hover" aria-label="Library" title="Library" onclick={backToLibrary} disabled={!info}>
         <Icon name="library" />
       </button>
       <button
-        class="icon"
+        class="icon glow-hover"
         aria-label="Contents"
         title="Contents"
         aria-pressed={tocOpen}
@@ -325,18 +362,18 @@
     <span class="title" data-testid="book-title">{info ? info.title : ""}</span>
     <div class="right">
       <button
-        class="tool"
+        class="tool glow-hover"
         aria-pressed={panel === "typography"}
         onclick={() => (panel = panel === "typography" ? "none" : "typography")}
         data-testid="typography-button"><span class="aa" aria-hidden="true">Aa</span>Typography</button
       >
       <button
-        class="tool"
+        class="tool glow-hover"
         aria-pressed={panel === "theme"}
         onclick={() => (panel = panel === "theme" ? "none" : "theme")}
         data-testid="theme-button"><Icon name="theme" size={18} />{theme.chrome.name}</button
       >
-      <button class="open" onclick={chooseFile} data-testid="open-button"
+      <button class="open glow-hover" onclick={chooseFile} data-testid="open-button"
         ><Icon name="folder" size={18} />Open EPUB…</button
       >
     </div>
@@ -347,8 +384,8 @@
       <TocDrawer toc={info.toc} current={location?.tocLabel} onselect={goToHref} onclose={() => (tocOpen = false)} />
     {/if}
 
-    <div class="stage">
-      <div class="frame" class:hidden={!info}>
+    <div class="stage chrome-grid chrome-grain">
+      <div class="frame" class:hidden={!info} class:retrieving onanimationend={() => (retrieving = false)}>
         <span class="corner tl" aria-hidden="true"></span>
         <span class="corner tr" aria-hidden="true"></span>
         <span class="corner bl" aria-hidden="true"></span>
@@ -359,20 +396,20 @@
       </div>
 
       {#if info}
-        <button class="turn prev" aria-label="Previous page" onclick={() => reader?.left()}
+        <button class="turn prev glow-hover" aria-label="Previous page" onclick={() => reader?.left()}
           ><Icon name="prev" size={28} /></button
         >
-        <button class="turn next" aria-label="Next page" onclick={() => reader?.right()}
+        <button class="turn next glow-hover" aria-label="Next page" onclick={() => reader?.right()}
           ><Icon name="next" size={28} /></button
         >
       {:else}
-        <div class="empty">
+        <div class="empty chrome-grid chrome-grain">
           {#if loading}
             <p class="hint">Retrieving from the archive…</p>
           {:else}
             <p class="kicker">NO BOOK OPEN</p>
             <p class="hint">Drop an EPUB here, or</p>
-            <button class="open big" onclick={chooseFile}><Icon name="folder" />Open EPUB…</button>
+            <button class="open big glow-hover" onclick={chooseFile}><Icon name="folder" />Open EPUB…</button>
             <p class="keys">Ctrl + O</p>
             {#if recent.length}<RecentBooks books={recent} onopen={openPath} />{/if}
           {/if}
@@ -387,7 +424,10 @@
             <ThemePanel
               choice={themeChoice}
               {customPages}
+              {effects}
+              {micaSupported}
               onpick={pickTheme}
+              oneffects={changeEffects}
               onsave={saveCustomPage}
               ondelete={deleteCustomPage}
               onclose={() => (panel = "none")}
@@ -407,7 +447,7 @@
     </div>
   </div>
 
-  <footer>
+  <footer class="chrome-grain">
     {#if info}
       <ProgressRail
         fraction={location?.fraction ?? 0}
@@ -452,6 +492,7 @@
     padding: 0 12px;
     background: var(--surface);
     min-width: 0;
+    position: relative;
   }
   header {
     border-bottom: 1px solid var(--line);

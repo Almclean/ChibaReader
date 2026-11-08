@@ -1,5 +1,6 @@
 mod books;
 mod store;
+mod window;
 
 use tauri::Manager;
 
@@ -28,7 +29,9 @@ pub fn run() {
             books::save_book_settings,
             books::recent_books,
             books::get_pref,
-            books::set_pref
+            books::set_pref,
+            window::backdrop_supported,
+            window::set_backdrop
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
