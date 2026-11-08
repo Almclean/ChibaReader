@@ -32,6 +32,10 @@
     onrescan,
     autoUpdate,
     onautoupdate,
+    importMode,
+    textIndex,
+    ontextpause,
+    onfullscreen,
     version,
     onopentheme,
     onclose,
@@ -54,9 +58,15 @@
     onaddfolder: () => void;
     onremovefolder: (id: number) => void;
     onrescan: () => void;
-    /** Null where the system updates the app (Linux packages, Flatpak). */
+    /** Null where the system updates the app (Linux packages, Flatpak, app stores). */
     autoUpdate: boolean | null;
     onautoupdate: (auto: boolean) => void;
+    /** Mobile: books are imported into the app, so there are no folders to manage. */
+    importMode: boolean;
+    textIndex: { indexed: number; total: number; paused: boolean } | null;
+    ontextpause: (paused: boolean) => void;
+    /** Absent on touch, where the app is always full screen. */
+    onfullscreen?: () => void;
     version: string;
     onopentheme: () => void;
     onclose: () => void;
@@ -225,7 +235,9 @@
 
       <section aria-labelledby="settings-title">
         <h1 id="settings-title">{section.label}</h1>
-        <p class="intro">{section.intro}</p>
+        <p class="intro">
+          {importMode && active === "library" ? "Books you import are kept inside the app." : section.intro}
+        </p>
 
         {#if active === "appearance"}
           <div class="row">
@@ -261,6 +273,12 @@
               () => oneffects({ mica: !effects.mica }),
               "Windows 11 only.",
             )}
+          {/if}
+          {#if onfullscreen}
+            <div class="row">
+              <div class="text"><div class="label">Window</div></div>
+              <div class="control"><button class="action" onclick={onfullscreen}>Full screen</button></div>
+            </div>
           {/if}
           <p class="note">Effects only touch the interface. The reading page always stays plain.</p>
         {:else if active === "reading"}
@@ -421,30 +439,53 @@
             <p class="note">Read aloud needs system voices. On Linux, install speech-dispatcher.</p>
           {/if}
         {:else if active === "library"}
-          {#each folders as f (f.id)}
-            <div class="row">
-              <div class="text">
-                <div class="label path" title={f.path}>{f.path}</div>
-                {#if f.calibre}<div class="hint">Calibre library: its metadata and covers are used.</div>{/if}
-              </div>
-              <div class="control">
-                <button class="action" aria-label="Remove {f.path}" onclick={() => onremovefolder(f.id)}>Remove</button>
-              </div>
-            </div>
+          {#if importMode}
+            <p class="note first">Use Import on the library screen to add EPUBs.</p>
           {:else}
-            <p class="note first">No folders yet.</p>
-          {/each}
-          <div class="actions">
-            <button class="action accent" onclick={onaddfolder}>Add folder…</button>
-            {#if folders.length}
-              <button class="action" disabled={scanning} onclick={onrescan}>{scanning ? "Scanning…" : "Rescan"}</button>
-            {/if}
-          </div>
-          {#if error}<p class="note bad" role="alert">{error}</p>{/if}
-          <p class="note">
-            Add a Calibre library's folder to use its metadata and covers. Removing a folder keeps reading progress;
-            only unopened books leave.
-          </p>
+            {#each folders as f (f.id)}
+              <div class="row">
+                <div class="text">
+                  <div class="label path" title={f.path}>{f.path}</div>
+                  {#if f.calibre}<div class="hint">Calibre library: its metadata and covers are used.</div>{/if}
+                </div>
+                <div class="control">
+                  <button class="action" aria-label="Remove {f.path}" onclick={() => onremovefolder(f.id)}
+                    >Remove</button
+                  >
+                </div>
+              </div>
+            {:else}
+              <p class="note first">No folders yet.</p>
+            {/each}
+            <div class="actions">
+              <button class="action accent" onclick={onaddfolder}>Add folder…</button>
+              {#if folders.length}
+                <button class="action" disabled={scanning} onclick={onrescan}
+                  >{scanning ? "Scanning…" : "Rescan"}</button
+                >
+              {/if}
+            </div>
+            {#if error}<p class="note bad" role="alert">{error}</p>{/if}
+            <p class="note">
+              Add a Calibre library's folder to use its metadata and covers. Removing a folder keeps reading progress;
+              only unopened books leave.
+            </p>
+          {/if}
+          {#if textIndex && textIndex.total}
+            <div class="row" data-testid="text-index-status">
+              <div class="text">
+                <div class="label">Text search index</div>
+                <div class="hint">{textIndex.indexed} of {textIndex.total} books</div>
+              </div>
+              {#if textIndex.indexed < textIndex.total || textIndex.paused}
+                <div class="control">
+                  <button class="action" onclick={() => ontextpause(!textIndex.paused)}
+                    >{textIndex.paused ? "Resume" : "Pause"}</button
+                  >
+                </div>
+              {/if}
+            </div>
+          {/if}
         {:else if active === "lookup"}
           {@render info("Offline dictionary", "English, WordNet 3.1", "Always available, on this device.")}
           {@render toggle(
@@ -459,7 +500,13 @@
           )}
         {:else}
           {#if autoUpdate === null}
-            {@render info("Updates", "Handled by your system", "Your package manager keeps ChibaReader up to date.")}
+            {@render info(
+              "Updates",
+              "Handled by your system",
+              importMode
+                ? "Your device's app store keeps ChibaReader up to date."
+                : "Your package manager keeps ChibaReader up to date.",
+            )}
           {:else}
             {@render toggle(
               "auto-update",
@@ -497,7 +544,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 6px 20px;
+    padding: calc(6px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 6px
+      max(20px, env(safe-area-inset-left));
     box-sizing: border-box;
     background: var(--surface);
     border-bottom: 1px solid var(--line);
@@ -544,7 +592,8 @@
     gap: 32px;
     max-width: 1120px;
     margin: 0 auto;
-    padding: 32px 24px 48px;
+    padding: 32px max(24px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom))
+      max(24px, env(safe-area-inset-left));
     box-sizing: border-box;
   }
   nav {

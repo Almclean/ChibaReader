@@ -10,7 +10,6 @@
     type LibraryFolder,
     type ScanProgress,
     type TextHit,
-    type TextIndexStatus,
   } from "$lib/books";
   import {
     displayTitle,
@@ -39,15 +38,16 @@
     onopen,
     onopenfile,
     onaddfolder,
+    importMode = false,
+    onimport = () => {},
     onremovefolder,
+    ondeletebook = () => {},
     onrescan,
     onshelfcreate = () => {},
     onshelfrename = () => {},
     onshelfdelete = () => {},
     onshelfset = () => {},
     onedited = () => {},
-    textIndex = null,
-    ontextpause = () => {},
     onopenmatch = () => {},
   }: {
     books: LibraryBook[];
@@ -57,15 +57,17 @@
     onopen: (path: string) => void;
     onopenfile: () => void;
     onaddfolder: () => void;
+    /** iPad: books are imported, so folders and drag and drop are not offered. */
+    importMode?: boolean;
+    onimport?: () => void;
     onremovefolder: (id: number) => void;
+    ondeletebook?: (key: string) => void;
     onrescan: () => void;
     onshelfcreate?: (name: string, rule: string | null) => void;
     onshelfrename?: (id: number, name: string) => void;
     onshelfdelete?: (id: number) => void;
     onshelfset?: (id: number, key: string, on: boolean) => void;
     onedited?: () => void;
-    textIndex?: TextIndexStatus | null;
-    ontextpause?: (paused: boolean) => void;
     onopenmatch?: (path: string, section: number, query: string) => void;
   } = $props();
 
@@ -152,14 +154,40 @@
 
   // Context menu: put a book on collections.
   let menu = $state<{ x: number; y: number; book: LibraryBook } | null>(null);
+  /** The menu is asking whether to delete its book. */
+  let deleting = $state(false);
+  function placeMenu(x: number, y: number, book: LibraryBook) {
+    deleting = false;
+    menu = {
+      x: Math.min(x, innerWidth - 240),
+      y: Math.max(12, Math.min(y, innerHeight - (importMode ? 340 : 220))),
+      book,
+    };
+  }
   function openMenu(e: MouseEvent, book: LibraryBook) {
     e.preventDefault();
     const target = e.currentTarget as HTMLElement;
     const r = target.getBoundingClientRect();
     // Keyboard (context menu key / Shift+F10) reports 0,0: anchor to the card instead.
-    const x = e.clientX || r.left + r.width / 2;
-    const y = e.clientY || r.top + 24;
-    menu = { x: Math.min(x, innerWidth - 240), y: Math.min(y, innerHeight - 220), book };
+    placeMenu(e.clientX || r.left + r.width / 2, e.clientY || r.top + 24, book);
+  }
+
+  // iPad has no right click: touching and holding a card opens the same menu.
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let held = false;
+  function holdStart(e: TouchEvent, book: LibraryBook) {
+    if (!importMode) return;
+    held = false;
+    const { clientX, clientY } = e.touches[0];
+    holdTimer = setTimeout(() => {
+      held = true;
+      placeMenu(clientX, clientY, book);
+    }, 500);
+  }
+  const holdEnd = () => clearTimeout(holdTimer);
+  function openCard(book: LibraryBook) {
+    if (held) held = false;
+    else if (book.exists) onopen(book.path);
   }
 
   const shelved = $derived(shelve(pool, { filter, query, sort }));
@@ -182,8 +210,12 @@
   let viewport = $state(600);
   let width = $state(800);
   let stripHeight = $state(0);
-  const columns = $derived(view === "grid" ? Math.max(1, Math.floor((width - 48 + GAP_X) / (CARD_W + GAP_X))) : 1);
-  const rowHeight = $derived(view === "grid" ? GRID_ROW : LIST_ROW);
+  // On touch the covers fill the row, so it uses the scroller's whole content width.
+  const gridWidth = $derived(importMode ? width : width - 48);
+  const columns = $derived(view === "grid" ? Math.max(1, Math.floor((gridWidth + GAP_X) / (CARD_W + GAP_X))) : 1);
+  // iPad: covers grow to fill the row instead of leaving a strip of empty screen.
+  const cardW = $derived(importMode && view === "grid" ? (gridWidth - (columns - 1) * GAP_X) / columns : CARD_W);
+  const rowHeight = $derived(view === "grid" ? GRID_ROW + (cardW - CARD_W) * 1.5 : LIST_ROW);
   const win = $derived(
     visibleRows({
       count: shelved.length,
@@ -261,9 +293,12 @@
         data-testid="library-search"
       />
     </label>
-    <select bind:value={sort} onchange={() => remember("sort", sort)} aria-label="Sort by" data-testid="library-sort">
-      {#each sorts as s (s.id)}<option value={s.id}>{s.label}</option>{/each}
-    </select>
+    <span class="sort">
+      <span class="sorticon"><Icon name="sort" size={20} /></span>
+      <select bind:value={sort} onchange={() => remember("sort", sort)} aria-label="Sort by" data-testid="library-sort">
+        {#each sorts as s (s.id)}<option value={s.id}>{s.label}</option>{/each}
+      </select>
+    </span>
     <div class="views" role="radiogroup" aria-label="View">
       <button
         role="radio"
@@ -281,138 +316,141 @@
         onclick={() => ((view = "list"), remember("view", "list"))}><Icon name="list" size={16} /></button
       >
     </div>
-    <div class="folders-wrap">
-      <button
-        class="tool glow-hover"
-        aria-expanded={showFolders}
-        onclick={() => (showFolders = !showFolders)}
-        data-testid="folders-button"><Icon name="folder" size={16} />Folders</button
-      >
-      {#if showFolders}
-        <div class="folders" role="dialog" aria-label="Library folders">
-          {#if folders.length}
-            <ul>
-              {#each folders as f (f.id)}
-                <li>
-                  <span class="fpath" title={f.path}>{f.path}</span>
-                  {#if f.calibre}<span class="badge" title="Calibre library: its metadata and covers are used"
-                      >Calibre</span
-                    >{/if}
-                  <button class="link" aria-label="Remove {f.path}" onclick={() => onremovefolder(f.id)}>Remove</button>
-                </li>
-              {/each}
-            </ul>
-          {:else}
-            <p class="muted">No folders yet.</p>
-          {/if}
-          <div class="factions">
-            <button class="link" onclick={onaddfolder}>Add folder…</button>
-            {#if folders.length}<button class="link" onclick={onrescan} disabled={scanning}>Rescan</button>{/if}
+    {#if !importMode}
+      <div class="folders-wrap">
+        <button
+          class="tool glow-hover"
+          aria-expanded={showFolders}
+          onclick={() => (showFolders = !showFolders)}
+          data-testid="folders-button"><Icon name="folder" size={16} />Folders</button
+        >
+        {#if showFolders}
+          <div class="folders" role="dialog" aria-label="Library folders">
+            {#if folders.length}
+              <ul>
+                {#each folders as f (f.id)}
+                  <li>
+                    <span class="fpath" title={f.path}>{f.path}</span>
+                    {#if f.calibre}<span class="badge" title="Calibre library: its metadata and covers are used"
+                        >Calibre</span
+                      >{/if}
+                    <button class="link" aria-label="Remove {f.path}" onclick={() => onremovefolder(f.id)}
+                      >Remove</button
+                    >
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="muted">No folders yet.</p>
+            {/if}
+            <div class="factions">
+              <button class="link" onclick={onaddfolder}>Add folder…</button>
+              {#if folders.length}<button class="link" onclick={onrescan} disabled={scanning}>Rescan</button>{/if}
+            </div>
+            <p class="muted small">Removing a folder keeps reading progress; only unopened books leave.</p>
           </div>
-          <p class="muted small">Removing a folder keeps reading progress; only unopened books leave.</p>
-        </div>
-      {/if}
-    </div>
+        {/if}
+      </div>
+    {/if}
   </div>
 
-  <div class="shelves" role="radiogroup" aria-label="Shelves" data-testid="shelves">
-    <button role="radio" aria-checked={activeShelfId === null} onclick={() => (activeShelfId = null)}>All books</button>
-    {#each shelves as s (s.id)}
-      <button
-        role="radio"
-        aria-checked={activeShelfId === s.id}
-        title={describeRule(s)}
-        data-testid="shelf-{s.name}"
-        onclick={() => ((activeShelfId = s.id), (renaming = false))}
-        >{#if s.rule}<span class="smart" aria-label="smart shelf">✦</span>{/if}{s.name}</button
+  <div class="filters">
+    <div class="shelves" role="radiogroup" aria-label="Shelves" data-testid="shelves">
+      <button role="radio" aria-checked={activeShelfId === null} onclick={() => (activeShelfId = null)}
+        >All books</button
       >
-    {/each}
-    {#if creating}
-      <form
-        class="newshelf"
-        onsubmit={(e) => {
-          e.preventDefault();
-          createShelf();
-        }}
-      >
-        <!-- svelte-ignore a11y_autofocus -->
-        <input
-          bind:value={newName}
-          placeholder="Shelf name"
-          aria-label="Shelf name"
-          autofocus
-          data-testid="shelf-name"
-        />
-        <label title="Use the current filter and search as a live rule"
-          ><input type="checkbox" bind:checked={newSmart} data-testid="shelf-smart" /> Smart</label
+      {#each shelves as s (s.id)}
+        <button
+          role="radio"
+          aria-checked={activeShelfId === s.id}
+          title={describeRule(s)}
+          data-testid="shelf-{s.name}"
+          onclick={() => ((activeShelfId = s.id), (renaming = false))}
+          >{#if s.rule}<span class="smart" aria-label="smart shelf">✦</span>{/if}{s.name}</button
         >
-        {#if newSmart}
-          <select bind:value={newDays} aria-label="Opened within">
-            <option value={0}>any time</option>
-            <option value={7}>opened in 7 days</option>
-            <option value={30}>opened in 30 days</option>
-            <option value={90}>opened in 90 days</option>
-          </select>
-        {/if}
-        <button class="link" type="submit" disabled={!newName.trim()} data-testid="shelf-create">Create</button>
-        <button class="link" type="button" onclick={() => (creating = false)}>Cancel</button>
-      </form>
-    {:else}
-      <button class="add" onclick={() => (creating = true)} data-testid="new-shelf">+ Shelf</button>
-    {/if}
-    {#if activeShelf}
-      <span class="shelfinfo">{describeRule(activeShelf)}</span>
-      {#if renaming}
+      {/each}
+      {#if creating}
         <form
           class="newshelf"
           onsubmit={(e) => {
             e.preventDefault();
-            if (renameTo.trim()) onshelfrename(activeShelf.id, renameTo.trim());
-            renaming = false;
+            createShelf();
           }}
         >
-          <input bind:value={renameTo} aria-label="New shelf name" />
-          <button class="link" type="submit">Save</button>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            bind:value={newName}
+            placeholder="Shelf name"
+            aria-label="Shelf name"
+            autofocus
+            data-testid="shelf-name"
+          />
+          <label title="Use the current filter and search as a live rule"
+            ><input type="checkbox" bind:checked={newSmart} data-testid="shelf-smart" /> Smart</label
+          >
+          {#if newSmart}
+            <select bind:value={newDays} aria-label="Opened within">
+              <option value={0}>any time</option>
+              <option value={7}>opened in 7 days</option>
+              <option value={30}>opened in 30 days</option>
+              <option value={90}>opened in 90 days</option>
+            </select>
+          {/if}
+          <button class="link" type="submit" disabled={!newName.trim()} data-testid="shelf-create">Create</button>
+          <button class="link" type="button" onclick={() => (creating = false)}>Cancel</button>
         </form>
       {:else}
-        <button class="link" onclick={() => ((renameTo = activeShelf.name), (renaming = true))}>Rename</button>
-        <button
-          class="link"
-          onclick={() => {
-            onshelfdelete(activeShelf.id);
-            activeShelfId = null;
-          }}>Delete shelf</button
-        >
+        <button class="add" onclick={() => (creating = true)} data-testid="new-shelf">+ Shelf</button>
       {/if}
-    {/if}
-  </div>
-
-  <div class="chips" role="radiogroup" aria-label="Show">
-    {#each filters as f (f.id)}
-      {#if f.id !== "missing" || counts.missing}
-        <button role="radio" aria-checked={filter === f.id} data-testid="filter-{f.id}" onclick={() => (filter = f.id)}
-          >{f.label} <span class="n">{counts[f.id]}</span></button
-        >
-      {/if}
-    {/each}
-    {#if scan}
-      <span class="scan" role="status" data-testid="scan-status">
-        {#if scanning}
-          <span class="bar"><span style="width: {scan.total ? (scan.done / scan.total) * 100 : 0}%"></span></span>
-          Indexing {scan.done} / {scan.total}
+      {#if activeShelf}
+        <span class="shelfinfo">{describeRule(activeShelf)}</span>
+        {#if renaming}
+          <form
+            class="newshelf"
+            onsubmit={(e) => {
+              e.preventDefault();
+              if (renameTo.trim()) onshelfrename(activeShelf.id, renameTo.trim());
+              renaming = false;
+            }}
+          >
+            <input bind:value={renameTo} aria-label="New shelf name" />
+            <button class="link" type="submit">Save</button>
+          </form>
         {:else}
-          Indexed {scan.total} {scan.total === 1 ? "book" : "books"}
+          <button class="link" onclick={() => ((renameTo = activeShelf.name), (renaming = true))}>Rename</button>
+          <button
+            class="link"
+            onclick={() => {
+              onshelfdelete(activeShelf.id);
+              activeShelfId = null;
+            }}>Delete shelf</button
+          >
         {/if}
-      </span>
-    {/if}
-    {#if textIndex && textIndex.total && (textIndex.indexed < textIndex.total || textIndex.paused)}
-      <span class="scan" role="status" data-testid="text-index-status">
-        Text search {textIndex.indexed}/{textIndex.total}
-        <button class="link" onclick={() => ontextpause(!textIndex.paused)}
-          >{textIndex.paused ? "Resume" : "Pause"}</button
-        >
-      </span>
-    {/if}
+      {/if}
+    </div>
+
+    <div class="chips" role="radiogroup" aria-label="Show">
+      {#each filters as f (f.id)}
+        {#if f.id !== "missing" || counts.missing}
+          <button
+            role="radio"
+            aria-checked={filter === f.id}
+            data-testid="filter-{f.id}"
+            onclick={() => (filter = f.id)}>{f.label} <span class="n">{counts[f.id]}</span></button
+          >
+        {/if}
+      {/each}
+      {#if scan}
+        <span class="scan" role="status" data-testid="scan-status">
+          {#if scanning}
+            <span class="bar"><span style="width: {scan.total ? (scan.done / scan.total) * 100 : 0}%"></span></span>
+            Indexing {scan.done} / {scan.total}
+          {:else}
+            Indexed {scan.total} {scan.total === 1 ? "book" : "books"}
+          {/if}
+        </span>
+      {/if}
+    </div>
   </div>
 
   <div class="scroller" bind:this={scroller} onscroll={() => (scrollTop = scroller.scrollTop)}>
@@ -481,14 +519,25 @@
           <p class="muted">Retrieving your library from the archive…</p>
         {:else}
           <p class="kicker">BUILD YOUR LIBRARY</p>
-          <p class="muted">Add a folder of DRM-free EPUBs. ChibaReader indexes it and keeps watching for new books.</p>
-          <div class="cta">
-            <button class="open glow-hover" onclick={onaddfolder} data-testid="add-folder"
-              ><Icon name="library" />Add a folder…</button
-            >
-            <button class="tool glow-hover" onclick={onopenfile}><Icon name="book" size={18} />Open one EPUB</button>
-          </div>
-          <p class="keys">Or drop an EPUB anywhere · Ctrl + O</p>
+          {#if importMode}
+            <p class="muted">Import DRM-free EPUBs. ChibaReader keeps its own copy of each book.</p>
+            <div class="cta">
+              <button class="open glow-hover" onclick={onimport} data-testid="import-first"
+                ><Icon name="library" />Import EPUBs…</button
+              >
+            </div>
+          {:else}
+            <p class="muted">
+              Add a folder of DRM-free EPUBs. ChibaReader indexes it and keeps watching for new books.
+            </p>
+            <div class="cta">
+              <button class="open glow-hover" onclick={onaddfolder} data-testid="add-folder"
+                ><Icon name="library" />Add a folder…</button
+              >
+              <button class="tool glow-hover" onclick={onopenfile}><Icon name="book" size={18} />Open one EPUB</button>
+            </div>
+            <p class="keys">Or drop an EPUB anywhere · {navigator.platform.startsWith("Mac") ? "⌘O" : "Ctrl + O"}</p>
+          {/if}
         {/if}
       </div>
     {:else if !shelved.length}
@@ -497,7 +546,7 @@
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div
         class="rows {view}"
-        style="height: {win.height}px"
+        style="height: {win.height}px{importMode ? `; --card-w: ${cardW}px; --card-h: ${cardW * 1.5}px` : ''}"
         role="list"
         aria-label="{shelved.length} books"
         onkeydown={onGridKey}
@@ -513,11 +562,14 @@
                   data-index={i}
                   data-testid="book-card"
                   tabindex={i === focusIndex ? 0 : -1}
-                  disabled={!b.exists}
+                  disabled={!b.exists && !importMode}
                   title={b.exists ? b.path : `Missing: ${b.path}`}
                   onfocus={() => (focusIndex = i)}
-                  onclick={() => onopen(b.path)}
+                  onclick={() => openCard(b)}
                   oncontextmenu={(e) => openMenu(e, b)}
+                  ontouchstart={(e) => holdStart(e, b)}
+                  ontouchmove={holdEnd}
+                  ontouchend={holdEnd}
                   aria-haspopup="menu"
                 >
                   <span class="cover" class:holo={view === "grid"}>
@@ -575,31 +627,51 @@
       onkeydown={(e) => e.key === "Escape" && (menu = null)}
     >
       <p class="mtitle">{displayTitle(book)}</p>
-      {#each collections as s (s.id)}
-        {@const on = s.keys.includes(book.key)}
-        <button role="menuitemcheckbox" aria-checked={on} onclick={() => onshelfset(s.id, book.key, !on)}
-          ><span class="check">{on ? "✓" : ""}</span>{s.name}</button
+      {#if deleting}
+        <p class="mconfirm">Delete this book and its highlights and notes from this iPad?</p>
+        <button
+          role="menuitem"
+          class="danger"
+          data-testid="menu-delete-confirm"
+          onclick={() => {
+            ondeletebook(book.key);
+            menu = null;
+          }}><span class="check"></span>Delete</button
         >
+        <button role="menuitem" onclick={() => (deleting = false)}><span class="check"></span>Cancel</button>
       {:else}
-        <p class="muted small">No collections yet.</p>
-      {/each}
-      <button
-        role="menuitem"
-        onclick={() => {
-          menu = null;
-          creating = true;
-        }}><span class="check">+</span>New shelf…</button
-      >
-      <button role="menuitem" onclick={() => (onopen(book.path), (menu = null))}><span class="check"></span>Open</button
-      >
-      <button
-        role="menuitem"
-        data-testid="menu-edit"
-        onclick={() => {
-          editing = book;
-          menu = null;
-        }}><span class="check"></span>Edit details…</button
-      >
+        <button role="menuitem" onclick={() => (onopen(book.path), (menu = null))}
+          ><span class="check"></span>Open</button
+        >
+        <button
+          role="menuitem"
+          data-testid="menu-edit"
+          onclick={() => {
+            editing = book;
+            menu = null;
+          }}><span class="check"></span>Edit details…</button
+        >
+        {#each collections as s (s.id)}
+          {@const on = s.keys.includes(book.key)}
+          <button role="menuitemcheckbox" aria-checked={on} onclick={() => onshelfset(s.id, book.key, !on)}
+            ><span class="check">{on ? "✓" : ""}</span>{s.name}</button
+          >
+        {:else}
+          <p class="muted small">No shelves yet.</p>
+        {/each}
+        <button
+          role="menuitem"
+          onclick={() => {
+            menu = null;
+            creating = true;
+          }}><span class="check">+</span>New shelf…</button
+        >
+        {#if importMode}
+          <button role="menuitem" class="danger" data-testid="menu-delete" onclick={() => (deleting = true)}
+            ><span class="check"></span>Delete Book…</button
+          >
+        {/if}
+      {/if}
     </div>
   {/if}
 
@@ -631,10 +703,137 @@
     padding: 18px 24px 10px;
     flex-wrap: wrap;
   }
+  .filters {
+    display: contents;
+  }
+  /* iPad: shelves and filters share a row, and the toolbar sits closer to the top. */
+  :global(html[data-touch="on"]) .menu {
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+  }
+  :global(html[data-touch="on"]) .menu button {
+    min-height: 44px;
+    font-size: 15px;
+  }
+  /* Pills and links keep their size and gain a 44pt touch area. */
+  :global(html[data-touch="on"]) :is(.chips button, .shelves button, .link) {
+    position: relative;
+  }
+  :global(html[data-touch="on"]) :is(.chips button, .shelves button, .link)::after {
+    content: "";
+    position: absolute;
+    inset: -9px -3px;
+  }
+  :global(html[data-touch="on"]) .toolbar {
+    padding: 10px 24px 8px;
+  }
+  :global(html[data-touch="on"]) .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+    padding: 0 24px 8px;
+  }
+  :global(html[data-touch="on"]) :is(.shelves, .chips) {
+    padding: 0;
+  }
+  .sort {
+    display: contents;
+  }
+  .sorticon {
+    display: none;
+  }
+  /* Phones: one row of tools and one sideways row of filters, so the books come sooner. The wordmark
+     above already says where you are, so the heading is for screen readers only. */
+  :global(html[data-compact]) h1.kicker {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  :global(html[data-compact]) .toolbar {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 10px 16px 0;
+  }
+  :global(html[data-compact]) .search {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    height: 44px;
+    box-sizing: border-box;
+  }
+  :global(html[data-compact]) .search input {
+    font-size: 15px;
+    text-overflow: ellipsis;
+  }
+  :global(html[data-compact]) .sort {
+    position: relative;
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    box-sizing: border-box;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--muted);
+  }
+  :global(html[data-compact]) .sorticon {
+    display: grid;
+  }
+  /* The native list still opens: the control is only invisible, over its icon. */
+  :global(html[data-compact]) .sort select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+  }
+  :global(html[data-compact]) .views {
+    flex: none;
+    box-sizing: border-box;
+    height: 44px;
+  }
+  :global(html[data-compact]) .views button {
+    width: 40px;
+    height: 100%;
+  }
+  :global(html[data-compact]) .filters {
+    flex-wrap: nowrap;
+    gap: 12px;
+    padding: 8px 16px;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  :global(html[data-compact]) .filters::-webkit-scrollbar {
+    display: none;
+  }
+  /* Naming a new shelf needs the room, so the row wraps while that form is open. */
+  :global(html[data-compact]) .filters:has(.newshelf) {
+    flex-wrap: wrap;
+  }
+  :global(html[data-compact]) :is(.shelves, .chips) {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+  :global(html[data-compact]) .filters:has(.newshelf) .shelves {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+  :global(html[data-compact]) :is(.shelves > button, .chips button) {
+    flex: none;
+    white-space: nowrap;
+  }
+  :global(html[data-compact]) .scroller {
+    padding: 0 16px 24px;
+  }
   .kicker {
     margin: 0;
     font:
-      500 11px "JetBrains Mono Variable",
+      500 12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.3em;
@@ -768,7 +967,7 @@
     border-radius: 4px;
     color: var(--accentB);
     font:
-      10px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
   }
@@ -793,7 +992,7 @@
     margin: 0;
   }
   .small {
-    font-size: 11px;
+    font-size: 12px;
     margin-top: 10px;
   }
   .shelves {
@@ -862,7 +1061,7 @@
   }
   .s {
     font:
-      10px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     color: var(--accentB);
@@ -909,6 +1108,15 @@
   .menu button:focus-visible {
     background: var(--surface);
   }
+  .menu .danger {
+    color: light-dark(#b3203f, #ff8fa3);
+  }
+  .mconfirm {
+    margin: 0 8px 8px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--ui);
+  }
   .check {
     width: 14px;
     color: var(--accent);
@@ -936,7 +1144,7 @@
   }
   .n {
     font-family: "JetBrains Mono Variable", ui-monospace, monospace;
-    font-size: 10px;
+    font-size: 12px;
     color: var(--muted);
     margin-left: 4px;
   }
@@ -946,7 +1154,7 @@
     align-items: center;
     gap: 8px;
     font:
-      11px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     color: var(--muted);
@@ -1029,7 +1237,7 @@
   }
   .mpct {
     font:
-      10px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     color: var(--accent);
@@ -1060,7 +1268,7 @@
     margin: 0;
     padding: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr));
     gap: 10px;
   }
   .hit {
@@ -1133,7 +1341,7 @@
   .keys {
     margin: 0;
     font:
-      11px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     color: var(--muted);
@@ -1164,7 +1372,7 @@
     display: flex;
     flex-direction: column;
     gap: 22px;
-    width: 140px;
+    width: var(--card-w, 140px);
     padding: 0;
     border: 0;
     border-radius: 8px;
@@ -1180,8 +1388,8 @@
   }
   .cover {
     position: relative;
-    width: 140px;
-    height: 210px;
+    width: var(--card-w, 140px);
+    height: var(--card-h, 210px);
     border-radius: 4px 6px 6px 4px;
     overflow: hidden;
     background: var(--raised);
@@ -1215,7 +1423,7 @@
     padding: 6px;
     border-left-width: 2px;
     font:
-      600 9px/1.2 "Literata Variable",
+      600 12px/1.2 "Literata Variable",
       Georgia,
       serif;
     overflow: hidden;
@@ -1234,7 +1442,7 @@
   }
   .pha {
     font:
-      10px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.08em;
@@ -1270,7 +1478,7 @@
     position: absolute;
     left: -12px;
     right: -12px;
-    top: 212px;
+    top: calc(var(--card-h, 210px) + 2px);
     height: 8px;
     border-radius: 2px;
     background: linear-gradient(var(--raised), var(--surface));
@@ -1317,7 +1525,7 @@
   }
   .lpct {
     font:
-      11px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     color: var(--accent);

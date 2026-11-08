@@ -122,7 +122,7 @@
     justify-content: space-between;
     gap: 12px;
     font:
-      10px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.14em;
@@ -198,7 +198,7 @@
     background: var(--raised);
     color: var(--ui);
     font:
-      11px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     white-space: nowrap;
