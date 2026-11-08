@@ -218,6 +218,31 @@ export class Reader extends EventTarget {
     return this.view.goTo(target);
   }
 
+  /**
+   * Go to the first match of `query` in section `index` and outline it (#38). Library search
+   * matches all words but not as a phrase, so if the phrase isn't there, try its words, longest
+   * first. Resolves to the CFI reached, or null when nothing matched.
+   */
+  async goToMatch(index: number, query: string): Promise<string | null> {
+    const words = query.split(/\s+/).filter((w) => w.length > 1);
+    const tries = [query.trim(), ...words.sort((a, b) => b.length - a.length)];
+    for (const q of new Set(tries)) {
+      if (!q) continue;
+      for await (const r of this.view.search({ query: q, index })) {
+        if (r === "done") break;
+        if ("cfi" in r && r.cfi) {
+          await this.view.goTo(r.cfi);
+          return r.cfi;
+        }
+      }
+    }
+    return null;
+  }
+
+  clearSearch(): void {
+    this.view.clearSearch();
+  }
+
   goToFraction(fraction: number): Promise<void> {
     return this.view.goToFraction(fraction);
   }

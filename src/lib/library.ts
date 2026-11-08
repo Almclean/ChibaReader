@@ -172,3 +172,18 @@ export const onShelf = <T extends ShelfBook>(books: T[], shelf: ShelfDef, now = 
 /** "Earthsea · 2" */
 export const seriesLabel = (b: Pick<ShelfBook, "series" | "seriesIndex">) =>
   b.series ? `${b.series}${b.seriesIndex != null ? ` · ${Number(b.seriesIndex.toFixed(2))}` : ""}` : "";
+
+/** Split a snippet into plain and matched parts, for highlighting query words safely
+ *  (no HTML: the parts are rendered as text). */
+export const highlight = (text: string, query: string): { text: string; match: boolean }[] => {
+  const words = query
+    .split(/\s+/)
+    .map((w) => w.replace(/[^\p{L}\p{N}]/gu, ""))
+    .filter((w) => w.length > 1);
+  if (!words.length) return [{ text, match: false }];
+  const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "giu");
+  return text
+    .split(re)
+    .filter(Boolean)
+    .map((part) => ({ text: part, match: words.some((w) => w.toLowerCase() === part.toLowerCase()) }));
+};

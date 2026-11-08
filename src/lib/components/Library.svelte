@@ -3,12 +3,21 @@
   // only rows near the viewport are in the DOM, so 10k books scroll as smoothly as 10.
   // Keyboard: arrows move between books, Home/End jump, Enter opens.
   import { onMount, tick } from "svelte";
-  import { coverUrl, type LibraryBook, type LibraryFolder, type ScanProgress } from "$lib/books";
+  import {
+    coverUrl,
+    fulltextSearch,
+    type LibraryBook,
+    type LibraryFolder,
+    type ScanProgress,
+    type TextHit,
+    type TextIndexStatus,
+  } from "$lib/books";
   import {
     displayTitle,
     filterCounts,
     filters,
     FINISHED,
+    highlight,
     onShelf,
     parseRule,
     seriesLabel,
@@ -37,6 +46,9 @@
     onshelfdelete = () => {},
     onshelfset = () => {},
     onedited = () => {},
+    textIndex = null,
+    ontextpause = () => {},
+    onopenmatch = () => {},
   }: {
     books: LibraryBook[];
     folders: LibraryFolder[];
@@ -52,7 +64,32 @@
     onshelfdelete?: (id: number) => void;
     onshelfset?: (id: number, key: string, on: boolean) => void;
     onedited?: () => void;
+    textIndex?: TextIndexStatus | null;
+    ontextpause?: (paused: boolean) => void;
+    onopenmatch?: (path: string, section: number, query: string) => void;
   } = $props();
+
+  // Full-text search (#38): the same search box also searches inside books, debounced.
+  let textHits = $state<TextHit[]>([]);
+  let textQuery = $state("");
+  let textTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const q = query.trim();
+    clearTimeout(textTimer);
+    if (q.length < 3) {
+      textHits = [];
+      textQuery = "";
+      return;
+    }
+    textTimer = setTimeout(async () => {
+      const hits = await fulltextSearch(q).catch(() => []);
+      if (query.trim() === q) {
+        textHits = hits;
+        textQuery = q;
+      }
+    }, 250);
+  });
+  const bookByKey = $derived(new Map(books.map((b) => [b.key, b])));
 
   // View preferences are per-device conveniences.
   const stored = (k: string, fallback: string) => {
@@ -368,6 +405,14 @@
         {/if}
       </span>
     {/if}
+    {#if textIndex && textIndex.total && (textIndex.indexed < textIndex.total || textIndex.paused)}
+      <span class="scan" role="status" data-testid="text-index-status">
+        Text search {textIndex.indexed}/{textIndex.total}
+        <button class="link" onclick={() => ontextpause(!textIndex.paused)}
+          >{textIndex.paused ? "Resume" : "Pause"}</button
+        >
+      </span>
+    {/if}
   </div>
 
   <div class="scroller" bind:this={scroller} onscroll={() => (scrollTop = scroller.scrollTop)}>
@@ -395,6 +440,37 @@
               </button>
             {/each}
           </div>
+        </section>
+      {/if}
+      {#if textQuery && textHits.length}
+        <section class="intext" aria-label="Matches inside books" data-testid="text-hits">
+          <h2 class="kicker small">IN THE TEXT <span class="count">{textHits.length}</span></h2>
+          <ul>
+            {#each textHits as h (h.key)}
+              {@const b = bookByKey.get(h.key)}
+              {#if b}
+                <li>
+                  <button class="hit glow-hover" onclick={() => onopenmatch(b.path, h.section, textQuery)}>
+                    <span class="hcover">
+                      {#if b.hasCover}<img
+                          src={coverUrl(b.key, coverVersions[b.key] ?? 0)}
+                          alt=""
+                          loading="lazy"
+                        />{:else}<span class="ph small">{displayTitle(b)}</span>{/if}
+                    </span>
+                    <span class="hmeta">
+                      <span class="t">{displayTitle(b)}</span>
+                      <span class="a">{b.author ?? ""}</span>
+                      <span class="snip"
+                        >{#each highlight(h.snippet, textQuery) as part, i (i)}{#if part.match}<mark>{part.text}</mark
+                            >{:else}{part.text}{/if}{/each}</span
+                      >
+                    </span>
+                  </button>
+                </li>
+              {/if}
+            {/each}
+          </ul>
         </section>
       {/if}
     </div>
@@ -975,6 +1051,67 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .intext {
+    padding: 6px 0 18px;
+  }
+  .intext ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+    gap: 10px;
+  }
+  .hit {
+    display: flex;
+    gap: 12px;
+    width: 100%;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ui);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .hcover {
+    width: 44px;
+    height: 66px;
+    flex: none;
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--raised);
+  }
+  .hcover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .hmeta {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .snip {
+    font:
+      13px/1.45 "Literata Variable",
+      Georgia,
+      serif;
+    color: var(--muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  mark {
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
+    color: var(--ui);
+    border-radius: 2px;
+    padding: 0 1px;
   }
   .welcome {
     display: flex;

@@ -162,3 +162,26 @@ export const lookupOpenLibrary = (title: string, author: string) =>
   invoke<LookupResult[]>("openlibrary_search", { title, author: author || null });
 
 export const useOpenLibraryCover = (key: string, coverId: number) => invoke("openlibrary_use_cover", { key, coverId });
+
+// Full-text search (#38) -----------------------------------------------------------------------
+
+export interface TextHit {
+  key: string;
+  /** Chapter (spine section) of the best match. */
+  section: number;
+  snippet: string;
+  score: number;
+}
+
+export interface TextIndexStatus {
+  indexed: number;
+  total: number;
+  running: boolean;
+  paused: boolean;
+}
+
+export const fulltextSearch = (query: string) => invoke<TextHit[]>("fulltext_search", { query });
+export const fulltextStatus = () => invoke<TextIndexStatus>("fulltext_status");
+export const fulltextPause = (paused: boolean) => invoke<TextIndexStatus>("fulltext_pause", { paused });
+export const onFulltextProgress = (cb: (s: TextIndexStatus) => void) =>
+  listen<TextIndexStatus>("fulltext-progress", (e) => cb(e.payload));
