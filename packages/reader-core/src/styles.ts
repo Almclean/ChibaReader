@@ -48,6 +48,16 @@ p, li, blockquote, dd {
 }
 img, svg, video { max-width: 100%; height: auto; }
 pre { white-space: pre-wrap !important; }
+/* Keep tables and rules inside the column (#68). Kindle conversions often pin tables to
+   6in/576px or wider, with fixed column and cell widths; let them size to their content. */
+table {
+  width: auto !important;
+  max-width: 100% !important;
+  table-layout: auto !important;
+}
+col, colgroup, td, th { width: auto !important; }
+td, th, caption { overflow-wrap: anywhere; }
+hr { max-width: 100% !important; box-sizing: border-box; }
 aside[epub|type~="footnote"], aside[epub|type~="endnote"] { display: none; }
 `;
 };

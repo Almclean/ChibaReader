@@ -284,6 +284,10 @@ class View {
     }
     render(layout) {
         if (!layout) return
+        // ChibaReader patch (#65): the paginator can re-render (resize, attribute change)
+        // while a new section's iframe is still parsing. Chromium then exposes a document
+        // without a body yet. Skip; the iframe's load handler renders once the body exists.
+        if (!this.document?.body) return
         this.#column = layout.flow !== 'scrolled'
         this.#layout = layout
         if (this.#column) this.columnize(layout)
@@ -753,6 +757,8 @@ export class Paginator extends HTMLElement {
     }
     render() {
         if (!this.#view) return
+        // ChibaReader patch (#65): see View.render. Re-anchoring would also walk the missing body.
+        if (!this.#view.document?.body) return
         this.#view.render(this.#beforeRender({
             vertical: this.#vertical,
             rtl: this.#rtl,
