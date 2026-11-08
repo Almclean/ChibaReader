@@ -86,12 +86,17 @@ test("opening an EPUB while the app runs hands it to the open window (#60)", asy
 });
 
 test("cold start and warm open stay within budget (#21)", async () => {
-  // Launch to an interactive start screen. This includes starting the WebDriver session, so it
-  // is an upper bound on what a reader sees.
+  // Launch to an interactive start screen, timed inside the app from navigation start (polled, so
+  // up to one poll late). Starting the WebDriver session isn't counted: on Linux CI,
+  // WebKitWebDriver alone takes ~28 s to create one, which is the driver, not the app.
   const t = performance.now();
   await withApp("perf", async (app) => {
-    await app.waitFor(`return !!window.__chibaTest && !!document.querySelector('[data-testid="open-button"]')`);
-    const cold = checkBudget("coldStartMs", performance.now() - t);
+    const sessionMs = Math.round(performance.now() - t);
+    const ready = await app.waitFor<number>(
+      `return !!window.__chibaTest && !!document.querySelector('[data-testid="open-button"]') && performance.now()`,
+    );
+    const cold = checkBudget("coldStartMs", ready);
+    console.log(`app perf: WebDriver session ready after ${sessionMs} ms (not counted)`);
     // Opening a book in the running app, timed inside it: the second open is the warm one.
     await openBook(app, "epub2-ncx");
     await app.waitFor<string>(title);
@@ -681,11 +686,12 @@ test("read aloud speaks the page and pauses and resumes from the player (#52)", 
     await app.waitFor<string>(title);
     // Earlier tests may have left this book mid-way; reading starts from the page on screen.
     await app.exec(`return window.__chibaTest.goToFraction(0).then(() => true)`);
+    // A silent engine: CI machines may have no voices, and tests shouldn't talk. It goes first
+    // because the button stays disabled until there is something to speak with.
+    await app.exec(`window.__chibaTest.silentSpeech()`);
     await app.waitFor(
       `return document.querySelector('[data-testid="read-aloud-button"]') && !document.querySelector('[data-testid="read-aloud-button"]').disabled`,
     );
-    // A silent engine: CI machines may have no voices, and tests shouldn't talk.
-    await app.exec(`window.__chibaTest.silentSpeech()`);
     await click(app, '[data-testid="read-aloud-button"]');
     await app.waitFor(`return window.__chibaTest.spoken().length >= 3`);
     assert.equal(await app.exec<string>(`return window.__chibaTest.readAloudState()`), "playing");

@@ -3,11 +3,10 @@
 //! Speech engine (speak a sentence, resolve when it's spoken; stop). Elsewhere, and where
 //! speech-dispatcher isn't installed, `tts_available` is false and the app uses Web Speech.
 
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::process::Command;
+
+use crate::speech_process;
 
 use serde::Serialize;
 
@@ -77,7 +76,7 @@ pub fn parse_voices(output: &str) -> Vec<NativeVoice> {
 }
 
 #[derive(Default)]
-pub struct Speaking(Arc<Mutex<Option<Child>>>);
+pub struct Speaking(speech_process::Slot);
 
 #[tauri::command]
 pub fn tts_available() -> bool {
@@ -108,51 +107,18 @@ pub async fn tts_speak(
     voice: Option<String>,
 ) -> Result<(), String> {
     let spd = spd_say().ok_or("speech-dispatcher (spd-say) isn't installed")?;
-    let mut child = Command::new(spd)
-        .args(speak_args(lang.as_deref(), rate, voice.as_deref()))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(text.as_bytes())
-            .map_err(|e| e.to_string())?;
-    } // stdin closes here: spd-say reads to EOF, then speaks.
+    let args = speak_args(lang.as_deref(), rate, voice.as_deref());
     let slot = state.0.clone();
-    *slot.lock().unwrap() = Some(child);
-    tauri::async_runtime::spawn_blocking(move || {
-        loop {
-            let mut guard = slot.lock().unwrap();
-            match guard.as_mut() {
-                // Stopped: tts_stop took the child.
-                None => return,
-                Some(child) => {
-                    if !matches!(child.try_wait(), Ok(None)) {
-                        *guard = None;
-                        return;
-                    }
-                }
-            }
-            drop(guard);
-            std::thread::sleep(Duration::from_millis(40));
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || speech_process::speak(&spd, &args, &text, &slot))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 /// Stop speaking now: end the waiting client and cancel what speech-dispatcher is saying.
 #[tauri::command]
 pub fn tts_stop(state: tauri::State<'_, Speaking>) {
-    if let Some(mut child) = state.0.lock().unwrap().take() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    if let Some(spd) = spd_say() {
-        let _ = Command::new(spd).arg("-C").status();
-    }
+    speech_process::stop(spd_say().as_deref(), &state.0);
 }
 
 #[cfg(test)]
