@@ -164,13 +164,64 @@ fn first_epub_arg(args: impl IntoIterator<Item = String>) -> Option<String> {
         .find(|a| !a.starts_with('-') && a.to_lowercase().ends_with(".epub"))
 }
 
-fn respond(status: StatusCode, body: Vec<u8>, content_type: &str) -> Response<Vec<u8>> {
+fn builder(status: StatusCode, content_type: &str) -> tauri::http::response::Builder {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, content_type)
         // The webview origin differs from the protocol origin (http://book.localhost on Windows).
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-        .body(body)
+        // Range reads (#76): the reader sends Range and reads Content-Range.
+        .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range")
+        .header(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            "Content-Range, Content-Length",
+        )
+        .header(header::ACCEPT_RANGES, "bytes")
+}
+
+fn respond(status: StatusCode, body: Vec<u8>, content_type: &str) -> Response<Vec<u8>> {
+    builder(status, content_type).body(body).unwrap()
+}
+
+/// A single `bytes=start-end` range (end inclusive, or open-ended), clamped to the file.
+/// Suffix ranges ("bytes=-500") and multiple ranges are not used by the reader.
+pub(crate) fn parse_range(header: &str, size: u64) -> Option<(u64, u64)> {
+    let spec = header.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') || size == 0 {
+        return None;
+    }
+    let (a, b) = spec.split_once('-')?;
+    let start: u64 = a.trim().parse().ok()?;
+    let end: u64 = match b.trim() {
+        "" => size - 1,
+        e => e.parse::<u64>().ok()?.min(size - 1),
+    };
+    (start <= end).then_some((start, end))
+}
+
+/// Serve a book file, whole or one byte range (206), reading only the requested bytes.
+fn serve_file(path: &std::path::Path, range: Option<&str>) -> Response<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    const EPUB: &str = "application/epub+zip";
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return not_found();
+    };
+    let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let Some((start, end)) = range.and_then(|r| parse_range(r, size)) else {
+        let mut bytes = Vec::with_capacity(size as usize);
+        return match file.read_to_end(&mut bytes) {
+            Ok(_) => respond(StatusCode::OK, bytes, EPUB),
+            Err(_) => not_found(),
+        };
+    };
+    let len = (end - start + 1) as usize;
+    let mut bytes = vec![0u8; len];
+    if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut bytes).is_err() {
+        return not_found();
+    }
+    builder(StatusCode::PARTIAL_CONTENT, EPUB)
+        .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"))
+        .body(bytes)
         .unwrap()
 }
 
@@ -215,6 +266,16 @@ pub fn handle_protocol<R: tauri::Runtime>(
 ) {
     let app: AppHandle<R> = ctx.app_handle().clone();
     let path = request.uri().path().to_owned();
+    // CORS preflight for Range requests.
+    if request.method() == tauri::http::Method::OPTIONS {
+        responder.respond(respond(StatusCode::NO_CONTENT, Vec::new(), "text/plain"));
+        return;
+    }
+    let range = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     tauri::async_runtime::spawn_blocking(move || {
         // Library thumbnails (#34): /cover/<key>
         // convertFileSrc encodes the slash, so match on the decoded path.
@@ -231,9 +292,9 @@ pub fn handle_protocol<R: tauri::Runtime>(
         }
         let file = book_id(&path)
             .and_then(|id| app.state::<Books>().paths.lock().unwrap().get(&id).cloned());
-        let response = match file.map(std::fs::read) {
-            Some(Ok(bytes)) => respond(StatusCode::OK, bytes, "application/epub+zip"),
-            Some(Err(_)) | None => not_found(),
+        let response = match file {
+            Some(p) => serve_file(&p, range.as_deref()),
+            None => not_found(),
         };
         responder.respond(response);
     });
@@ -264,6 +325,40 @@ mod tests {
             Some(r"C:\Books\Moby Dick.EPUB")
         );
         assert_eq!(first_epub_arg(["--x.epub".to_string()]), None);
+    }
+
+    #[test]
+    fn parses_single_byte_ranges() {
+        assert_eq!(parse_range("bytes=0-3", 100), Some((0, 3)));
+        assert_eq!(parse_range("bytes=90-", 100), Some((90, 99)));
+        assert_eq!(parse_range("bytes=90-500", 100), Some((90, 99)), "clamped");
+        assert_eq!(parse_range("bytes=5-2", 100), None);
+        assert_eq!(
+            parse_range("bytes=0-1,5-6", 100),
+            None,
+            "multi-range unsupported"
+        );
+        assert_eq!(parse_range("items=0-3", 100), None);
+        assert_eq!(parse_range("bytes=0-0", 0), None, "empty file");
+    }
+
+    #[test]
+    fn serves_only_the_requested_bytes() {
+        let p = std::env::temp_dir().join(format!("chiba-range-{}.epub", crate::store::now()));
+        std::fs::write(&p, (0u8..200).collect::<Vec<_>>()).unwrap();
+        let r = serve_file(&p, Some("bytes=10-19"));
+        assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(r.body(), &(10u8..20).collect::<Vec<_>>());
+        assert_eq!(r.headers()[header::CONTENT_RANGE], "bytes 10-19/200");
+        let whole = serve_file(&p, None);
+        assert_eq!(whole.status(), StatusCode::OK);
+        assert_eq!(whole.body().len(), 200);
+        assert_eq!(
+            serve_file(&p, Some("bytes=500-")).status(),
+            StatusCode::OK,
+            "bad range: whole file"
+        );
+        std::fs::remove_file(p).ok();
     }
 
     #[test]
