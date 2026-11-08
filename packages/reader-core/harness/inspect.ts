@@ -2,6 +2,7 @@
 // measures things that make a book unreadable. Runs identically in Chromium and WebKit;
 // the corpus runner compares the results between engines.
 import { Reader, type HyphenationMode } from "../src/index";
+import { measure as measurePerf, type PerfSample } from "./perf";
 
 export interface SectionReport {
   index: number;
@@ -47,6 +48,8 @@ export interface BookReport {
   sections: SectionReport[];
   sampled: boolean;
   cfi: CfiCheck[];
+  /** Page turns and re-pagination in the longest chapter (#21); absent for fixed layout. */
+  perf?: PerfSample;
   errors: string[];
   durationMs: number;
 }
@@ -310,6 +313,19 @@ export async function inspectBook(
     sections.push(report);
   }
 
+  // Performance (#21): page turns and re-pagination in the longest chapter.
+  let perf: PerfSample | undefined;
+  const longest = sections.filter((s) => s.linear && !s.error && s.pages >= 4).sort((a, b) => b.pages - a.pages)[0];
+  if (longest && !info.fixedLayout) {
+    try {
+      await timeout(reader.goTo(longest.index), sectionTimeoutMs, "perf goto");
+      await frames();
+      perf = await timeout(measurePerf(reader), sectionTimeoutMs, "perf");
+    } catch {
+      // A slow or stuck measurement is reported as missing, not as a book failure.
+    }
+  }
+
   // CFI round-trips: move a couple of pages into a multi-page section, remember the CFI,
   // navigate away, come back via the CFI and expect the same location.
   const cfi: CfiCheck[] = [];
@@ -353,6 +369,7 @@ export async function inspectBook(
     sections,
     sampled,
     cfi,
+    perf,
     errors: errors.slice(errorsBefore),
     durationMs: Math.round(performance.now() - started),
   };

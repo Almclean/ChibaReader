@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { spawn } from "node:child_process";
 import { AppSession, appBinary, startDriver, waitForDriver } from "./webdriver.ts";
+import { checkBudget } from "../budgets.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const fixture = (name: string) => join(root, "tests/fixtures/generated", `${name}.epub`);
@@ -81,6 +82,27 @@ test("opening an EPUB while the app runs hands it to the open window (#60)", asy
     const code = await new Promise<number | null>((resolve) => second.on("exit", resolve));
     assert.equal(code, 0, "the second launch exits");
     assert.equal(await app.waitFor<string>(title), "Old Map Room");
+  });
+});
+
+test("cold start and warm open stay within budget (#21)", async () => {
+  // Launch to an interactive start screen. This includes starting the WebDriver session, so it
+  // is an upper bound on what a reader sees.
+  const t = performance.now();
+  await withApp("perf", async (app) => {
+    await app.waitFor(`return !!window.__chibaTest && !!document.querySelector('[data-testid="open-button"]')`);
+    const cold = checkBudget("coldStartMs", performance.now() - t);
+    // Opening a book in the running app, timed inside it: the second open is the warm one.
+    await openBook(app, "epub2-ncx");
+    await app.waitFor<string>(title);
+    const warmMs = await app.execAsync<number>(
+      `const t = performance.now(); window.__chibaTest.openPath(arguments[0]).then(() => done(performance.now() - t), () => done(-1))`,
+      fixture("basic"),
+    );
+    assert.ok(warmMs > 0, "the book opened");
+    const warm = checkBudget("warmOpenMs", warmMs);
+    console.log(`app perf: coldStartMs ${cold.ms}/${cold.budget}, warmOpenMs ${warm.ms}/${warm.budget}`);
+    for (const r of [cold, warm]) assert.ok(!r.gross, `${r.name} ${r.ms} ms is far over its ${r.budget} ms budget`);
   });
 });
 
