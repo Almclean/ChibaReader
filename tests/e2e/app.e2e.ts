@@ -322,6 +322,55 @@ test("library folders are watched: added and deleted books update the shelves (#
   }
 });
 
+test("shelves: a collection holds chosen books, a smart shelf follows its rule (#36)", async () => {
+  const cards = `[...document.querySelectorAll('[data-testid="book-card"]')]`;
+  const shelfTitles = `return ${cards}.map((c) => c.textContent).join("|")`;
+  const setValue = (sel: string, value: string) =>
+    `const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("input", { bubbles: true }))`;
+  await withApp("shelves-1", async (app) => {
+    await app.waitFor(`return !!window.__chibaTest`);
+    // The fixtures folder (added by the library test) is on the shelves.
+    await app.waitFor(`return ${cards}.length >= 10`);
+    await click(app, '[data-testid="new-shelf"]');
+    await app.exec(setValue('[data-testid="shelf-name"]', "Favourites"));
+    await click(app, '[data-testid="shelf-create"]');
+    await app.waitFor(`return !!document.querySelector('[data-testid="shelf-Favourites"]')`);
+    // Right-click a book and put it on the collection.
+    await app.exec(
+      `${cards}.find((c) => c.textContent.includes("Old Map Room")).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 300, clientY: 300 }))`,
+    );
+    await app.waitFor(`return !!document.querySelector('[data-testid="book-menu"]')`);
+    await app.exec(
+      `[...document.querySelectorAll('[data-testid="book-menu"] [role="menuitemcheckbox"]')].find((b) => b.textContent.includes("Favourites")).click()`,
+    );
+    await click(app, '[data-testid="shelf-Favourites"]');
+    const onFavourites = await app.waitFor<string[]>(
+      `const t = ${cards}.map((c) => c.textContent); return t.length === 1 && t`,
+    );
+    assert.ok(onFavourites[0].includes("Old Map Room"));
+    // A smart shelf from the Reading filter.
+    await app.exec(`[...document.querySelectorAll('[data-testid="shelves"] [role="radio"]')][0].click()`);
+    await click(app, '[data-testid="filter-reading"]');
+    await click(app, '[data-testid="new-shelf"]');
+    await app.exec(setValue('[data-testid="shelf-name"]', "In progress"));
+    await click(app, '[data-testid="shelf-smart"]');
+    await click(app, '[data-testid="shelf-create"]');
+    await app.waitFor(`return !!document.querySelector('[data-testid="shelf-In progress"]')`);
+  });
+  await withApp("shelves-2", async (app) => {
+    await app.waitFor(`return !!document.querySelector('[data-testid="shelf-In progress"]')`);
+    await click(app, '[data-testid="shelf-In progress"]');
+    // Books opened by earlier tests are "reading"; never-opened fixtures are not.
+    const t = await app.waitFor<string>(`const t = (() => { ${shelfTitles} })(); return t.length > 0 && t`);
+    assert.ok(t.includes("Mirror Stacks"), t);
+    assert.ok(!t.includes("Fixed-Width Tables"), t);
+    await click(app, '[data-testid="shelf-Favourites"]');
+    await app.waitFor(
+      `const t = (() => { ${shelfTitles} })(); return t.includes("Old Map Room") && !t.includes("Mirror")`,
+    );
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");
