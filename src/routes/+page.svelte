@@ -54,6 +54,7 @@
   import {
     applyBackdrop,
     applyEffects,
+    applyTint,
     backdropSupported,
     defaultEffects,
     loadEffects,
@@ -158,6 +159,7 @@
       markers = reader.tocMarkers();
       // Awaited so the first saved position always has a library row to land in.
       await bookOpened(book.key, path, info.title, info.authors.join(" & ")).catch(() => {});
+      applyTint(book.key, effects.tint);
     } catch (e) {
       closeBook();
       error = friendly(e);
@@ -167,6 +169,7 @@
   }
 
   function closeBook() {
+    applyTint(null, false);
     reader?.close();
     reader?.view.remove();
     reader = null;
@@ -269,6 +272,7 @@
     effects = { ...effects, ...patch };
     applyEffects(effects);
     saveEffects(effects).catch(() => {});
+    if ("tint" in patch) applyTint(bookKey ?? null, effects.tint);
   }
 
   function deleteCustomPage(id: string) {
@@ -392,6 +396,7 @@
           }),
           setTheme: (choice: ThemeChoice) => pickTheme(choice),
           streamStats: () => reader?.streamStats ?? null,
+          tint: () => document.documentElement.style.getPropertyValue("--tint") || null,
           // The folder dialog can't be driven by WebDriver; same command the dialog path uses.
           addFolder: async (path: string) => {
             folders = [...folders, await addLibraryFolder(path)];

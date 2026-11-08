@@ -6,6 +6,7 @@ mod openlibrary;
 mod search;
 mod shelves;
 mod store;
+mod tint;
 mod watch;
 mod window;
 
@@ -23,6 +24,7 @@ pub fn run() {
         .manage(books::PendingOpen::default())
         .manage(library::Scans::default())
         .manage(watch::Watchers::default())
+        .manage(tint::TintCache::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -64,6 +66,7 @@ pub fn run() {
             search::fulltext_search,
             search::fulltext_status,
             search::fulltext_pause,
+            tint::cover_tint,
             shelves::shelves_list,
             shelves::shelf_create,
             shelves::shelf_rename,

@@ -438,6 +438,30 @@ test("full-text search finds a book by its contents and opens it at the match (#
   });
 });
 
+test("the glow around the page takes the cover's colour, and can be turned off (#31)", async () => {
+  await withApp("tint", async (app) => {
+    // basic.epub has a navy-to-cyan cover.
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    const tint = await app.waitFor<string>(`return window.__chibaTest.tint()`);
+    assert.match(tint, /^#[0-9a-f]{6}$/);
+    const b = parseInt(tint.slice(5, 7), 16);
+    const r = parseInt(tint.slice(1, 3), 16);
+    assert.ok(b > r, `a blue-ish tint from the cover: ${tint}`);
+    // The page itself is never tinted.
+    const page = await app.exec<{ frame: string; palette: string }>(
+      `const probe = document.createElement("div"); probe.style.background = "var(--page)"; document.body.append(probe);
+       const palette = getComputedStyle(probe).backgroundColor; probe.remove();
+       return { frame: getComputedStyle(document.querySelector(".frame")).backgroundColor, palette }`,
+    );
+    assert.equal(page.frame, page.palette);
+    await click(app, '[data-testid="theme-button"]');
+    await click(app, '[data-testid="theme-tab-effects"]');
+    await click(app, '[data-testid="effect-tint"]');
+    await app.waitFor(`return window.__chibaTest.tint() === null`);
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");
