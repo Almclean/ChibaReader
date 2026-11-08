@@ -145,11 +145,40 @@ Two things to keep in mind:
 **Not verified:** a physical iPad, Pencil and hardware keyboards, iPad windowed mode (Stage Manager), and whether
 App Review accepts the app without a status bar.
 
+## iPhone and folding phones (November 2026)
+
+The layout follows the space available, not the device, so iPad Split View and a folded iPhone Duo get the phone layout
+too. `compact` in `+page.svelte` is `narrow` below 600pt wide, `short` below 500pt tall, and unset otherwise.
+
+- **Page:** edge to edge, with the text inside the safe area. The page margin is 16px, and the side margins are gone.
+- **Page turns:** the outer quarters of the screen turn the page, and the middle shows or hides the toolbars. The arrows
+  stay in the page for VoiceOver.
+- **Portrait toolbars:** Library and Contents at the top, the reading tools in a row at the bottom. Landscape keeps one
+  row at the top.
+- **Panels:** bottom sheets in portrait, and the iPad popover at full height in landscape. Contents and Notes are full
+  screen in portrait.
+- **Selection toolbar:** colours above icons, and it moves to the top when the selection is low on the screen.
+- **iPhone Duo:** folded it is 466×678pt, and unfolded 951×669pt with the crease down the middle of the wide layout. The
+  two-page gap is centred, so it falls on the crease. The side margins drop to 48px on this screen.
+
+foliate settles the page on the frame after any touch, which undoes a turn begun before then. So reader-core sends its
+`tap` event two frames after the touch ends.
+
+Tested in the Simulator on the iPhone 17e, iPhone 18 Pro Max and folded Duo. Xcode has no command-line way to unfold the
+Duo Simulator, so unfolded sizes and folding back and forth were tested by running the built app in WebKit at the Duo's
+sizes. Its safe areas when unfolded, and a real fold, still need a device.
+
+## Book colours
+
+`legibility.ts` compares a book's text colours with what is behind them, each time a section loads or the theme changes.
+Text below 3:1 contrast takes the theme's ink, and on a dark page light boxes are toned down. Anything readable is left
+alone, including coloured headings and dark boxes with light text. This applies on every platform.
+
 ## TestFlight readiness (November 2026)
 
-The project is set up for team `4A9SDGY88J` as an iPad-only app (`TARGETED_DEVICE_FAMILY = 2`). Apple doesn't allow
-removing iPhone support once it has shipped, so iPhone stays off until a phone layout exists. An unsigned build for a
-real iPad (arm64, debug) links and carries the privacy manifest.
+The project is set up for team `4A9SDGY88J` as one app for iPad and iPhone (`TARGETED_DEVICE_FAMILY = 1,2`). Apple
+doesn't allow removing iPhone support once it has shipped, so the phone layout has to be right before an App Store
+release. An unsigned build for a real iPad (arm64, debug) links and carries the privacy manifest.
 
 - `ExportOptions.plist` uses `app-store-connect`, which TestFlight needs. Export doesn't upload by itself.
 - `bundle.iOS.bundleVersion` in `tauri.conf.json` is the build number, and must increase with every upload.

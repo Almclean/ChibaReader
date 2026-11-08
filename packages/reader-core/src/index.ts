@@ -783,7 +783,16 @@ export class Reader extends EventTarget {
       const target = e.target as Element | null;
       if (target?.closest?.("a[href], audio, video, button, input, select, textarea")) return;
       const image = imageFromClick(e);
-      this.dispatchEvent(image ? new CustomEvent("image", { detail: image }) : new CustomEvent("tap"));
+      if (image) {
+        this.dispatchEvent(new CustomEvent("image", { detail: image }));
+        return;
+      }
+      // In the host window's coordinates: a page's iframe may be scrolled well off to one side.
+      const x = (doc.defaultView?.frameElement?.getBoundingClientRect().left ?? 0) + e.changedTouches[0].clientX;
+      // foliate settles the page on the frame after any touch, which would undo a turn begun before then.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => this.dispatchEvent(new CustomEvent("tap", { detail: { x } }))),
+      );
     });
     let selectionTimer: ReturnType<typeof setTimeout> | undefined;
     doc.addEventListener("selectionchange", () => {

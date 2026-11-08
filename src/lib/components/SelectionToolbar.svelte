@@ -37,6 +37,9 @@
   let draft = $state(note);
   let editing = $state(false);
   const touch = document.documentElement.dataset.touch === "on";
+  // On a phone the toolbar is tall, so it moves to the top when the selection is low on the screen.
+  const compact = document.documentElement.dataset.compact !== undefined;
+  const atTop = $derived(compact && rect.y + rect.height > innerHeight * 0.55);
   const top = $derived(rect.y > 120 ? rect.y - (touch ? 66 : 54) : rect.y + rect.height + 10);
   const left = $derived(
     Math.min(Math.max(12, rect.x + rect.width / 2 - (touch ? 190 : 150)), innerWidth - (touch ? 392 : 312)),
@@ -45,6 +48,7 @@
 
 <div
   class="toolbar"
+  class:top={atTop}
   role="toolbar"
   aria-label="Selection"
   tabindex="-1"
@@ -180,6 +184,32 @@
     padding: 0 8px;
     font-size: 14px;
     white-space: nowrap;
+  }
+  /* A phone is too narrow for one labelled row: colours above, icons below. */
+  :global(html[data-compact]) .toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: max-content;
+  }
+  :global(html[data-compact]) .toolbar.top {
+    top: calc(max(8px, env(safe-area-inset-top)) + 4px);
+    bottom: auto;
+  }
+  :global(html[data-compact="narrow"]) .sep {
+    flex-basis: 100%;
+    width: 0;
+    height: 0;
+    margin: 0;
+  }
+  :global(html[data-compact="narrow"]) .tool span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  :global(html[data-compact="narrow"]) form {
+    width: min(280px, calc(100vw - 48px));
   }
   form {
     display: flex;

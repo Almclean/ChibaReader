@@ -453,7 +453,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = dev.chibareader.app;
 				PRODUCT_NAME = "ChibaReader";
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = 2;
+				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
 			};
 			name = debug;
@@ -485,7 +485,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = dev.chibareader.app;
 				PRODUCT_NAME = "ChibaReader";
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = 2;
+				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
 			};
 			name = release;

@@ -210,9 +210,11 @@
   let viewport = $state(600);
   let width = $state(800);
   let stripHeight = $state(0);
-  const columns = $derived(view === "grid" ? Math.max(1, Math.floor((width - 48 + GAP_X) / (CARD_W + GAP_X))) : 1);
+  // On touch the covers fill the row, so it uses the scroller's whole content width.
+  const gridWidth = $derived(importMode ? width : width - 48);
+  const columns = $derived(view === "grid" ? Math.max(1, Math.floor((gridWidth + GAP_X) / (CARD_W + GAP_X))) : 1);
   // iPad: covers grow to fill the row instead of leaving a strip of empty screen.
-  const cardW = $derived(importMode && view === "grid" ? (width - 48 - (columns - 1) * GAP_X) / columns : CARD_W);
+  const cardW = $derived(importMode && view === "grid" ? (gridWidth - (columns - 1) * GAP_X) / columns : CARD_W);
   const rowHeight = $derived(view === "grid" ? GRID_ROW + (cardW - CARD_W) * 1.5 : LIST_ROW);
   const win = $derived(
     visibleRows({
@@ -1170,7 +1172,7 @@
     margin: 0;
     padding: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr));
     gap: 10px;
   }
   .hit {
