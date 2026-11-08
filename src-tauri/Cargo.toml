@@ -3,6 +3,7 @@ name = "chibareader"
 version = "0.1.0"
 description = "Cross-platform EPUB reader for Windows, macOS and Linux"
 authors = ["Alistair McLean"]
+license = "MIT"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
