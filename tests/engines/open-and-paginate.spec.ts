@@ -51,6 +51,29 @@ test("rendered text stays inside the column box", async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(1);
 });
 
+test("re-rendering while a section has no body does not throw (#65)", async ({ page }) => {
+  await open(page, "/books/fixtures/basic.epub");
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  // Recreate the race deterministically: the paginator re-renders while the section document
+  // has no <body> (as when Chromium exposes an iframe document that is still parsing).
+  const threw = await page.evaluate(() => {
+    const { doc } = window.harness.reader!.contents()[0];
+    const body = doc.body;
+    body.remove();
+    try {
+      window.harness.reader!.view.renderer.render();
+      return null;
+    } catch (e) {
+      return String(e);
+    } finally {
+      doc.documentElement.append(body);
+    }
+  });
+  expect(threw).toBeNull();
+  expect(errors).toEqual([]);
+});
+
 test("measures page count for engine comparison", async ({ page }, testInfo) => {
   await open(page, "/books/fixtures/long-chapter.epub", { layout: { maxColumnCount: 1, animated: false } });
   const pages = await page.evaluate(() => window.harness.reader!.view.renderer.pages);
