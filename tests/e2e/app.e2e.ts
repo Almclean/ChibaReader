@@ -635,6 +635,38 @@ test("zero-chrome, focus ruler and session timer (#48, #49, #51)", async () => {
   });
 });
 
+test("read aloud speaks the page and pauses and resumes from the player (#52)", async () => {
+  await withApp("read-aloud", async (app) => {
+    await openBook(app, "long-chapter");
+    await app.waitFor<string>(title);
+    // Earlier tests may have left this book mid-way; reading starts from the page on screen.
+    await app.exec(`return window.__chibaTest.goToFraction(0).then(() => true)`);
+    await app.waitFor(
+      `return document.querySelector('[data-testid="read-aloud-button"]') && !document.querySelector('[data-testid="read-aloud-button"]').disabled`,
+    );
+    // A silent engine: CI machines may have no voices, and tests shouldn't talk.
+    await app.exec(`window.__chibaTest.silentSpeech()`);
+    await click(app, '[data-testid="read-aloud-button"]');
+    await app.waitFor(`return window.__chibaTest.spoken().length >= 3`);
+    assert.equal(await app.exec<string>(`return window.__chibaTest.readAloudState()`), "playing");
+    const first = await app.exec<string[]>(`return window.__chibaTest.spoken().slice(0, 2)`);
+    assert.equal(first[0], "Chapter 1", JSON.stringify(first));
+    // Pause from the player, then resume on the same sentence.
+    await click(app, '[data-testid="read-aloud-play"]');
+    await app.waitFor(`return window.__chibaTest.readAloudState() === "paused"`);
+    const n = await app.exec<number>(`return window.__chibaTest.spoken().length`);
+    const last = await app.exec<string>(`return window.__chibaTest.spoken().at(-1)`);
+    await click(app, '[data-testid="read-aloud-play"]');
+    await app.waitFor(`return window.__chibaTest.spoken().length > ${n}`);
+    const spoken = await app.exec<string[]>(`return window.__chibaTest.spoken()`);
+    assert.equal(spoken[n], last, JSON.stringify(spoken.slice(n - 2)));
+    // Closing the player stops reading.
+    await click(app, '[data-testid="read-aloud-button"]');
+    await app.waitFor(`return window.__chibaTest.readAloudState() === "stopped"`);
+    assert.equal(await app.exec(`return !!document.querySelector('[data-testid="read-aloud-bar"]')`), false);
+  });
+});
+
 test("warmth warms the page and schedules switch themes by time of day (#50)", async () => {
   const pageRgb = `const c = window.__chibaTest.bookColors(); return c && c.background`;
   const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
