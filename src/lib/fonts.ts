@@ -38,6 +38,8 @@ export const readingFonts: ReadingFont[] = [
   },
   { id: "georgia", label: "Georgia", stack: "Georgia, 'Times New Roman', serif", note: "System" },
   { id: "system-sans", label: "System sans", stack: "system-ui, 'Segoe UI', sans-serif", note: "System" },
+  // Empty stack: the reader leaves the publisher's fonts alone.
+  { id: "publisher", label: "Book's font", stack: "", note: "Original" },
 ];
 
 export const fontById = (id: string) => readingFonts.find((f) => f.id === id) ?? readingFonts[0];

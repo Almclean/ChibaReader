@@ -153,6 +153,35 @@ test("typography settings apply and persist (#18)", async () => {
   });
 });
 
+test("choosing a font changes the book's text, even over publisher fonts", async () => {
+  await withApp("font", async (app) => {
+    await openBook(app, "publisher-fonts");
+    await app.waitFor<string>(title);
+    await click(app, '[data-testid="typography-button"]');
+    const font = (label: string) =>
+      `[...document.querySelectorAll('[role="radio"]')].find((b) => b.textContent.startsWith(${JSON.stringify(label)}))`;
+    const paragraphFont = (expected: string) =>
+      `const f = window.__chibaTest.bookParagraphFont(); return f && f.includes(${JSON.stringify(expected)}) && f`;
+    await app.exec(`${font("Atkinson Hyperlegible")}.click()`);
+    await app.waitFor<string>(paragraphFont("Chiba Atkinson"));
+    await app.exec(`${font("Book's font")}.click()`);
+    await app.waitFor<string>(paragraphFont("Trebuchet MS"));
+  });
+});
+
+test("text is hyphenated even where the WebView has no dictionaries (#20)", async () => {
+  await withApp("hyphenation", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    const h = await app.waitFor<{ mode: string; softHyphens: boolean }>(
+      `const h = window.__chibaTest.bookHyphenation(); return h.mode && h`,
+    );
+    // WebView2 ships no hyphenation dictionaries, so Windows must use the soft-hyphen fallback.
+    if (process.platform === "win32") assert.equal(h.mode, "fallback");
+    assert.equal(h.softHyphens, h.mode === "fallback");
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");

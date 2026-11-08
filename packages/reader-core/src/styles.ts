@@ -2,6 +2,7 @@
 // typography panel (#18) and theme tokens (#24) build on this.
 
 export interface Typography {
+  /** Reading font stack. Empty = keep the book's own fonts. */
   fontFamily: string;
   /** Root font size in px. */
   fontSize: number;
@@ -35,6 +36,15 @@ const CHAR_EM = 0.5;
 export const columnWidth = (t: Typography, fallback: number): number =>
   t.measure > 0 ? Math.round(t.measure * t.fontSize * CHAR_EM) : fallback;
 
+/** Text that keeps its own font when the reader picks one: code needs monospace, and maths and
+ *  SVG text are laid out for their fonts. */
+const KEEP_FONT = "code, kbd, samp, pre, tt, var, math, svg, code *, pre *, math *, svg *";
+
+/** A chosen reading font must reach every element: books set fonts on p, div and generated
+ *  classes, and an element's own font-family beats one inherited from body, even !important. */
+const fontRule = (family: string): string =>
+  family ? `body, body *:not(${KEEP_FONT}) { font-family: ${family} !important; }` : "";
+
 export const buildBookCss = (t: Typography): string => {
   const important = t.overridePublisher ? " !important" : "";
   return `
@@ -47,12 +57,14 @@ html {
 }
 body {
   line-height: ${t.lineHeight}${important};
-  font-family: ${t.fontFamily}${important};
 }
+${fontRule(t.fontFamily)}
 p, li, blockquote, dd {
   text-align: ${t.justify ? "justify" : "start"}${important};
-  -webkit-hyphens: ${t.hyphenate ? "auto" : "manual"};
-  hyphens: ${t.hyphenate ? "auto" : "manual"};
+  /* none (not manual) when off: it also ignores the soft hyphens inserted for engines without
+     hyphenation dictionaries (#20), so switching stays live. */
+  -webkit-hyphens: ${t.hyphenate ? "auto" : "none"};
+  hyphens: ${t.hyphenate ? "auto" : "none"};
   widows: 2;
   orphans: 2;
 }

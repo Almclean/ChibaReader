@@ -1,7 +1,7 @@
 // Layout invariants (#8). Walks a book section by section in the current engine and
 // measures things that make a book unreadable. Runs identically in Chromium and WebKit;
 // the corpus runner compares the results between engines.
-import { Reader } from "../src/index";
+import { Reader, type HyphenationMode } from "../src/index";
 
 export interface SectionReport {
   index: number;
@@ -39,6 +39,8 @@ export interface BookReport {
   fixedLayout: boolean;
   dir: string;
   vertical: boolean;
+  /** native, fallback (inserted soft hyphens) or unsupported (no patterns for the language). */
+  hyphenation: HyphenationMode;
   openMs: number;
   totalPages: number;
   /** Sections actually inspected (books with very many sections are sampled). */
@@ -151,11 +153,29 @@ const measure = (doc: Document): Measurement => {
     const rects = [...el.getClientRects()].filter((r) => r.width && r.height);
     let clipped = false;
     let wide = false;
+    // An inline element's rects are its font's content area, which can be taller than its line
+    // (e.g. headings set solid, line-height = font-size). Half the difference hangs past the
+    // line box on each side without anything being cut off (#69): allow that overhang.
+    // Computed lazily: only needed once a rect crosses the page edge.
+    let lineHeight: number | undefined;
+    const inlineLineHeight = () => {
+      if (lineHeight === undefined) {
+        const cs = doc.defaultView!.getComputedStyle(el);
+        lineHeight = cs.display === "inline" && !REPLACED.has(el.localName) ? parseFloat(cs.lineHeight) : NaN;
+      }
+      return lineHeight;
+    };
     for (const r of rects) {
       const blockStart = vertical ? r.left : r.top;
       const blockEnd = vertical ? r.right : r.bottom;
       const inline = vertical ? r.height : r.width;
-      if (blockEnd > blockSize + TOLERANCE || blockStart < -TOLERANCE) clipped = true;
+      const crossesEdge = blockEnd > blockSize + TOLERANCE || blockStart < -TOLERANCE;
+      if (crossesEdge) {
+        const lh = inlineLineHeight();
+        const contentArea = vertical ? r.width : r.height;
+        const allowed = TOLERANCE + (lh > 0 ? Math.max(0, (contentArea - lh) / 2) : 0);
+        if (blockEnd > blockSize + allowed || blockStart < -allowed) clipped = true;
+      }
       if (columnWidth && inline > columnWidth + TOLERANCE) wide = true;
       if (clipped || wide) size.set(el, describe(el, r.width, r.height));
     }
@@ -327,6 +347,7 @@ export async function inspectBook(
     fixedLayout: info.fixedLayout,
     dir: info.dir,
     vertical,
+    hyphenation: info.hyphenation,
     openMs: Math.round(openMs),
     totalPages: sections.filter((s) => s.linear).reduce((n, s) => n + s.pages, 0),
     sections,
