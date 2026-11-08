@@ -6,7 +6,8 @@
 // the E2E-only `__chibaTest.openPath` hook, which uses the same Rust registration and
 // `book://` protocol as the dialog, drag-drop and file-association paths.
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,16 @@ import { AppSession, startDriver, waitForDriver } from "./webdriver.ts";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const fixture = (name: string) => join(root, "tests/fixtures/generated", `${name}.epub`);
 const shotsDir = join(root, "test-results/e2e");
+
+// E2E builds use their own identifier (src-tauri/tauri.e2e.conf.json), so this is a test-only
+// library store, never the user's. Start every run from an empty store.
+const e2eDataDir =
+  process.platform === "win32"
+    ? join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "dev.chibareader.e2e")
+    : process.platform === "darwin"
+      ? join(homedir(), "Library", "Application Support", "dev.chibareader.e2e")
+      : join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "dev.chibareader.e2e");
+rmSync(e2eDataDir, { recursive: true, force: true });
 
 const driver = startDriver();
 before(() => waitForDriver());
@@ -90,5 +101,85 @@ test("a file that is not an EPUB is rejected by Rust", async () => {
       `return document.querySelector('[data-testid="error"]')?.textContent?.trim()`,
     );
     assert.match(message, /not an EPUB/i);
+  });
+});
+
+const click = (app: AppSession, selector: string) =>
+  app.exec(`document.querySelector(arguments[0]).click(); return true`, selector);
+
+test("resumes at the saved position after a relaunch (#16)", async () => {
+  let saved = 0;
+  await withApp("resume-1", async (app) => {
+    await openBook(app, "long-chapter");
+    await app.waitFor<string>(title);
+    for (let i = 0; i < 6; i++) {
+      await app.exec(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    ({ f: saved } = await app.waitFor<{ f: number }>(progress(0)));
+    await new Promise((r) => setTimeout(r, 1000)); // position save is debounced
+  });
+  await withApp("resume-2", async (app) => {
+    await openBook(app, "long-chapter");
+    const { f } = await app.waitFor<{ f: number }>(progress(0));
+    assert.ok(Math.abs(f - saved) < 0.02, `resumed at ${f}, expected ${saved}`);
+  });
+});
+
+test("typography settings apply and persist (#18)", async () => {
+  await withApp("typography-1", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    await click(app, '[data-testid="typography-button"]');
+    const before = await app.waitFor<string>(`return document.querySelector('[data-testid="font-size"]')?.textContent`);
+    await click(app, 'button[aria-label="Larger text"]');
+    await click(app, 'button[aria-label="Larger text"]');
+    const after = await app.waitFor<string>(
+      `const t = document.querySelector('[data-testid="font-size"]')?.textContent; return t !== ${JSON.stringify(before)} && t`,
+    );
+    assert.equal(parseInt(after), parseInt(before) + 2);
+    // The book itself picked up the new size.
+    const bookSize = await app.waitFor<string>(
+      `return window.__chibaTest.bookFontSize() === ${JSON.stringify(after)} && window.__chibaTest.bookFontSize()`,
+    );
+    assert.equal(bookSize, after);
+  });
+  await withApp("typography-2", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    await click(app, '[data-testid="typography-button"]');
+    const size = await app.waitFor<string>(`return document.querySelector('[data-testid="font-size"]')?.textContent`);
+    assert.ok(parseInt(size) > 19, `font size persisted (${size})`);
+  });
+});
+
+test("contents drawer navigates to a chapter (#17)", async () => {
+  await withApp("toc", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    await click(app, '[data-testid="toc-button"]');
+    await app.waitFor(
+      `return [...document.querySelectorAll('[data-testid="toc"] button')].some(b => b.textContent.includes('Chapter 3'))`,
+    );
+    await app.exec(
+      `[...document.querySelectorAll('[data-testid="toc"] button')].find(b => b.textContent.includes('Chapter 3')).click(); return true`,
+    );
+    await app.waitFor<boolean>(`return /Chapter 3/i.test(document.querySelector('.chapter')?.textContent ?? '')`);
+  });
+});
+
+test("recently opened books are listed on the start screen", async () => {
+  await withApp("recent", async (app) => {
+    await openBook(app, "epub2-ncx");
+    await app.waitFor<string>(title);
+    await app.execAsync(`window.__chibaTest.backToLibrary().then(() => done(true))`);
+    await app.waitFor<boolean>(
+      `return document.querySelector('[data-testid="recent-books"]')?.textContent.includes('Old Map Room')`,
+    );
+    // Books that failed to open (earlier tests) never join the library.
+    assert.equal(
+      await app.exec(`return document.querySelector('[data-testid="recent-books"]').textContent.includes('malformed')`),
+      false,
+    );
   });
 });

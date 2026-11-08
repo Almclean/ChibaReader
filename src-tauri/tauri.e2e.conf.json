@@ -1,4 +1,5 @@
 {
+  "identifier": "dev.chibareader.e2e",
   "build": {
     "beforeBuildCommand": "npm run build -- --mode e2e"
   }

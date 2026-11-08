@@ -74,6 +74,24 @@ test("re-rendering while a section has no body does not throw (#65)", async ({ p
   expect(errors).toEqual([]);
 });
 
+test("contents markers give each chapter's position for the progress rail", async ({ page }) => {
+  await open(page, "/books/fixtures/basic.epub");
+  const markers = await page.evaluate(() => window.harness.reader!.tocMarkers());
+  expect(markers.map((m) => m.label)).toEqual(["Chapter 1", "Chapter 2", "Chapter 3"]);
+  const fractions = markers.map((m) => m.fraction);
+  expect(fractions).toEqual([...fractions].sort((a, b) => a - b));
+  expect(fractions[0]).toBeLessThan(0.01);
+  expect(fractions[2]).toBeLessThan(1);
+});
+
+test("line length in characters sets the column width", async ({ page }) => {
+  await open(page, "/books/fixtures/basic.epub", { typography: { fontSize: 20, measure: 60 } });
+  const width = () => page.evaluate(() => window.harness.reader!.view.renderer.getAttribute("max-inline-size"));
+  expect(await width()).toBe("600px");
+  await page.evaluate(() => window.harness.reader!.setTypography({ measure: 0 }));
+  expect(await width()).toBe("720px");
+});
+
 test("measures page count for engine comparison", async ({ page }, testInfo) => {
   await open(page, "/books/fixtures/long-chapter.epub", { layout: { maxColumnCount: 1, animated: false } });
   const pages = await page.evaluate(() => window.harness.reader!.view.renderer.pages);

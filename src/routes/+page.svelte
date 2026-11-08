@@ -1,39 +1,140 @@
 <script lang="ts">
-  // M1 reading shell: real open flow (#13). Library (#35), theming (#24) and the full
-  // chrome from the approved mockups (#22) build on this.
+  // MVP reading shell (#13, #14, #16, #17, #18): open, paginate, resume, navigate and style
+  // books. Layout and look follow the approved mockups (#22); The Stacks (#35) comes later.
   import { onMount } from "svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { Reader, type BookInfo, type ReaderLocation } from "@chibareader/reader-core";
-  import { initialBookPath, pickBookPath, registerBook } from "$lib/books";
+  import {
+    Reader,
+    columnWidth,
+    defaultLayout,
+    type BookInfo,
+    type ReaderLocation,
+    type Typography,
+  } from "@chibareader/reader-core";
+  import {
+    initialBookPath,
+    pickBookPath,
+    recentBooks,
+    registerBook,
+    bookOpened,
+    saveProgress,
+    type RecentBook,
+  } from "$lib/books";
+  import { fontById, fontFaceCss } from "$lib/fonts";
+  import {
+    applyTheme,
+    defaultSettings,
+    loadPrefs,
+    saveSettings,
+    saveTheme,
+    settingsForBook,
+    themeById,
+    type ReadingSettings,
+  } from "$lib/settings";
+  import Icon from "$lib/components/Icon.svelte";
+  import ProgressRail from "$lib/components/ProgressRail.svelte";
+  import RecentBooks from "$lib/components/RecentBooks.svelte";
+  import ThemePanel from "$lib/components/ThemePanel.svelte";
+  import TocDrawer from "$lib/components/TocDrawer.svelte";
+  import TypographyPanel from "$lib/components/TypographyPanel.svelte";
 
   let container: HTMLDivElement;
   let reader: Reader | null = null;
+  let bookKey: string | undefined;
+
   let info = $state<BookInfo | null>(null);
   let location = $state<ReaderLocation | null>(null);
+  let markers = $state<{ label: string; fraction: number }[]>([]);
   let error = $state<string | null>(null);
   let loading = $state(false);
   let dragging = $state(false);
+  let recent = $state<RecentBook[]>([]);
+  let panel = $state<"none" | "typography" | "theme">("none");
+  let tocOpen = $state(false);
+  let themeId = $state("archivist");
+  let defaults = $state<ReadingSettings>({ ...defaultSettings });
+  let settings = $state<ReadingSettings>({ ...defaultSettings });
+  let stageWidth = $state(0);
 
-  // Archivist page palette (owner's favourite) until the theme engine lands.
-  const page = { ink: "#e6dfcc", page: "#11162a", fontFamily: "'Literata', Georgia, serif" };
+  const theme = $derived(themeById(themeId));
+  const typography = (s: ReadingSettings): Partial<Typography> => ({
+    fontFamily: fontById(s.fontId).stack,
+    fontSize: s.fontSize,
+    lineHeight: s.lineHeight,
+    measure: s.measure,
+    justify: s.justify,
+    hyphenate: s.hyphenate,
+    overridePublisher: !s.publisherStyles,
+    ink: theme.ink,
+    page: theme.page,
+  });
+  // Two columns appear when the stage is wider than one column; show the lit spine then.
+  const twoColumns = $derived(
+    !!info &&
+      !info.fixedLayout &&
+      settings.spread &&
+      stageWidth >
+        columnWidth({ ...typography(settings), measure: settings.measure } as Typography, defaultLayout.maxInlineSize),
+  );
+
+  async function refreshRecent() {
+    recent = await recentBooks().catch(() => []);
+  }
 
   async function openPath(path: string) {
     error = null;
     loading = true;
+    panel = "none";
     try {
-      const { url } = await registerBook(path);
-      reader?.close();
-      reader?.view.remove();
-      reader = new Reader(container, { animated: true }, page);
-      reader.addEventListener("relocate", (e) => (location = (e as CustomEvent<ReaderLocation>).detail));
-      info = await reader.open(url);
+      const { book, url } = await registerBook(path);
+      closeBook();
+      bookKey = book.key;
+      settings = settingsForBook(defaults, book.saved?.settings);
+      reader = new Reader(
+        container,
+        { animated: true, maxColumnCount: settings.spread ? 2 : 1 },
+        typography(settings),
+        { extraCss: fontFaceCss() },
+      );
+      reader.addEventListener("relocate", (e) => onRelocate((e as CustomEvent<ReaderLocation>).detail));
+      reader.addEventListener("keydown", (e) => onKey((e as CustomEvent<KeyboardEvent>).detail));
+      reader.addEventListener("wheel", (e) => onWheel((e as CustomEvent<WheelEvent>).detail));
+      info = await reader.open(url, book.saved?.cfi ?? undefined);
+      markers = reader.tocMarkers();
+      // Awaited so the first saved position always has a library row to land in.
+      await bookOpened(book.key, path, info.title, info.authors.join(", ")).catch(() => {});
     } catch (e) {
-      info = null;
-      location = null;
+      closeBook();
       error = friendly(e);
     } finally {
       loading = false;
     }
+  }
+
+  function closeBook() {
+    reader?.close();
+    reader?.view.remove();
+    reader = null;
+    bookKey = undefined;
+    info = null;
+    location = null;
+    markers = [];
+    tocOpen = false;
+  }
+
+  async function backToLibrary() {
+    closeBook();
+    panel = "none";
+    await refreshRecent();
+  }
+
+  // Save the reading position shortly after it settles (#16).
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  function onRelocate(loc: ReaderLocation) {
+    location = loc;
+    const key = bookKey;
+    clearTimeout(saveTimer);
+    if (key) saveTimer = setTimeout(() => saveProgress(key, loc.cfi, loc.fraction).catch(() => {}), 400);
   }
 
   const friendly = (e: unknown) => {
@@ -50,6 +151,68 @@
     if (path) await openPath(path);
   }
 
+  function changeSettings(patch: Partial<ReadingSettings>) {
+    settings = { ...settings, ...patch };
+    defaults = { ...settings };
+    reader?.setTypography(typography(settings));
+    if ("spread" in patch) reader?.setLayout({ maxColumnCount: settings.spread ? 2 : 1 });
+    saveSettings(settings, bookKey).catch(() => {});
+  }
+
+  function pickTheme(id: string) {
+    themeId = id;
+    applyTheme(themeById(id));
+    reader?.setTypography(typography(settings));
+    saveTheme(id).catch(() => {});
+  }
+
+  function goToHref(href: string) {
+    reader?.goTo(href);
+    tocOpen = false;
+  }
+
+  // Keyboard (#17). Also receives keys pressed inside the book (forwarded by reader-core).
+  function onKey(event: KeyboardEvent) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest?.("input, textarea, [role='slider']")) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
+      event.preventDefault();
+      chooseFile();
+      return;
+    }
+    if (event.key === "Escape") {
+      if (panel !== "none") panel = "none";
+      else tocOpen = false;
+      return;
+    }
+    if (!reader || event.ctrlKey || event.metaKey || event.altKey) return;
+    const actions: Record<string, () => unknown> = {
+      ArrowRight: () => reader?.right(),
+      ArrowLeft: () => reader?.left(),
+      PageDown: () => reader?.next(),
+      PageUp: () => reader?.prev(),
+      " ": () => (event.shiftKey ? reader?.prev() : reader?.next()),
+      Home: () => reader?.goToFraction(0),
+      End: () => reader?.goToFraction(1),
+    };
+    const action = actions[event.key];
+    if (action) {
+      event.preventDefault();
+      action();
+    }
+  }
+
+  // Mouse wheel and touchpad: one page per gesture, ignoring the scroll momentum tail.
+  let wheelLock = 0;
+  function onWheel(event: WheelEvent) {
+    if (!reader) return;
+    const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+    if (Math.abs(delta) < 4 || performance.now() < wheelLock) return;
+    wheelLock = performance.now() + 350;
+    if (delta > 0) reader.next();
+    else reader.prev();
+  }
+
   onMount(() => {
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
       const p = event.payload;
@@ -62,60 +225,155 @@
         else if (p.paths.length) error = "Drop an .epub file to open it.";
       }
     });
-    initialBookPath().then((path) => {
-      if (path) openPath(path);
-    });
+    const ro = new ResizeObserver(([entry]) => (stageWidth = entry.contentRect.width));
+    ro.observe(container);
+
+    loadPrefs()
+      .then((prefs) => {
+        themeId = prefs.themeId;
+        defaults = prefs.settings;
+        settings = { ...prefs.settings };
+      })
+      .catch(() => {})
+      .finally(() => {
+        applyTheme(themeById(themeId));
+        refreshRecent();
+        initialBookPath().then((path) => {
+          if (path) openPath(path);
+        });
+      });
+
     // E2E builds only (vite --mode e2e): tauri-driver cannot pass app arguments, so tests
     // open books through the same registration path the dialog and drop handlers use.
-    if (import.meta.env.VITE_E2E === "true") Object.assign(window, { __chibaTest: { openPath } });
+    if (import.meta.env.VITE_E2E === "true")
+      Object.assign(window, {
+        __chibaTest: {
+          openPath,
+          backToLibrary,
+          // Book documents live in foliate's shadow DOM; expose what tests need to assert.
+          bookFontSize: () => {
+            const doc = reader?.contents()[0]?.doc;
+            return doc ? getComputedStyle(doc.documentElement).fontSize : null;
+          },
+        },
+      });
+
     return () => {
       unlisten.then((fn) => fn());
-      reader?.close();
+      ro.disconnect();
+      closeBook();
     };
   });
-
-  function onKey(event: KeyboardEvent) {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
-      event.preventDefault();
-      chooseFile();
-    }
-    if (event.key === "ArrowRight" || event.key === "PageDown" || event.key === " ") reader?.right();
-    if (event.key === "ArrowLeft" || event.key === "PageUp") reader?.left();
-  }
 </script>
 
 <svelte:window onkeydown={onKey} />
 
 <main data-dragging={dragging}>
   <header>
-    <span class="brand"><span class="brass">CHIBA</span><span class="cyan">READER</span></span>
+    <div class="left">
+      <button class="icon" aria-label="Library" title="Library" onclick={backToLibrary} disabled={!info}>
+        <Icon name="library" />
+      </button>
+      <button
+        class="icon"
+        aria-label="Contents"
+        title="Contents"
+        aria-pressed={tocOpen}
+        disabled={!info}
+        onclick={() => (tocOpen = !tocOpen)}
+        data-testid="toc-button"><Icon name="contents" /></button
+      >
+      <span class="brand"><span class="b">CHIBA</span><span class="c">READER</span></span>
+    </div>
     <span class="title" data-testid="book-title">{info ? info.title : ""}</span>
-    <button class="open" onclick={chooseFile} data-testid="open-button">Open EPUB…</button>
+    <div class="right">
+      <button
+        class="tool"
+        aria-pressed={panel === "typography"}
+        onclick={() => (panel = panel === "typography" ? "none" : "typography")}
+        data-testid="typography-button"><span class="aa" aria-hidden="true">Aa</span>Typography</button
+      >
+      <button
+        class="tool"
+        aria-pressed={panel === "theme"}
+        onclick={() => (panel = panel === "theme" ? "none" : "theme")}
+        data-testid="theme-button"><Icon name="theme" size={18} />{theme.name}</button
+      >
+      <button class="open" onclick={chooseFile} data-testid="open-button"
+        ><Icon name="folder" size={18} />Open EPUB…</button
+      >
+    </div>
   </header>
 
-  <div class="stage">
-    <!-- Always laid out: foliate paginates against this element's size, even while opening. -->
-    <div class="reader" bind:this={container}></div>
-    {#if !info}
-      <div class="empty">
-        {#if loading}
-          <p class="hint">Retrieving from the archive…</p>
-        {:else}
-          <p class="kicker">NO BOOK OPEN</p>
-          <p class="hint">Drop an EPUB here, or</p>
-          <button class="open big" onclick={chooseFile}>Open EPUB…</button>
-          <p class="keys">Ctrl + O</p>
-        {/if}
-      </div>
+  <div class="body">
+    {#if tocOpen && info}
+      <TocDrawer toc={info.toc} current={location?.tocLabel} onselect={goToHref} onclose={() => (tocOpen = false)} />
     {/if}
-    {#if error}<p class="error" role="alert" data-testid="error">{error}</p>{/if}
+
+    <div class="stage">
+      <div class="frame" class:hidden={!info}>
+        <span class="corner tl" aria-hidden="true"></span>
+        <span class="corner tr" aria-hidden="true"></span>
+        <span class="corner bl" aria-hidden="true"></span>
+        <span class="corner br" aria-hidden="true"></span>
+        {#if twoColumns}<span class="spine" aria-hidden="true"></span>{/if}
+        <!-- Always laid out: foliate paginates against this element's size, even while opening. -->
+        <div class="reader" bind:this={container}></div>
+      </div>
+
+      {#if info}
+        <button class="turn prev" aria-label="Previous page" onclick={() => reader?.left()}
+          ><Icon name="prev" size={28} /></button
+        >
+        <button class="turn next" aria-label="Next page" onclick={() => reader?.right()}
+          ><Icon name="next" size={28} /></button
+        >
+      {:else}
+        <div class="empty">
+          {#if loading}
+            <p class="hint">Retrieving from the archive…</p>
+          {:else}
+            <p class="kicker">NO BOOK OPEN</p>
+            <p class="hint">Drop an EPUB here, or</p>
+            <button class="open big" onclick={chooseFile}><Icon name="folder" />Open EPUB…</button>
+            <p class="keys">Ctrl + O</p>
+            {#if recent.length}<RecentBooks books={recent} onopen={openPath} />{/if}
+          {/if}
+        </div>
+      {/if}
+
+      {#if panel !== "none"}
+        <div class="popover">
+          {#if panel === "typography"}
+            <TypographyPanel {settings} onchange={changeSettings} onclose={() => (panel = "none")} />
+          {:else}
+            <ThemePanel {themeId} onpick={pickTheme} onclose={() => (panel = "none")} />
+          {/if}
+        </div>
+      {/if}
+
+      {#if error}
+        <div class="error" role="alert">
+          <span data-testid="error">{error}</span>
+          <button class="icon" aria-label="Dismiss" onclick={() => (error = null)}
+            ><Icon name="close" size={16} /></button
+          >
+        </div>
+      {/if}
+    </div>
   </div>
 
   <footer>
-    <span class="hud" data-testid="progress" data-fraction={location?.fraction ?? ""}>
-      {location ? `${Math.round(location.fraction * 100)}%` : ""}
-    </span>
-    <span class="hud muted">{location?.tocLabel ?? ""}</span>
+    {#if info}
+      <ProgressRail
+        fraction={location?.fraction ?? 0}
+        {markers}
+        chapter={location?.tocLabel}
+        onseek={(f) => reader?.goToFraction(f)}
+      />
+    {:else}
+      <span class="hud">Local-first · DRM-free EPUB</span>
+    {/if}
   </footer>
 </main>
 
@@ -123,127 +381,304 @@
   :global(html, body) {
     margin: 0;
     height: 100%;
-    background: #0b1020;
-    color: #d6dae6;
-    font-family: "Segoe UI", system-ui, sans-serif;
+    background: var(--bg, #0b1020);
+    color: var(--ui, #d6dae6);
+    font-family: "Space Grotesk Variable", "Segoe UI", system-ui, sans-serif;
+  }
+  :global(button:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   main {
     display: grid;
-    grid-template-rows: 48px 1fr 36px;
+    grid-template-rows: 52px 1fr 52px;
     height: 100vh;
   }
   main[data-dragging="true"] .stage {
-    outline: 2px dashed #5ce1e6;
+    outline: 2px dashed var(--accent);
     outline-offset: -12px;
   }
   header,
   footer {
     display: flex;
-    gap: 16px;
+    gap: 12px;
     align-items: center;
-    padding: 0 16px;
-    background: #0e1426;
+    padding: 0 12px;
+    background: var(--surface);
+    min-width: 0;
   }
   header {
-    border-bottom: 1px solid #5ce1e624;
+    border-bottom: 1px solid var(--line);
   }
   footer {
-    border-top: 1px solid #5ce1e624;
+    border-top: 1px solid var(--line);
+    padding: 0 20px;
+  }
+  .left,
+  .right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
   }
   .brand {
+    margin-left: 8px;
     letter-spacing: 0.32em;
     font-size: 12px;
     font-weight: 600;
+    white-space: nowrap;
   }
-  .brass {
-    color: #c9a227;
+  .b {
+    color: var(--accentB);
   }
-  .cyan {
-    color: #5ce1e6;
+  .c {
+    color: var(--accent);
   }
   .title {
     flex: 1;
+    min-width: 0;
     text-align: center;
-    color: #8f97ad;
+    color: var(--muted);
     font-size: 13px;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  .open {
-    height: 32px;
-    padding: 0 12px;
-    border: 1px solid #5ce1e6;
-    border-radius: 6px;
+  .icon {
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 8px;
     background: transparent;
-    color: #5ce1e6;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .icon:hover:not(:disabled),
+  .icon[aria-pressed="true"] {
+    background: var(--raised);
+    color: var(--accent);
+  }
+  .icon:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .tool {
+    height: 40px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ui);
     font: inherit;
     font-size: 13px;
     cursor: pointer;
+  }
+  .tool:hover,
+  .tool[aria-pressed="true"] {
+    background: var(--raised);
+  }
+  .aa {
+    font:
+      600 16px "Literata Variable",
+      Georgia,
+      serif;
+  }
+  .open {
+    height: 34px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: 6px;
+    padding: 0 12px;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    white-space: nowrap;
   }
   .open.big {
     height: 44px;
     padding: 0 20px;
     font-size: 15px;
   }
+  .body {
+    display: flex;
+    min-height: 0;
+  }
   .stage {
     position: relative;
-    min-height: 0;
-    padding: 16px 24px;
+    flex: 1;
+    min-width: 0;
+    padding: 20px 64px;
+    box-sizing: border-box;
+  }
+  .frame {
+    position: relative;
+    height: 100%;
+    border-radius: 6px;
+    background: var(--page);
+    box-shadow:
+      0 24px 60px rgba(0, 0, 0, 0.35),
+      0 0 0 1px color-mix(in srgb, var(--accentB) 30%, transparent);
+  }
+  .frame.hidden {
+    visibility: hidden;
   }
   .reader {
-    height: 100%;
-    background: #11162a;
-    border-radius: 6px;
-    box-shadow:
-      0 24px 60px rgba(0, 0, 0, 0.45),
-      0 0 0 1px rgba(201, 162, 39, 0.28);
+    position: absolute;
+    inset: 0;
+  }
+  .corner {
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    border: 0 solid var(--accentB);
+    opacity: 0.7;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .tl {
+    left: 10px;
+    top: 10px;
+    border-top-width: 1.5px;
+    border-left-width: 1.5px;
+  }
+  .tr {
+    right: 10px;
+    top: 10px;
+    border-top-width: 1.5px;
+    border-right-width: 1.5px;
+  }
+  .bl {
+    left: 10px;
+    bottom: 10px;
+    border-bottom-width: 1.5px;
+    border-left-width: 1.5px;
+  }
+  .br {
+    right: 10px;
+    bottom: 10px;
+    border-bottom-width: 1.5px;
+    border-right-width: 1.5px;
+  }
+  .spine {
+    position: absolute;
+    left: 50%;
+    top: 44px;
+    bottom: 44px;
+    width: 1px;
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+    box-shadow: 0 0 16px 1px color-mix(in srgb, var(--accent) 25%, transparent);
+    pointer-events: none;
+    z-index: 1;
+  }
+  .turn {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 44px;
+    height: 88px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--muted);
+    opacity: 0.45;
+    cursor: pointer;
+    transition: opacity 0.15s;
+  }
+  .turn:hover,
+  .turn:focus-visible {
+    opacity: 1;
+    color: var(--accent);
+  }
+  .turn.prev {
+    left: 10px;
+  }
+  .turn.next {
+    right: 10px;
   }
   .empty {
     position: absolute;
     inset: 0;
-    background: #0b1020;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 8px;
+    padding: 24px;
+    overflow-y: auto;
+    background: var(--bg);
   }
   .kicker {
     margin: 0;
-    font-family: "Cascadia Mono", ui-monospace, monospace;
-    font-size: 11px;
+    font:
+      500 11px "JetBrains Mono Variable",
+      ui-monospace,
+      monospace;
     letter-spacing: 0.3em;
-    color: #5ce1e6;
+    color: var(--accent);
   }
   .hint {
     margin: 0;
-    color: #8f97ad;
+    color: var(--muted);
   }
   .keys {
     margin: 4px 0 0;
-    font-family: "Cascadia Mono", ui-monospace, monospace;
-    font-size: 11px;
-    color: #8f97ad;
+    font:
+      11px "JetBrains Mono Variable",
+      ui-monospace,
+      monospace;
+    color: var(--muted);
+  }
+  .popover {
+    position: absolute;
+    top: 12px;
+    right: 16px;
+    z-index: 5;
   }
   .error {
     position: absolute;
     left: 50%;
     bottom: 24px;
     transform: translateX(-50%);
-    margin: 0;
-    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 6px 6px 16px;
     border: 1px solid #ff6aa2;
     border-radius: 8px;
-    background: #151c34;
-    color: #ff9cc0;
+    background: var(--raised);
+    color: var(--ui);
+    z-index: 6;
   }
   .hud {
-    font-family: "Cascadia Mono", ui-monospace, monospace;
-    font-size: 12px;
-    color: #5ce1e6;
+    font:
+      11px "JetBrains Mono Variable",
+      ui-monospace,
+      monospace;
+    letter-spacing: 0.14em;
+    color: var(--muted);
+    text-transform: uppercase;
   }
-  .hud.muted {
-    color: #8f97ad;
+  @media (max-width: 720px) {
+    .stage {
+      padding: 12px 44px;
+    }
+    .tool {
+      font-size: 0;
+      gap: 0;
+    }
+    .brand {
+      display: none;
+    }
   }
 </style>
