@@ -45,6 +45,12 @@ const summary = JSON.parse(readFileSync(summaryPath, "utf8")) as {
   divergent: number;
   durationMin: number;
   openMs: { p50: number; p95: number; max: number };
+  /** Added in #21; absent in older summaries. */
+  perf?: {
+    turnMs: { p50: number; p95: number; max: number };
+    repaginateMs: { p50: number; p95: number; max: number };
+  };
+  budgets?: { pageTurnMs: number; repaginateMs: number; warmOpenMs: number };
   rows: Row[];
 };
 const engines = ["chromium", "webkit"];
@@ -246,6 +252,12 @@ figure{margin:0}img{width:100%;border-radius:6px;border:1px solid var(--line)}fi
 <div class="stat"><b style="color:var(--fail)">${summary.fail}${delta("fail")}</b><span>fail</span></div>
 <div class="stat"><b>${summary.divergent}</b><span>page-count divergence &gt;15%</span></div>
 <div class="stat"><b>${summary.openMs.p50}<small> / ${summary.openMs.p95}</small></b><span>open ms p50 / p95</span></div>
+${
+  summary.perf
+    ? `<div class="stat"><b>${summary.perf.turnMs.p50}<small> / ${summary.perf.turnMs.p95}</small></b><span>page turn ms p50 / p95 (budget ${summary.budgets?.pageTurnMs ?? "—"})</span></div>
+<div class="stat"><b>${summary.perf.repaginateMs.p50}<small> / ${summary.perf.repaginateMs.p95}</small></b><span>re-pagination ms p50 / p95 (budget ${summary.budgets?.repaginateMs ?? "—"})</span></div>`
+    : ""
+}
 </div>
 <div class="tools" role="toolbar" aria-label="Filter">
 <button aria-pressed="false" data-f="fail">Fail</button><button aria-pressed="false" data-f="warn">Warn</button><button aria-pressed="false" data-f="div">Divergent</button><button aria-pressed="true" data-f="all">All</button>
