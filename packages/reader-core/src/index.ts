@@ -10,6 +10,10 @@ import {
   type HyphenationPlan,
 } from "./hyphenation";
 import { FootnoteHandler } from "../vendor/foliate-js/footnotes.js";
+import { Overlayer } from "../vendor/foliate-js/overlayer.js";
+import { onPage, rangeRect, readSelection, type Selection } from "./annotations";
+
+type DrawFn = (draw: (typeof Overlayer)["highlight"], opts: Record<string, unknown>) => void;
 import {
   imageFromClick,
   toMatch,
@@ -24,6 +28,7 @@ import { buildBookCss, columnWidth, defaultTypography, type Typography } from ".
 export { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
 export { SOFT_HYPHEN, type HyphenationMode } from "./hyphenation";
 export type { ImageDetail, SearchGroup, SearchMatch, SearchOptions, SearchUpdate } from "./interactions";
+export type { Selection } from "./annotations";
 
 export type BookSource = Blob | File | string;
 export type Flow = "paginated" | "scrolled";
@@ -94,6 +99,10 @@ export type ReaderEvents = {
   history: CustomEvent<{ canGoBack: boolean }>;
   /** Clicked an image (#44). */
   image: CustomEvent<ImageDetail>;
+  /** Text selected in the book (or null when the selection is cleared) (#42). */
+  selection: CustomEvent<Selection | null>;
+  /** Clicked an existing highlight (#42), with where it is on screen. */
+  annotation: CustomEvent<{ cfi: string; rect: Selection["rect"] }>;
 };
 
 const toToc = (items: FoliateTocItem[] | null | undefined): TocItem[] =>
@@ -165,9 +174,21 @@ export class Reader extends EventTarget {
         passive: true,
       });
       doc.addEventListener("click", (c) => {
+        // A click that ends a text selection is not a click on a picture.
+        if (!doc.getSelection()?.isCollapsed) return;
         const image = imageFromClick(c);
         if (image) this.dispatchEvent(new CustomEvent("image", { detail: image }));
       });
+      // Selections (#42): report when one is made or cleared.
+      const reportSelection = () => {
+        const s = readSelection(doc);
+        const detail: Selection | null = s
+          ? { cfi: this.view.getCFI(index, s.range), text: s.text, rect: s.rect }
+          : null;
+        this.dispatchEvent(new CustomEvent("selection", { detail }));
+      };
+      doc.addEventListener("pointerup", () => setTimeout(reportSelection, 0));
+      doc.addEventListener("keyup", (k) => k.shiftKey && reportSelection());
       this.dispatchEvent(new CustomEvent("load", { detail: { sectionIndex: index, doc } }));
     });
     // Footnotes (#40): noterefs (and EPUB 2 superscript links) open in a popover; other internal
@@ -192,12 +213,62 @@ export class Reader extends EventTarget {
       const { view, href, type } = (e as CustomEvent<{ view: HTMLElement; href: string; type: string | null }>).detail;
       this.dispatchEvent(new CustomEvent("footnote", { detail: { view, href, type } }));
     });
+    // Highlights (#42): foliate asks us to draw each annotation it shows, and creates a fresh
+    // overlay whenever a chapter is laid out again; re-add that chapter's highlights then.
+    this.view.addEventListener("draw-annotation", (e) => {
+      const { draw, annotation } = (e as CustomEvent<{ draw: DrawFn; annotation: { value: string } }>).detail;
+      const color = this.#highlights.get(annotation.value);
+      if (color) draw(Overlayer.highlight, { color });
+    });
+    this.view.addEventListener("create-overlay", (e) => {
+      const { index } = (e as CustomEvent<{ index: number }>).detail;
+      for (const cfi of this.#highlights.keys()) {
+        if (this.#sectionOf(cfi) === index) this.view.addAnnotation({ value: cfi });
+      }
+    });
+    this.view.addEventListener("show-annotation", (e) => {
+      const { value, range } = (e as CustomEvent<{ value: string; range: Range }>).detail;
+      this.dispatchEvent(new CustomEvent("annotation", { detail: { cfi: value, rect: rangeRect(range) } }));
+    });
     this.view.history.addEventListener("index-change", () =>
       this.dispatchEvent(new CustomEvent("history", { detail: { canGoBack: this.view.history.canGoBack } })),
     );
   }
 
   #footnotes = new FootnoteHandler();
+  /** Highlights to draw: CFI range -> colour (#42). */
+  #highlights = new Map<string, string>();
+
+  #sectionOf(cfi: string): number {
+    try {
+      return this.view.resolveCFI(cfi).index;
+    } catch {
+      return -1;
+    }
+  }
+
+  /** Show exactly these highlights (CFI ranges with CSS colours), adding, recolouring and
+   *  removing as needed. Survives re-pagination: chapters re-add them when laid out. */
+  setHighlights(list: { cfi: string; color: string }[]): void {
+    const next = new Map(list.map((h) => [h.cfi, h.color]));
+    for (const cfi of this.#highlights.keys()) {
+      if (!next.has(cfi)) this.view.deleteAnnotation({ value: cfi });
+    }
+    const changed = [...next].filter(([cfi, color]) => this.#highlights.get(cfi) !== color);
+    this.#highlights = next;
+    for (const [cfi] of changed) this.view.addAnnotation({ value: cfi });
+  }
+
+  /** Clear the text selection in the book. */
+  clearSelection(): void {
+    for (const { doc } of this.contents()) doc.getSelection()?.removeAllRanges();
+  }
+
+  /** Which of these bookmark CFIs fall on the visible page. */
+  bookmarksOnPage(cfis: string[]): string[] {
+    const page = this.#location?.cfi;
+    return page ? cfis.filter((c) => onPage(page, c)) : [];
+  }
   /** Where footnote views are mounted (#40). */
   readonly footnoteHost: HTMLElement;
 

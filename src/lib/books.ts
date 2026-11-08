@@ -190,3 +190,23 @@ export const onFulltextProgress = (cb: (s: TextIndexStatus) => void) =>
  *  parses those (#41). */
 export const bookSearchSections = (path: string, query: string, matchCase: boolean, matchDiacritics: boolean) =>
   invoke<number[]>("book_search_sections", { path, query, matchCase, matchDiacritics });
+
+// Annotations (#42, #46, #47) -----------------------------------------------------------------
+
+export type { Annotation } from "./annotations.ts";
+type Ann = import("./annotations.ts").Annotation;
+
+export const annotationsList = (key?: string) => invoke<Ann[]>("annotations_list", { key: key ?? null });
+export const annotationSave = (annotation: Ann) => invoke<Ann>("annotation_save", { annotation });
+export const annotationDelete = (id: string) => invoke("annotation_delete", { id });
+
+/** Ask where to save, then write. Resolves to false when cancelled. */
+export async function saveExport(defaultName: string, ext: "md" | "csv" | "png", data: string | Uint8Array) {
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  const names = { md: "Markdown", csv: "CSV", png: "PNG image" };
+  const path = await save({ defaultPath: defaultName, filters: [{ name: names[ext], extensions: [ext] }] });
+  if (!path) return false;
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+  await invoke("write_export", { path, contents: Array.from(bytes) });
+  return true;
+}
