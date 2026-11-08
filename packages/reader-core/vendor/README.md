@@ -22,6 +22,9 @@
     took 13–35 s on a 325k-word book (#41). Whole-word search still uses the segmenter.
   - `view.js` `search()`: accepts `indexes` to search only some sections (the app pre-filters chapters
     that can match in Rust, #41), since parsing every section dominated search time on long books.
+  - `paginator.js` `#scrollToAnchor()`: page to the column of the range's first visible character (or the
+    start character's own rect, e.g. a zero-width space), not the range's first rect. WebKit fragments table
+    rows across columns, and a row's boxes can come first, one column early (#81).
   - `paginator.js` scroll handler: after an anchored move, skip the next scroll report only if the view is
     still where the anchor put it. Upstream skipped it unconditionally, so when anchoring caused no scroll
     (opening at the top), the reader's first scroll in continuous mode was never reported or saved (#15).
