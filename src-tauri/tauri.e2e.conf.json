@@ -2,5 +2,17 @@
   "identifier": "dev.chibareader.e2e",
   "build": {
     "beforeBuildCommand": "npm run build -- --mode e2e"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "ChibaReader",
+        "width": 1280,
+        "height": 840,
+        "minWidth": 480,
+        "minHeight": 400,
+        "additionalBrowserArgs": "--remote-debugging-port=0 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+      }
+    ]
   }
 }
