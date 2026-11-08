@@ -85,6 +85,7 @@ jobs:
   e2e:
     name: E2E real app (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -109,6 +110,9 @@ jobs:
       - run: npm run test:e2e:build
       - name: E2E (Windows, WebView2)
         if: runner.os == 'Windows'
+        # Non-blocking until #73 is fixed: msedgedriver cannot attach to WebView2 on GitHub
+        # runners (passes locally). Still runs and reports.
+        continue-on-error: true
         run: npm run test:e2e
       - name: E2E (Linux, WebKitGTK)
         if: runner.os == 'Linux'
