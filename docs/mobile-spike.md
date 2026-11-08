@@ -3,8 +3,9 @@
 **Verdict: go, as a post-1.0 prototype, with an import-based library.** reader-core and most of the Rust core carry
 over unchanged. The real work is file access, which mobile sandboxes make different in kind, and a touch-first layout.
 
-This was a desk evaluation against the codebase as of M6. No Android SDK or Xcode build was run, so the first
-prototype task is to confirm the build items below on real toolchains.
+This began as a desk evaluation against the codebase as of M6. The iPad prototype has since confirmed it on a real
+toolchain: see [iPad prototype results](#ipad-prototype-results-november-2026). No Android SDK build has been run. iPad
+now comes first, as a paid App Store app, which replaces the "Android first" suggestion below.
 
 ## What carries over
 
@@ -53,6 +54,65 @@ prototype task is to confirm the build items below on real toolchains.
 **Android first:** sideloaded APKs make device testing free, and Chromium is the engine the Windows build already
 uses. iOS follows once the import model is settled. It needs the $99/year developer programme and in-app purchase
 for Pro.
+
+## iPad prototype results (November 2026)
+
+Tested with Xcode 27.2 and the iOS 26.4 Simulator (iPad Air 11-inch M4), using the generated `basic.epub` fixture.
+
+**End to end in the Simulator:** a real tap through the document picker imported the fixture, and it opened and turned
+pages by swipe. After killing and relaunching the app, it reopened on the same page (4 of 12) at the same saved CFI. The
+cover and metadata were indexed, tantivy wrote its index, and the bundled WordNet dictionary answered a lookup.
+
+**Built unchanged** for `aarch64-apple-ios-sim` and `aarch64-apple-ios`: bundled SQLite, tantivy, the image codecs,
+`zip`, `quick-xml`, and the Tauri opener and dialog plugins. `speech.rs` also needed nothing: `tts_available` is false
+off Linux, so read aloud falls back to Web Speech. Mica was already `#[cfg(windows)]`.
+
+**What had to change:**
+
+- `capabilities/default.json` granted updater and process permissions, which fails the build on iOS because those
+  plugins don't exist there. They moved to `capabilities/desktop.json`, limited to desktop platforms.
+- `watch.rs` and `notify-debouncer-mini` are now desktop-only.
+- `updates_supported` is false on mobile, and `second_launch_book` is desktop-only.
+- New `import.rs`: on iOS, `library_import` copies each picked file to `<app data>/books/<fingerprint>.epub` and indexes
+  that copy with the existing `index_file`. Books have no library folder on iOS.
+- At startup on mobile, `rebase_imported` repoints stored paths at those copies, because iOS can move the app's
+  container when the app is updated.
+- The library offers "Import EPUBs…" instead of folders when `library_uses_import` is true.
+- `src-tauri/gen/apple` is now tracked, except for build output and copied resources.
+
+**Running it.** `tauri ios run` builds for a physical device even when given a Simulator name. `tauri ios dev` stops
+before building, and opens Xcode instead, unless a Simulator runtime matching the Xcode SDK is installed (27.2 here).
+Without that runtime, leave `tauri ios dev` running, because the Xcode "Build Rust Code" step reads its options from it,
+and build separately for an installed runtime:
+
+```sh
+npx tauri ios dev "iPad Air 11-inch (M4)" --no-watch --no-dev-server -f tauri/custom-protocol \
+  -c '{"build":{"devUrl":null,"beforeDevCommand":null}}'
+```
+
+```sh
+xcodebuild -scheme chibareader_iOS -workspace src-tauri/gen/apple/chibareader.xcodeproj/project.xcworkspace \
+  -sdk iphonesimulator -configuration debug -destination "platform=iOS Simulator,name=iPad Air 11-inch (M4)" \
+  -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO build
+```
+
+Then install `ChibaReader.app` with `xcrun simctl install`. Without `tauri/custom-protocol`, a debug build proxies
+`tauri://localhost` to a dev server and shows an error page instead of the app.
+
+**Not verified:**
+
+- A physical iPad, a signed build, and a release build. The device Rust library compiles, but no device app was linked.
+- Large books and memory use. The fixture is 65 KB.
+- Books from iCloud Drive or other file providers; only "On My iPad" was used.
+- In the Simulator: importing a duplicate or damaged file, and a moved container. These are covered by unit tests only.
+- Read aloud, online lookup and exports on iOS.
+
+**Known problems for the touch layout milestone:**
+
+- The lit spine shows down the middle of a single-column page in portrait, because `twoColumns` compares the stage
+  width with one column's width without knowing how many columns foliate actually laid out.
+- The reader chrome stays hidden while reading, and nothing touch-based brings it back on purpose. It reappeared only
+  when the selection toolbar did.
 
 ## Risks
 
