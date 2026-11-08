@@ -160,11 +160,17 @@ const measure = (doc: Document): Measurement => {
     // (e.g. headings set solid, line-height = font-size). Half the difference hangs past the
     // line box on each side without anything being cut off (#69): allow that overhang.
     // Computed lazily: only needed once a rect crosses the page edge.
+    // Above the text, the content area also includes the font's ascender space over the capitals
+    // (about a quarter of an em, empty for unaccented text): a large first letter at the top of a
+    // column overhangs by that much with its ink in full view (#69). Allowed at the top edge only.
     let lineHeight: number | undefined;
+    let fontSize = NaN;
     const inlineLineHeight = () => {
       if (lineHeight === undefined) {
         const cs = doc.defaultView!.getComputedStyle(el);
-        lineHeight = cs.display === "inline" && !REPLACED.has(el.localName) ? parseFloat(cs.lineHeight) : NaN;
+        const inline = cs.display === "inline" && !REPLACED.has(el.localName);
+        lineHeight = inline ? parseFloat(cs.lineHeight) : NaN;
+        fontSize = inline ? parseFloat(cs.fontSize) : NaN;
       }
       return lineHeight;
     };
@@ -177,7 +183,8 @@ const measure = (doc: Document): Measurement => {
         const lh = inlineLineHeight();
         const contentArea = vertical ? r.width : r.height;
         const allowed = TOLERANCE + (lh > 0 ? Math.max(0, (contentArea - lh) / 2) : 0);
-        if (blockEnd > blockSize + allowed || blockStart < -allowed) clipped = true;
+        const allowedAbove = Math.max(allowed, fontSize > 0 ? TOLERANCE + fontSize * 0.25 : 0);
+        if (blockEnd > blockSize + allowed || blockStart < -allowedAbove) clipped = true;
       }
       if (columnWidth && inline > columnWidth + TOLERANCE) wide = true;
       if (clipped || wide) size.set(el, describe(el, r.width, r.height));
