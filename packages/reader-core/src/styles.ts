@@ -1,6 +1,8 @@
 // CSS injected into book documents. Kept deliberately small for M0; the full
 // typography panel (#18) and theme tokens (#24) build on this.
 
+import { legibilityCss } from "./legibility";
+
 export interface Typography {
   /** Reading font stack. Empty = keep the book's own fonts. */
   fontFamily: string;
@@ -100,5 +102,5 @@ h1, h2, h3, h4, h5, h6 {
 }
 hr { max-width: 100% !important; box-sizing: border-box; }
 aside[epub|type~="footnote"], aside[epub|type~="endnote"] { display: none; }
-`;
+${legibilityCss(t.ink, t.page)}`;
 };

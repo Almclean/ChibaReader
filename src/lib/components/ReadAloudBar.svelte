@@ -95,6 +95,47 @@
     box-shadow: 0 12px 34px rgba(0, 0, 0, 0.4);
     max-width: calc(100vw - 32px);
   }
+  :global(html[data-touch="on"]) .tool {
+    width: 44px;
+    height: 44px;
+  }
+  :global(html[data-touch="on"]) select {
+    height: 44px;
+  }
+  :global(html[data-compact]) .bar {
+    left: 12px;
+    right: 12px;
+    bottom: calc(env(safe-area-inset-bottom) + 116px);
+    transform: none;
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: none;
+  }
+  :global(html[data-compact="short"]) .bar {
+    left: 50%;
+    right: auto;
+    bottom: calc(env(safe-area-inset-bottom) + 60px);
+    transform: translateX(-50%);
+    flex-wrap: nowrap;
+    width: max-content;
+    max-width: calc(100vw - 24px);
+  }
+  /* Everything stays on one row: the voice list gives up its width first. */
+  :global(html[data-compact="narrow"]) .bar {
+    flex-wrap: nowrap;
+  }
+  :global(html[data-compact="narrow"]) .sep {
+    display: none;
+  }
+  :global(html[data-compact="narrow"]) label:has(select[data-testid="read-aloud-voice"]) {
+    flex: 1;
+    min-width: 0;
+    margin-left: 0;
+  }
+  :global(html[data-compact="narrow"]) select[data-testid="read-aloud-voice"] {
+    width: 100%;
+    max-width: none;
+  }
   .tool {
     width: 32px;
     height: 32px;

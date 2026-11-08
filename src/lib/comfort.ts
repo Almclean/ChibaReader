@@ -52,6 +52,7 @@ export async function loadComfort(): Promise<Comfort> {
   try {
     const raw = await invoke<string | null>("get_pref", { key: "comfort" });
     const saved = raw ? JSON.parse(raw) : {};
+    const firstRun = !raw && !(await invoke<string | null>("get_pref", { key: "theme" }));
     return {
       hideChromeAfter: hideOptions.includes(saved.hideChromeAfter)
         ? saved.hideChromeAfter
@@ -61,7 +62,7 @@ export async function loadComfort(): Promise<Comfort> {
       breakEvery: breakOptions.includes(saved.breakEvery) ? saved.breakEvery : 0,
       sessionTimer: saved.sessionTimer === true,
       warmth: Number.isFinite(saved.warmth) ? Math.min(100, Math.max(0, saved.warmth)) : 0,
-      schedule: parseSchedule(saved.schedule),
+      schedule: firstRun ? { ...defaultSchedule, mode: "system" } : parseSchedule(saved.schedule),
     };
   } catch {
     return { ...defaultComfort };

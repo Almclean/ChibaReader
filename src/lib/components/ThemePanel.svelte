@@ -12,52 +12,31 @@
     type PagePalette,
     type ThemeChoice,
   } from "$lib/theme/palettes";
-  import { prefersReducedMotion, type Effects, type Motion } from "$lib/effects";
   import type { Comfort } from "$lib/comfort";
   import Icon from "./Icon.svelte";
 
   let {
     choice,
     customPages,
-    effects,
-    micaSupported = false,
     comfort,
     oncomfort,
-    period = null,
     onpick,
-    oneffects,
     onsave,
     ondelete,
     onclose,
   }: {
     choice: ThemeChoice;
     customPages: PagePalette[];
-    effects: Effects;
-    micaSupported?: boolean;
-    /** Warmth and the time-of-day schedule (#50). */
+    /** Warmth (#50). */
     comfort?: Comfort;
     oncomfort?: (patch: Partial<Comfort>) => void;
-    period?: "day" | "night" | null;
     onpick: (choice: ThemeChoice) => void;
-    oneffects: (patch: Partial<Effects>) => void;
     onsave: (palette: PagePalette) => void;
     ondelete: (id: string) => void;
     onclose: () => void;
   } = $props();
 
-  let tab = $state<"presets" | "mix" | "custom" | "effects">("presets");
-  const reducedMotion = prefersReducedMotion();
-  const motions: [Motion, string][] = [
-    ["full", "Full"],
-    ["subtle", "Subtle"],
-    ["off", "Off"],
-  ];
-  const toggles: ["grain" | "grid" | "glow" | "tint", string][] = [
-    ["grain", "Film grain"],
-    ["grid", "Grid backdrop"],
-    ["glow", "Edge glow and holo cards"],
-    ["tint", "Glow tinted by the book's cover"],
-  ];
+  let tab = $state<"presets" | "mix" | "custom">("presets");
   const allPages = $derived([...pagePalettes, ...customPages]);
   const ratio = (p: PagePalette) => comfortCheck(p.ink, p.page).ratio.toFixed(1);
 
@@ -115,7 +94,7 @@
   </header>
 
   <div class="tabs" role="tablist" aria-label="Theme options">
-    {#each [["presets", "Presets"], ["mix", "Mix"], ["custom", "Custom"], ["effects", "Effects"]] as [id, label] (id)}
+    {#each [["presets", "Presets"], ["mix", "Mix"], ["custom", "Custom"]] as [id, label] (id)}
       <button
         role="tab"
         aria-selected={tab === id}
@@ -161,48 +140,6 @@
           />
           <output>{comfort.warmth}%</output>
         </div>
-        <h3>Switch by time of day</h3>
-        <div class="segmented" role="radiogroup" aria-label="Switch by time of day">
-          {#each [["off", "Off"], ["system", "Follow system"], ["times", "Set times"]] as [m, label] (m)}
-            <button
-              role="radio"
-              aria-checked={comfort.schedule.mode === m}
-              data-testid="schedule-{m}"
-              onclick={() => oncomfort({ schedule: { ...comfort.schedule, mode: m as typeof comfort.schedule.mode } })}
-              >{label}</button
-            >
-          {/each}
-        </div>
-        {#if comfort.schedule.mode !== "off"}
-          <div class="sched">
-            {#each [["day", "dayFrom", "Day"], ["night", "nightFrom", "Night"]] as [slot, from, label] (slot)}
-              <label>
-                {label}
-                <select
-                  value={comfort.schedule[slot as "day" | "night"]}
-                  onchange={(e) =>
-                    oncomfort({
-                      schedule: { ...comfort.schedule, [slot]: (e.target as HTMLSelectElement).value },
-                    })}
-                >
-                  {#each presets as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-                </select>
-                {#if comfort.schedule.mode === "times"}
-                  from
-                  <input
-                    type="time"
-                    value={comfort.schedule[from as "dayFrom" | "nightFrom"]}
-                    onchange={(e) =>
-                      oncomfort({
-                        schedule: { ...comfort.schedule, [from]: (e.target as HTMLInputElement).value },
-                      })}
-                  />
-                {/if}
-              </label>
-            {/each}
-            {#if period}<p class="check">Showing the {period} theme now.</p>{/if}
-          </div>
-        {/if}
       </section>
     {/if}
   {:else if tab === "mix"}
@@ -253,50 +190,6 @@
           <button class="link" onclick={() => onpick({ ...choice, accent: undefined })}>Reset</button>
         {/if}
       </div>
-    </section>
-  {:else if tab === "effects"}
-    <section>
-      <h3>Motion</h3>
-      <div class="segmented" role="radiogroup" aria-label="Motion">
-        {#each motions as [m, label] (m)}
-          <button
-            role="radio"
-            aria-checked={effects.motion === m}
-            data-testid="motion-{m}"
-            onclick={() => oneffects({ motion: m })}>{label}</button
-          >
-        {/each}
-      </div>
-      {#if reducedMotion}
-        <p class="check">Your system asks for reduced motion, so animations stay off.</p>
-      {/if}
-    </section>
-    <section class="toggles">
-      {#each toggles as [key, label] (key)}
-        <label class="toggle">
-          <span>{label}</span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={effects[key]}
-            data-testid="effect-{key}"
-            onchange={(e) => oneffects({ [key]: (e.target as HTMLInputElement).checked })}
-          />
-        </label>
-      {/each}
-      {#if micaSupported}
-        <label class="toggle">
-          <span>Translucent window (Mica)</span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={effects.mica}
-            data-testid="effect-mica"
-            onchange={(e) => oneffects({ mica: (e.target as HTMLInputElement).checked })}
-          />
-        </label>
-      {/if}
-      <p class="check">Effects only touch the interface. The reading page always stays plain.</p>
     </section>
   {:else}
     <section class="editor">
@@ -374,7 +267,7 @@
   .kicker,
   h3 {
     font:
-      500 11px "JetBrains Mono Variable",
+      500 12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.24em;
@@ -515,7 +408,7 @@
   }
   .ratio {
     font:
-      10px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
   }
@@ -588,7 +481,7 @@
     box-sizing: border-box;
     resize: vertical;
     font-family: "JetBrains Mono Variable", ui-monospace, monospace;
-    font-size: 11px;
+    font-size: 12px;
   }
   .colors {
     display: flex;
@@ -657,59 +550,10 @@
     width: 40px;
     text-align: right;
     font:
-      11px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     color: var(--muted);
-  }
-  .sched {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .sched select,
-  .sched input[type="time"] {
-    height: 28px;
-    padding: 0 6px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--surface);
-    color: var(--ui);
-    font: inherit;
-    font-size: 12px;
-  }
-  .segmented {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
-  }
-  .segmented button {
-    padding: 6px 0;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: transparent;
-    color: var(--ui);
-    font: inherit;
-    font-size: 13px;
-    cursor: pointer;
-  }
-  .segmented button[aria-checked="true"] {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-  .toggles {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .toggle {
-    justify-content: space-between;
-    color: var(--ui);
-  }
-  .toggle input {
-    accent-color: var(--accent);
-    width: 18px;
-    height: 18px;
   }
   .icon {
     width: 32px;
