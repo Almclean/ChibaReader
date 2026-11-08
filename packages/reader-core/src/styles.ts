@@ -87,6 +87,14 @@ table {
 }
 col, colgroup, td, th { width: auto !important; }
 td, th, caption { overflow-wrap: anywhere; }
+/* Conversions also mark every cell nowrap, so a table can't be narrower than its longest line. */
+:is(td, th), :is(td, th) :not(pre, pre *) { white-space: normal !important; }
+/* Boxes given width: 100% plus padding or borders overflow by the padding (#68). */
+p, div, section, article, aside, header, footer, nav, figure, blockquote, ul, ol, dl, li,
+h1, h2, h3, h4, h5, h6 {
+  box-sizing: border-box;
+  max-width: 100%;
+}
 hr { max-width: 100% !important; box-sizing: border-box; }
 aside[epub|type~="footnote"], aside[epub|type~="endnote"] { display: none; }
 `;

@@ -14,6 +14,7 @@ import { Overlayer } from "../vendor/foliate-js/overlayer.js";
 import { onPage, rangeRect, readSelection, type Selection } from "./annotations";
 import { BLOCKS, blocksIn, DIM_CLASS, focusCss, lineRects, markFocus } from "./focus";
 import { segments, type ReadAloudState, type SpeechEngine } from "./read-aloud";
+import { fitDeclarations, fitMarkup } from "./fit";
 
 type DrawFn = (draw: (typeof Overlayer)["highlight"], opts: Record<string, unknown>) => void;
 import {
@@ -593,9 +594,17 @@ export class Reader extends EventTarget {
     if (!fixedLayout) {
       book.transformTarget?.addEventListener("data", (e) => {
         const detail = (e as CustomEvent<{ data: unknown; type: string }>).detail;
+        // Stylesheets: side margins pulled below zero become 0, so blocks fit the column (#68).
+        if (detail.type === "text/css") {
+          detail.data = Promise.resolve(detail.data).then((css) =>
+            typeof css === "string" ? fitDeclarations(css) : css,
+          );
+          return;
+        }
         if (!/^(application\/xhtml\+xml|text\/html)$/.test(detail.type)) return;
-        detail.data = Promise.resolve(detail.data).then((markup) => {
-          if (typeof markup !== "string") return markup;
+        detail.data = Promise.resolve(detail.data).then((raw) => {
+          if (typeof raw !== "string") return raw;
+          const markup = fitMarkup(raw);
           // A section's own language wins over the book's.
           const own = markupLanguage(markup);
           const p = own ? planHyphenation(own, force) : plan;

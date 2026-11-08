@@ -80,3 +80,29 @@ test("changing the font applies live", async ({ page }) => {
   await page.evaluate((f) => window.harness.reader!.setTypography({ fontFamily: `'${f}', serif` }), READER_FONT);
   expect((await fonts(page, ["p"])).p).toContain(READER_FONT);
 });
+
+test("pulled margins, full-width padding and nowrap cells fit the column (#68)", async ({ page }) => {
+  await page.evaluate(() =>
+    window.harness.open("/books/fixtures/kindle-margins.epub", { layout: { animated: false, maxColumnCount: 1 } }),
+  );
+  const r = await page.evaluate(async () => {
+    const { doc } = window.harness.reader!.contents()[0];
+    await Promise.all([...doc.images].map((i) => i.decode().catch(() => {})));
+    const column = parseFloat(getComputedStyle(doc.documentElement).columnWidth);
+    const wide = [...doc.body.querySelectorAll("*")]
+      .filter((el) => [...el.getClientRects()].some((rect) => rect.width > column + 2))
+      .map((el) => `${el.localName}.${el.className}`);
+    const pulled = doc.querySelector(".pulled")!;
+    const cell = doc.querySelector("td")!;
+    return {
+      column,
+      wide,
+      pulledMargin: getComputedStyle(pulled).marginLeft,
+      cellWraps: cell.getClientRects().length > 0 && cell.getBoundingClientRect().height > 30,
+    };
+  });
+  expect(r.column).toBeGreaterThan(100);
+  expect(r.wide, "elements wider than the column").toEqual([]);
+  expect(r.pulledMargin).toBe("0px");
+  expect(r.cellWraps, "nowrap cells wrap").toBe(true);
+});
