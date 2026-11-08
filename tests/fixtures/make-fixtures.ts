@@ -99,6 +99,9 @@ interface FixtureSpec {
   titleSpan?: boolean;
   /** Include a cover image (EPUB 3 cover-image property). */
   cover?: boolean;
+  /** Small inline images (#71): this many distinct ones, each used inline in chapter 1, plus
+   *  one shared image used as often again. */
+  glyphs?: number;
 }
 
 const makeEpub = (spec: FixtureSpec): Uint8Array => {
@@ -113,6 +116,16 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
       `<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120" width="400" height="120"><rect width="400" height="120" fill="#0b1020"/><text x="20" y="70" fill="#5ce1e6" font-size="32">Figure ${n}</text></svg></figure>`,
     );
     if (n === 1 && spec.extra) paras.splice(4, 0, spec.extra);
+    if (n === 1 && spec.glyphs)
+      paras.splice(
+        5,
+        0,
+        ...Array.from(
+          { length: spec.glyphs },
+          (_, g) =>
+            `<p>Glyph <img class="glyph" src="../images/g${g}.png" alt="g${g}"/> and the shared mark <img class="shared" src="../images/shared.png" alt="*"/>.</p>`,
+        ),
+      );
     paras.push(`<aside epub:type="footnote" id="fn${n}"><p>Footnote ${n}.</p></aside>`);
     return {
       id: `ch${n}`,
@@ -155,6 +168,8 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
     ${navItem}
     ${chapters.map((c) => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"${svgProp}/>`).join("\n    ")}
     ${spec.cover ? `<item id="cover" href="images/cover.png" media-type="image/png" properties="cover-image"/>` : ""}
+    ${Array.from({ length: spec.glyphs ?? 0 }, (_, g) => `<item id="g${g}" href="images/g${g}.png" media-type="image/png"/>`).join("")}
+    ${spec.glyphs ? `<item id="shared" href="images/shared.png" media-type="image/png"/>` : ""}
   </manifest>
   <spine page-progression-direction="${spec.dir}"${spec.epub2 ? ` toc="ncx"` : ""}>
     ${chapters.map((c) => `<itemref idref="${c.id}"/>`).join("\n    ")}
@@ -173,6 +188,9 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
   else files["OEBPS/text/nav.xhtml"] = strToU8(xhtml("Contents", nav, spec.lang, spec.dir));
   // Navy-to-cyan gradient: recognisably a cover, and deterministic.
   if (spec.cover) files["OEBPS/images/cover.png"] = png(240, 360, (x, y) => [11 + y / 8, 16 + y / 2.5, 32 + x / 1.5]);
+  for (let g = 0; g < (spec.glyphs ?? 0); g++)
+    files[`OEBPS/images/g${g}.png`] = png(12, 12, (x, y) => [(g * 37) % 256, (x * 20) % 256, (y * 20 + g) % 256]);
+  if (spec.glyphs) files["OEBPS/images/shared.png"] = png(12, 12, () => [255, 213, 74]);
   for (const c of chapters) files[`OEBPS/${c.href}`] = strToU8(xhtml(c.title, c.body, spec.lang, spec.dir, spec.css));
   // Fixed mtime keeps output byte-identical between runs.
   return zipSync(files, { mtime: new Date("2026-01-01T00:00:00Z") });
@@ -307,6 +325,18 @@ h1 { margin: 0; font-size: 36px; line-height: 1; }`,
           (_, i) => `Item ${r + 1}.${i + 1}: lanterns, ledgers and maps kept in the quiet archive.`,
         ).join(" ")}</p></td></tr>`,
     ).join("")}</table>`,
+  },
+  {
+    name: "many-images",
+    title: "Inline Marks",
+    lang: "en",
+    dir: "ltr",
+    chapters: 2,
+    paragraphs: 6,
+    seed: 12,
+    // #71: hundreds of small inline images in one chapter (as in technical books that set
+    // symbols as pictures), which foliate used to load one at a time.
+    glyphs: 300,
   },
   {
     name: "scripted",
