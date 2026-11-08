@@ -1,7 +1,7 @@
 // Minimal W3C WebDriver client for tauri-driver (#10). Enough for launching the app,
 // running scripts and polling; avoids pulling in a full WebDriver framework.
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,7 +18,11 @@ export function startDriver(): ChildProcess {
   if (!existsSync(appBinary)) throw new Error(`Build the app first: npm run test:e2e:build (missing ${appBinary})`);
   const args =
     process.platform === "win32" ? ["--native-driver", join(root, ".tools/msedgedriver/msedgedriver.exe")] : [];
-  return spawn("tauri-driver", args, { stdio: "ignore" });
+  // In CI, keep tauri-driver's (and the native driver's) output for diagnosing session failures (#73).
+  if (!process.env.CI) return spawn("tauri-driver", args, { stdio: "ignore" });
+  mkdirSync(join(root, "test-results/e2e"), { recursive: true });
+  const log = openSync(join(root, "test-results/e2e/tauri-driver.log"), "a");
+  return spawn("tauri-driver", args, { stdio: ["ignore", log, log] });
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
