@@ -33,6 +33,16 @@ All of these are covered by engine tests that run in both engines.
 Private-corpus figures (710 books) for both engines are in the corpus report; after the fixes above, both engines have
 no position misses, no section timeouts, and near-zero too-wide or clipped elements.
 
+## Linux (WSL2 Ubuntu 24.04, 2026-11-08)
+
+The full engine suite passes on Linux in both engines: Chromium 55/55 and WebKit 55/55, the same tests as on Windows.
+
+- **Headless Playwright WebKit on Linux is the WPE port** (`minibrowser-wpe`), not WebKitGTK, so it is a third WebKit
+  build, separate from both the app's WebKitGTK and macOS WKWebView. Engine tests on Linux, in CI included, therefore
+  don't exercise WebKitGTK itself; only the real-app E2E on Linux does.
+- Running it needs four packages beyond a desktop install (`libevent-2.1-7t64`, `libgstreamer-plugins-bad1.0-0`,
+  `libavif16`, `gstreamer1.0-libav`); `npx playwright install-deps` installs them (CI does).
+
 ## Not yet measured: needs real macOS and Linux
 
 These can't be checked on Windows and must run on the real platforms before a release there:
