@@ -179,7 +179,7 @@ mixed with warm, archival reading surfaces.
 ## 6. Milestones
 
 M0–M6 make up v1.0, the free reader. M7–M9 are premium features that come after v1.0, behind a
-payment gate whose model is still being decided (#79).
+payment gate (#79; architecture in §6.1).
 
 | #   | Milestone                          | Outcome                                                                               |
 | --- | ---------------------------------- | ------------------------------------------------------------------------------------- |
@@ -188,15 +188,36 @@ payment gate whose model is still being decided (#79).
 | M2  | Neon Archive design system         | Token-based theme engine, launch palettes, effects, Mica                              |
 | M3  | Library — "The Stacks"             | Import, covers, grid, search, Calibre                                                 |
 | M4  | Navigation & annotation            | Footnotes, search, highlights, notes, export, time-left                               |
-| M5  | Comfort & focus                    | Zero-chrome, focus dimming, ruler, warmth, breaks                                     |
+| M5  | Comfort & focus                    | Zero-chrome, focus dimming, ruler, warmth, breaks, system TTS                         |
 | M6  | Ship it (v1.0)                     | Installers, signing, auto-update, file associations, macOS/Linux builds, mobile spike |
-| M7  | Read-aloud (premium)               | System + neural TTS with highlighting                                                 |
+| M7  | Read-aloud (premium)               | Neural TTS (Kokoro/Piper) with highlighting; system TTS stays free (M5)               |
 | M8  | Sync & stats (premium)             | Folder sync, kosync, stats                                                            |
 | M9  | AI companion (premium)             | Spoiler-safe recap & lookup                                                           |
 
+### 6.1 Free and Pro editions (decided)
+
+Premium features are kept out of the public source rather than hidden behind a frontend switch.
+
+- **Public repo (open source):** the whole app, including the free reader and the UI for premium features. Each
+  premium backend command (`start_tts`, …) exists as a stub that returns a "premium feature" error.
+- **Private Pro crate:** the real premium implementations (Kokoro TTS orchestration, sync, AI) and the licence
+  check, built as a Tauri plugin in a private repository.
+- **Edition switch:** a `premium` Cargo feature in `src-tauri`. Without it the stubs are registered; with it the
+  official build pipeline pulls in the private crate and registers its plugin instead. The frontend asks
+  `invoke("edition")` and shows locked or unlocked features accordingly. Public CI builds the free edition only.
+- **Two apps per store:** Free and Pro have different bundle identifiers and are listed as separate apps (Microsoft
+  Store, Mac App Store, Linux stores, direct downloads). In a store, buying Pro is the licence; licence keys are
+  only needed for direct downloads. This also avoids unlocking with keys bought outside a store, which the Mac App
+  Store generally does not allow (re-check each store's current rules before launch).
+- **Large assets:** neural voice models are downloaded on first use, not bundled, so packages stay small.
+- **Limits:** keeping premium code out of the public source stops casual bypassing (deleting a frontend check does
+  nothing), but no client-side check is uncrackable. That is an accepted risk.
+- **Licence consequence:** linking a proprietary plugin into the same binary needs a permissive licence for the
+  public repo (MIT or Apache-2.0), not GPL.
+
 ## 7. Open questions
 
-- License (closed / MIT / GPL?).
-- Premium model and payment gate: one-off or subscription, payment provider, licence checks, what stays free (#79).
+- License: MIT or Apache-2.0 for the public repo (GPL is ruled out by §6.1).
+- Premium pricing and payment provider for direct downloads: one-off or subscription, what stays free (#79).
 - Sync conflict model for highlights.
 - Which AI providers to support first.
