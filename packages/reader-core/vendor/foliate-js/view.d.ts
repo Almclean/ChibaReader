@@ -47,6 +47,7 @@ export declare class View extends HTMLElement {
   close(): void;
   init(opts: { lastLocation?: string | number; showTextStart?: boolean }): Promise<void>;
   goTo(target: string | number): Promise<unknown>;
+  getCFI(index: number, range: Range): string;
   goToFraction(fraction: number): Promise<void>;
   prev(distance?: number): Promise<void>;
   next(distance?: number): Promise<void>;

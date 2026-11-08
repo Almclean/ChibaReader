@@ -1,7 +1,7 @@
 {
   "name": "chibareader",
   "version": "0.1.0",
-  "description": "Windows-first cross-platform EPUB reader",
+  "description": "Cross-platform EPUB reader for Windows, macOS and Linux",
   "type": "module",
   "scripts": {
     "dev": "vite dev",
@@ -23,12 +23,15 @@
     "corpus": "node tests/corpus/run.ts",
     "corpus:public": "node tests/corpus/run.ts --corpus public",
     "corpus:fixtures": "node tests/corpus/run.ts --corpus fixtures",
-    "corpus:report": "node tests/corpus/report.ts"
+    "corpus:report": "node tests/corpus/report.ts",
+    "test:e2e:build": "npm run fixtures && tauri build --debug --no-bundle --config src-tauri/tauri.e2e.conf.json",
+    "test:e2e": "node tests/e2e/fetch-edgedriver.ts && node --test --test-concurrency=1 --test-timeout=120000 tests/e2e/app.e2e.ts"
   },
   "license": "MIT",
   "dependencies": {
     "@chibareader/reader-core": "*",
     "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tauri-apps/plugin-opener": "^2"
   },
   "devDependencies": {

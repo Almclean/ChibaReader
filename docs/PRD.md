@@ -4,7 +4,7 @@
 
 ## 1. Vision
 
-A Windows-first, cross-platform EPUB reader built for **long reading sessions on a screen**. It should feel like a
+A cross-platform EPUB reader for **Windows, macOS and Linux**, built for **long reading sessions on a screen**. It should feel like a
 futuristic archive — a vast, quiet, softly glowing library — while the page itself stays calm, typographically
 excellent and easy on the eyes for hours.
 
@@ -28,21 +28,25 @@ in the library, HUD and controls. Body text always uses low-glare, comfortable c
 
 ## 2. Platform & stack
 
-| Layer          | Choice                                                                    | Notes                                                                                   |
-| -------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Shell          | **Tauri 2** (Rust)                                                        | System WebView: WebView2 (Windows), WKWebView (macOS), WebKitGTK (Linux). Mobile later. |
-| Renderer       | **foliate-js** (MIT)                                                      | Pagination, EPUB CFI, search, TTS hooks, footnotes, fixed-layout. Vendored/pinned.      |
-| UI             | **Svelte 5 + TypeScript + Vite**                                          | Small, fast, fine-grained reactivity; good for animation-heavy chrome.                  |
-| Backend        | Rust: `sqlx` (SQLite), `tantivy` (full-text), `image`, `zip`, `quick-xml` | Library indexing, covers, metadata, search off the UI thread.                           |
-| Windows polish | `window-vibrancy`                                                         | Mica / Acrylic backdrops on Windows 11.                                                 |
-| Package mgr    | npm                                                                       | (pnpm optional later)                                                                   |
+| Layer         | Choice                                                                    | Notes                                                                                   |
+| ------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Shell         | **Tauri 2** (Rust)                                                        | System WebView: WebView2 (Windows), WKWebView (macOS), WebKitGTK (Linux). Mobile later. |
+| Renderer      | **foliate-js** (MIT)                                                      | Pagination, EPUB CFI, search, TTS hooks, footnotes, fixed-layout. Vendored/pinned.      |
+| UI            | **Svelte 5 + TypeScript + Vite**                                          | Small, fast, fine-grained reactivity; good for animation-heavy chrome.                  |
+| Backend       | Rust: `sqlx` (SQLite), `tantivy` (full-text), `image`, `zip`, `quick-xml` | Library indexing, covers, metadata, search off the UI thread.                           |
+| Native polish | `window-vibrancy`                                                         | Mica / Acrylic on Windows 11, vibrancy on macOS, solid fallback on Linux.               |
+| Package mgr   | npm                                                                       | (pnpm optional later)                                                                   |
 
 ### Engine reality check
 
 - Windows renders with **Chromium**; macOS/Linux with **WebKit** (different builds per OS). CSS multi-column
   pagination, hyphenation, font metrics and `column-fill` differ between them.
 - Therefore the reader core must be **engine-agnostic web code** that runs both inside Tauri and in a plain browser
-  harness, so it can be tested in Chromium and WebKit side by side on a Windows dev machine.
+  harness, so it can be tested in Chromium and WebKit side by side on any dev machine.
+- **All three platforms are first-class.** Each one is a release target; no platform is a port. CI builds the app
+  on Windows, macOS and Linux, runs the engine tests on Windows and Linux, and runs real-app E2E on Windows
+  (WebView2) and Linux (WebKitGTK). macOS real-app E2E waits on WebDriver support for WKWebView apps (#12).
+- Platform polish is per platform: Mica/Acrylic on Windows 11, vibrancy on macOS, native-feeling fallbacks on Linux.
 
 ## 3. Visual identity — "Neon Archive"
 

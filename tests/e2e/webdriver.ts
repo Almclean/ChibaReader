@@ -1,0 +1,99 @@
+// Minimal W3C WebDriver client for tauri-driver (#10). Enough for launching the app,
+// running scripts and polling; avoids pulling in a full WebDriver framework.
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const DRIVER_URL = "http://127.0.0.1:4444";
+
+export const appBinary = join(
+  root,
+  "src-tauri/target/debug",
+  process.platform === "win32" ? "chibareader.exe" : "chibareader",
+);
+
+export function startDriver(): ChildProcess {
+  if (!existsSync(appBinary)) throw new Error(`Build the app first: npm run test:e2e:build (missing ${appBinary})`);
+  const args =
+    process.platform === "win32" ? ["--native-driver", join(root, ".tools/msedgedriver/msedgedriver.exe")] : [];
+  return spawn("tauri-driver", args, { stdio: "ignore" });
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(DRIVER_URL + path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = (await res.json()) as { value: T & { error?: string; message?: string } };
+  if (!res.ok || json.value?.error) throw new Error(`${method} ${path}: ${json.value?.message ?? res.status}`);
+  return json.value;
+}
+
+export async function waitForDriver(timeoutMs = 20_000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    try {
+      await fetch(DRIVER_URL + "/status");
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  throw new Error("tauri-driver did not start");
+}
+
+export class AppSession {
+  private id: string;
+
+  private constructor(id: string) {
+    this.id = id;
+  }
+
+  /** Launch the real app with the given command-line arguments. */
+  static async launch(args: string[] = []) {
+    const { sessionId } = await call<{ sessionId: string }>("POST", "/session", {
+      capabilities: { alwaysMatch: { "tauri:options": { application: appBinary, args } } },
+    });
+    return new AppSession(sessionId);
+  }
+
+  /** Run a synchronous script in the main window and return its result. */
+  exec<T>(script: string, ...args: unknown[]) {
+    return call<T>("POST", `/session/${this.id}/execute/sync`, { script, args });
+  }
+
+  /** Run an async script; it resolves by calling `done(value)`. */
+  execAsync<T>(body: string, ...args: unknown[]) {
+    return call<T>("POST", `/session/${this.id}/execute/async`, {
+      script: `const done = arguments[arguments.length - 1]; ${body}`,
+      args,
+    });
+  }
+
+  /** Poll a script until it returns a truthy value. */
+  async waitFor<T>(script: string, timeoutMs = 15_000): Promise<T> {
+    const end = Date.now() + timeoutMs;
+    let last: unknown;
+    while (Date.now() < end) {
+      try {
+        const v = await this.exec<T>(script);
+        if (v) return v;
+      } catch (e) {
+        last = e;
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error(`Timed out waiting for: ${script}${last ? ` (last error: ${last})` : ""}`);
+  }
+
+  screenshot(): Promise<string> {
+    return call<string>("GET", `/session/${this.id}/screenshot`);
+  }
+
+  close() {
+    return call("DELETE", `/session/${this.id}`).catch(() => {});
+  }
+}
