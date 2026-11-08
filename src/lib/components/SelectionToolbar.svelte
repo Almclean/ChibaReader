@@ -13,6 +13,7 @@
     oncopy,
     oncard,
     onlookup,
+    onshare,
     ondelete,
     onclose,
   }: {
@@ -27,6 +28,7 @@
     oncopy: () => void;
     oncard: () => void;
     onlookup?: () => void;
+    onshare?: () => void;
     ondelete?: () => void;
     onclose: () => void;
   } = $props();
@@ -34,16 +36,23 @@
   // svelte-ignore state_referenced_locally
   let draft = $state(note);
   let editing = $state(false);
-  const top = $derived(rect.y > 120 ? rect.y - 54 : rect.y + rect.height + 10);
-  const left = $derived(Math.min(Math.max(12, rect.x + rect.width / 2 - 150), innerWidth - 312));
+  const touch = document.documentElement.dataset.touch === "on";
+  // On a phone the toolbar is tall, so it moves to the top when the selection is low on the screen.
+  const compact = document.documentElement.dataset.compact !== undefined;
+  const atTop = $derived(compact && rect.y + rect.height > innerHeight * 0.55);
+  const top = $derived(rect.y > 120 ? rect.y - (touch ? 66 : 54) : rect.y + rect.height + 10);
+  const left = $derived(
+    Math.min(Math.max(12, rect.x + rect.width / 2 - (touch ? 190 : 150)), innerWidth - (touch ? 392 : 312)),
+  );
 </script>
 
 <div
   class="toolbar"
+  class:top={atTop}
   role="toolbar"
   aria-label="Selection"
   tabindex="-1"
-  style="top: {top}px; left: {left}px"
+  style={touch ? undefined : `top: ${top}px; left: ${left}px`}
   data-testid="selection-toolbar"
   onkeydown={(e) => e.key === "Escape" && onclose()}
 >
@@ -77,20 +86,25 @@
     {/each}
     <span class="sep"></span>
     <button class="tool" onclick={() => (editing = true)} title="Note" data-testid="add-note"
-      ><Icon name="note" size={16} /></button
+      ><Icon name="note" size={16} />{#if touch}<span>Note</span>{/if}</button
     >
-    <button class="tool" onclick={oncopy} title="Copy"><Icon name="copy" size={16} /></button>
+    <button class="tool" onclick={oncopy} title="Copy"
+      ><Icon name="copy" size={16} />{#if touch}<span>Copy</span>{/if}</button
+    >
     {#if onlookup}
       <button class="tool" onclick={onlookup} title="Look up" data-testid="lookup-button"
-        ><Icon name="search" size={16} /></button
+        ><Icon name="search" size={16} />{#if touch}<span>Look up</span>{/if}</button
       >
     {/if}
+    {#if onshare}
+      <button class="tool" onclick={onshare} title="Share"><Icon name="share" size={16} /><span>Share</span></button>
+    {/if}
     <button class="tool" onclick={oncard} title="Quote card" data-testid="quote-card"
-      ><Icon name="card" size={16} /></button
+      ><Icon name="card" size={16} />{#if touch}<span>Quote</span>{/if}</button
     >
     {#if ondelete}
       <button class="tool" onclick={ondelete} title="Remove highlight" data-testid="remove-highlight"
-        ><Icon name="trash" size={16} /></button
+        ><Icon name="trash" size={16} />{#if touch}<span>Remove</span>{/if}</button
       >
     {/if}
   {/if}
@@ -138,6 +152,64 @@
   }
   .tool:hover {
     background: var(--surface);
+  }
+  /* iPad: comfortable touch targets. */
+  /* iPad: docked at the foot of the screen, clear of the text being selected. */
+  :global(html[data-touch="on"]) .toolbar {
+    left: 50%;
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + var(--keyboard, 0px));
+    transform: translateX(-50%);
+    max-width: calc(100vw - 24px);
+    box-sizing: border-box;
+  }
+  /* A 44pt touch area around a 30pt colour. */
+  :global(html[data-touch="on"]) .swatch {
+    width: 44px;
+    height: 44px;
+    border: 7px solid transparent;
+    background-clip: padding-box;
+    border-radius: 22px;
+  }
+  :global(html[data-touch="on"]) .swatch.on {
+    outline: 2px solid var(--accent);
+    outline-offset: -5px;
+  }
+  :global(html[data-touch="on"]) .tool {
+    width: auto;
+    min-width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 8px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  /* A phone is too narrow for one labelled row: colours above, icons below. */
+  :global(html[data-compact]) .toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: max-content;
+  }
+  :global(html[data-compact]) .toolbar.top {
+    top: calc(max(8px, env(safe-area-inset-top)) + 4px);
+    bottom: auto;
+  }
+  :global(html[data-compact="narrow"]) .sep {
+    flex-basis: 100%;
+    width: 0;
+    height: 0;
+    margin: 0;
+  }
+  :global(html[data-compact="narrow"]) .tool span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  :global(html[data-compact="narrow"]) form {
+    width: min(280px, calc(100vw - 48px));
   }
   form {
     display: flex;

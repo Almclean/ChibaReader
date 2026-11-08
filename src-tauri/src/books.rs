@@ -166,6 +166,7 @@ fn first_epub_arg(args: impl IntoIterator<Item = String>) -> Option<String> {
 
 /// The book a second launch was asked to open (`argv` includes the program), made absolute
 /// against that launch's working directory (#60).
+#[cfg(desktop)]
 pub fn second_launch_book(argv: Vec<String>, cwd: &str) -> Option<String> {
     let arg = first_epub_arg(argv.into_iter().skip(1))?;
     let path = std::path::Path::new(&arg);

@@ -1,7 +1,8 @@
 # Rust / Tauri
 target/
 src-tauri/target/
-src-tauri/gen/
+# The iOS project in gen/apple is kept; Tauri's generated schemas are not.
+src-tauri/gen/schemas/
 
 # Node
 node_modules/

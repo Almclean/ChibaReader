@@ -334,6 +334,14 @@ impl Search {
         })
     }
 
+    /// Take a deleted book's text out of the index.
+    pub fn remove_book(&self, key: &str) -> tantivy::Result<()> {
+        let mut writer = self.writer.lock().unwrap();
+        writer.delete_term(Term::from_field_text(self.fields.key, key));
+        writer.commit()?;
+        Ok(())
+    }
+
     fn add_book(&self, writer: &IndexWriter, key: &str, texts: &[String]) -> tantivy::Result<()> {
         let f = &self.fields;
         writer.delete_term(Term::from_field_text(f.key, key));

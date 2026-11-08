@@ -742,6 +742,7 @@ pub fn rescan_all<R: tauri::Runtime>(app: &AppHandle<R>) {
 pub fn start<R: tauri::Runtime>(app: &AppHandle<R>) {
     if let Ok(folders) = app.state::<Store>().folders() {
         for f in folders {
+            #[cfg(desktop)]
             crate::watch::watch(app, &f);
             spawn_scan(app, f);
         }
@@ -769,6 +770,7 @@ pub fn library_add_folder<R: tauri::Runtime>(
         .state::<Store>()
         .add_folder(&canonical)
         .map_err(db_err)?;
+    #[cfg(desktop)]
     crate::watch::watch(&app, &folder);
     spawn_scan(&app, folder.clone());
     Ok(folder)
@@ -787,11 +789,13 @@ pub fn library_folders(store: State<'_, Store>) -> Result<Vec<Folder>, String> {
 }
 
 #[tauri::command]
+#[cfg_attr(mobile, allow(unused_variables))]
 pub fn library_remove_folder<R: tauri::Runtime>(
     app: AppHandle<R>,
     id: i64,
     store: State<'_, Store>,
 ) -> Result<(), String> {
+    #[cfg(desktop)]
     crate::watch::unwatch(&app, id);
     store.remove_folder(id).map_err(db_err)
 }

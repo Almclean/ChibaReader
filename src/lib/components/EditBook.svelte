@@ -193,7 +193,7 @@
   }
   .kicker {
     font:
-      500 11px "JetBrains Mono Variable",
+      500 12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.24em;
@@ -269,7 +269,7 @@
     color: var(--muted);
   }
   .small {
-    font-size: 11px;
+    font-size: 12px;
   }
   .error {
     margin: 0;
@@ -357,7 +357,7 @@
     font-weight: 600;
   }
   .ra {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--muted);
   }
   button:focus-visible,
