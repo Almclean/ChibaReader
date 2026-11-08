@@ -1,6 +1,8 @@
 mod books;
 mod calibre;
+mod edits;
 mod library;
+mod openlibrary;
 mod shelves;
 mod store;
 mod watch;
@@ -46,6 +48,12 @@ pub fn run() {
             library::library_remove_folder,
             library::library_rescan,
             library::library_books,
+            edits::book_edit,
+            edits::book_edit_reset,
+            edits::book_set_cover,
+            edits::read_image_file,
+            openlibrary::openlibrary_search,
+            openlibrary::openlibrary_use_cover,
             shelves::shelves_list,
             shelves::shelf_create,
             shelves::shelf_rename,
