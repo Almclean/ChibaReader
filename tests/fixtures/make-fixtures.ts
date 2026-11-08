@@ -56,6 +56,8 @@ interface FixtureSpec {
   extra?: string;
   /** Publisher stylesheet for every chapter. */
   css?: string;
+  /** Wrap each chapter title's text in a span (as Calibre conversions do). */
+  titleSpan?: boolean;
 }
 
 const makeEpub = (spec: FixtureSpec): Uint8Array => {
@@ -75,7 +77,7 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
       id: `ch${n}`,
       href: `text/ch${n}.xhtml`,
       title: `Chapter ${n}`,
-      body: `<section epub:type="chapter"><h1>Chapter ${n}</h1>\n${paras.join("\n")}</section>`,
+      body: `<section epub:type="chapter"><h1>${spec.titleSpan ? `<span class="title">Chapter ${n}</span>` : `Chapter ${n}`}</h1>\n${paras.join("\n")}</section>`,
     };
   });
 
@@ -214,6 +216,21 @@ code { font-family: "Courier New", monospace; }`,
           `<svg xmlns="http://www.w3.org/2000/svg" id="plate_${n}" width="300" height="1200" viewBox="0 0 300 1200" style="display: block; background: #16204a"></svg>`,
       )
       .join("")}</div>`,
+  },
+  {
+    name: "tight-headings",
+    title: "Solid Leading",
+    lang: "en",
+    dir: "ltr",
+    chapters: 2,
+    paragraphs: 20,
+    seed: 10,
+    // #69: headings set solid (line-height equal to font-size) at the top of a column. The
+    // title span's content area is taller than its line, so its rect pokes a few px above the
+    // column although every glyph is visible. This is not clipping.
+    titleSpan: true,
+    css: `body { margin: 0; } section { margin: 0; padding: 0; }
+h1 { margin: 0; font-size: 36px; line-height: 1; }`,
   },
   {
     name: "scripted",
