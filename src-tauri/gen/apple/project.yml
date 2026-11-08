@@ -45,6 +45,7 @@ targets:
       path: chibareader_iOS/Info.plist
       properties:
         LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
         UILaunchStoryboardName: LaunchScreen
