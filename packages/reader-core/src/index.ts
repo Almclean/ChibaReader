@@ -2,9 +2,17 @@
 // and in the plain-browser harness used for Chromium/WebKit testing.
 import "../vendor/foliate-js/view.js";
 import type { FoliateRelocateDetail, FoliateTocItem, View } from "../vendor/foliate-js/view.js";
+import {
+  hyphenateSection,
+  markupLanguage,
+  planHyphenation,
+  type HyphenationMode,
+  type HyphenationPlan,
+} from "./hyphenation";
 import { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
 
 export { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
+export { SOFT_HYPHEN, type HyphenationMode } from "./hyphenation";
 
 export type BookSource = Blob | File | string;
 export type Flow = "paginated" | "scrolled";
@@ -54,6 +62,9 @@ export interface BookInfo {
   fixedLayout: boolean;
   sectionCount: number;
   toc: TocItem[];
+  /** How the book's language is hyphenated in this engine (#20): natively, by inserted soft
+   *  hyphens, or not at all (no patterns for the language). */
+  hyphenation: HyphenationMode;
 }
 
 export type ReaderEvents = {
@@ -90,21 +101,25 @@ export class Reader extends EventTarget {
   #location: ReaderLocation | null = null;
   #info: BookInfo | null = null;
   #extraCss: string;
+  #forceHyphenationFallback: boolean;
 
   /**
    * @param options.extraCss CSS added to every book document, e.g. `@font-face` rules for
    *   fonts bundled with the app (absolute URLs: book documents are blob: URLs).
+   * @param options.forceHyphenationFallback Use inserted soft hyphens even where the engine
+   *   hyphenates natively (tests).
    */
   constructor(
     container: HTMLElement,
     layout: Partial<LayoutOptions> = {},
     typography: Partial<Typography> = {},
-    options: { extraCss?: string } = {},
+    options: { extraCss?: string; forceHyphenationFallback?: boolean } = {},
   ) {
     super();
     this.#layout = { ...defaultLayout, ...layout };
     this.#typography = { ...defaultTypography, ...typography };
     this.#extraCss = options.extraCss ?? "";
+    this.#forceHyphenationFallback = options.forceHyphenationFallback ?? false;
     this.view = document.createElement("foliate-view") as View;
     this.view.style.display = "block";
     this.view.style.width = "100%";
@@ -144,14 +159,33 @@ export class Reader extends EventTarget {
     await this.view.open(source);
     const { book } = this.view;
     const meta = book.metadata ?? {};
+    const language = Array.isArray(meta.language) ? String(meta.language[0]) : (meta.language as string | undefined);
+    const fixedLayout = this.view.isFixedLayout;
+    const force = this.#forceHyphenationFallback;
+    // Fixed-layout pages are positioned by the publisher; reflowing their text would break them.
+    const plan: HyphenationPlan = fixedLayout ? { mode: "unsupported", key: null } : planHyphenation(language, force);
+    if (!fixedLayout) {
+      book.transformTarget?.addEventListener("data", (e) => {
+        const detail = (e as CustomEvent<{ data: unknown; type: string }>).detail;
+        if (!/^(application\/xhtml\+xml|text\/html)$/.test(detail.type)) return;
+        detail.data = Promise.resolve(detail.data).then((markup) => {
+          if (typeof markup !== "string") return markup;
+          // A section's own language wins over the book's.
+          const own = markupLanguage(markup);
+          const p = own ? planHyphenation(own, force) : plan;
+          return p.mode === "fallback" ? hyphenateSection(markup, p.key!) : markup;
+        });
+      });
+    }
     this.#info = {
       title: langString(meta.title) || "Untitled",
       authors: contributorNames(meta.author),
-      language: Array.isArray(meta.language) ? String(meta.language[0]) : (meta.language as string | undefined),
+      language,
       dir: book.dir === "rtl" ? "rtl" : "ltr",
-      fixedLayout: this.view.isFixedLayout,
+      fixedLayout,
       sectionCount: book.sections.length,
       toc: toToc(book.toc),
+      hyphenation: plan.mode,
     };
     this.#applyLayout();
     this.#applyTypography();

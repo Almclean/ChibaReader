@@ -7,6 +7,9 @@ ChibaReader bundles the following third-party components.
 - **foliate-js** by John Factotum: MIT License. Vendored at a pinned commit in
   `packages/reader-core/vendor/foliate-js` (see its `LICENSE` and `vendor/README.md` for local patches). Includes
   `zip.js` (BSD-3-Clause) and `fflate` (MIT).
+- **hyphen** by Yevhen Tiurin: ISC License. Hyphenation for engines without dictionaries (WebView2). Its patterns
+  were ported from the TeX hyphenation patterns on CTAN; the licence for each language's patterns is listed by the
+  hyph-utf8 project (https://www.hyphenation.org). Only the patterns for an open book's language are loaded.
 
 ## Fonts
 

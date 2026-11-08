@@ -169,6 +169,19 @@ test("choosing a font changes the book's text, even over publisher fonts", async
   });
 });
 
+test("text is hyphenated even where the WebView has no dictionaries (#20)", async () => {
+  await withApp("hyphenation", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    const h = await app.waitFor<{ mode: string; softHyphens: boolean }>(
+      `const h = window.__chibaTest.bookHyphenation(); return h.mode && h`,
+    );
+    // WebView2 ships no hyphenation dictionaries, so Windows must use the soft-hyphen fallback.
+    if (process.platform === "win32") assert.equal(h.mode, "fallback");
+    assert.equal(h.softHyphens, h.mode === "fallback");
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");

@@ -10,5 +10,8 @@
   "scripts": {
     "harness": "vite --config harness/vite.config.ts"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "hyphen": "^1.14.1"
+  }
 }
