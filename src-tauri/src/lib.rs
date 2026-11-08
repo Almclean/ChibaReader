@@ -66,6 +66,7 @@ pub fn run() {
             search::fulltext_search,
             search::fulltext_status,
             search::fulltext_pause,
+            search::book_search_sections,
             tint::cover_tint,
             shelves::shelves_list,
             shelves::shelf_create,

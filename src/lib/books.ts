@@ -185,3 +185,8 @@ export const fulltextStatus = () => invoke<TextIndexStatus>("fulltext_status");
 export const fulltextPause = (paused: boolean) => invoke<TextIndexStatus>("fulltext_pause", { paused });
 export const onFulltextProgress = (cb: (s: TextIndexStatus) => void) =>
   listen<TextIndexStatus>("fulltext-progress", (e) => cb(e.payload));
+
+/** Chapters of a book that contain `query` (folded like in-book search), so the reader only
+ *  parses those (#41). */
+export const bookSearchSections = (path: string, query: string, matchCase: boolean, matchDiacritics: boolean) =>
+  invoke<number[]>("book_search_sections", { path, query, matchCase, matchDiacritics });

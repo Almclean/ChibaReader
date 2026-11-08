@@ -9,11 +9,21 @@ import {
   type HyphenationMode,
   type HyphenationPlan,
 } from "./hyphenation";
+import { FootnoteHandler } from "../vendor/foliate-js/footnotes.js";
+import {
+  imageFromClick,
+  toMatch,
+  type Excerpt,
+  type ImageDetail,
+  type SearchOptions,
+  type SearchUpdate,
+} from "./interactions";
 import { openRangeFile, type RangeFile, type RangeStats } from "./range-file";
 import { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
 
 export { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
 export { SOFT_HYPHEN, type HyphenationMode } from "./hyphenation";
+export type { ImageDetail, SearchGroup, SearchMatch, SearchOptions, SearchUpdate } from "./interactions";
 
 export type BookSource = Blob | File | string;
 export type Flow = "paginated" | "scrolled";
@@ -78,6 +88,12 @@ export type ReaderEvents = {
   load: CustomEvent<{ sectionIndex: number; doc: Document }>;
   keydown: CustomEvent<KeyboardEvent>;
   wheel: CustomEvent<WheelEvent>;
+  /** A footnote to show in a popover (#40): `view` is a small rendered view of just the note. */
+  footnote: CustomEvent<{ view: HTMLElement; href: string; type: string | null }>;
+  /** Followed an internal link: `canGoBack` lights up a Back affordance (#40). */
+  history: CustomEvent<{ canGoBack: boolean }>;
+  /** Clicked an image (#44). */
+  image: CustomEvent<ImageDetail>;
 };
 
 const toToc = (items: FoliateTocItem[] | null | undefined): TocItem[] =>
@@ -120,13 +136,20 @@ export class Reader extends EventTarget {
     container: HTMLElement,
     layout: Partial<LayoutOptions> = {},
     typography: Partial<Typography> = {},
-    options: { extraCss?: string; forceHyphenationFallback?: boolean } = {},
+    options: { extraCss?: string; forceHyphenationFallback?: boolean; footnoteHost?: HTMLElement } = {},
   ) {
     super();
     this.#layout = { ...defaultLayout, ...layout };
     this.#typography = { ...defaultTypography, ...typography };
     this.#extraCss = options.extraCss ?? "";
     this.#forceHyphenationFallback = options.forceHyphenationFallback ?? false;
+    // A footnote's view must be in the DOM to render: the app's popover, or an off-screen box.
+    this.footnoteHost =
+      options.footnoteHost ??
+      Object.assign(document.createElement("div"), {
+        style: "position:absolute;left:-10000px;top:0;width:480px;height:320px;visibility:hidden",
+      });
+    if (!options.footnoteHost) container.append(this.footnoteHost);
     this.view = document.createElement("foliate-view") as View;
     this.view.style.display = "block";
     this.view.style.width = "100%";
@@ -141,8 +164,78 @@ export class Reader extends EventTarget {
       doc.addEventListener("wheel", (w) => this.dispatchEvent(new CustomEvent("wheel", { detail: w })), {
         passive: true,
       });
+      doc.addEventListener("click", (c) => {
+        const image = imageFromClick(c);
+        if (image) this.dispatchEvent(new CustomEvent("image", { detail: image }));
+      });
       this.dispatchEvent(new CustomEvent("load", { detail: { sectionIndex: index, doc } }));
     });
+    // Footnotes (#40): noterefs (and EPUB 2 superscript links) open in a popover; other internal
+    // links navigate, with history for Back.
+    this.view.addEventListener("link", (e) => {
+      const handled = this.#footnotes.handle(this.view.book, e as CustomEvent);
+      handled?.catch(() => {
+        // Couldn't render the note: follow the link instead.
+        this.view.goTo((e as CustomEvent<{ href: string }>).detail.href);
+      });
+    });
+    this.#footnotes.addEventListener("before-render", (e) => {
+      const { view } = (e as CustomEvent<{ view: View }>).detail;
+      view.style.cssText = "display:block;width:100%;height:100%";
+      this.footnoteHost.replaceChildren(view);
+      view.renderer.setAttribute("flow", "scrolled");
+      view.renderer.setAttribute("margin", "0px");
+      view.renderer.setAttribute("gap", "0%");
+      view.renderer.setStyles?.(this.#extraCss + buildBookCss(this.#typography));
+    });
+    this.#footnotes.addEventListener("render", (e) => {
+      const { view, href, type } = (e as CustomEvent<{ view: HTMLElement; href: string; type: string | null }>).detail;
+      this.dispatchEvent(new CustomEvent("footnote", { detail: { view, href, type } }));
+    });
+    this.view.history.addEventListener("index-change", () =>
+      this.dispatchEvent(new CustomEvent("history", { detail: { canGoBack: this.view.history.canGoBack } })),
+    );
+  }
+
+  #footnotes = new FootnoteHandler();
+  /** Where footnote views are mounted (#40). */
+  readonly footnoteHost: HTMLElement;
+
+  /** Back from a followed link (#40). */
+  back(): void {
+    this.view.history.back();
+  }
+
+  get canGoBack(): boolean {
+    return this.view.history?.canGoBack ?? false;
+  }
+
+  /** Follow a footnote's link instead of showing it (from the popover's "Go to note"). */
+  goToHref(href: string): Promise<unknown> {
+    return this.view.goTo(href);
+  }
+
+  /**
+   * Search the whole book (#41), streaming results chapter by chapter. Matches are outlined on
+   * the page until clearSearch(). Diacritics and case are ignored unless asked for.
+   */
+  async *search(query: string, opts: SearchOptions = {}): AsyncGenerator<SearchUpdate> {
+    if (!query.trim()) return;
+    for await (const r of this.view.search({
+      query,
+      matchCase: opts.matchCase ?? false,
+      matchDiacritics: opts.matchDiacritics ?? false,
+      matchWholeWords: opts.matchWholeWords ?? false,
+      ...(opts.sections ? { indexes: opts.sections } : {}),
+    })) {
+      if (r === "done") {
+        yield { done: true };
+        return;
+      }
+      if ("progress" in r) yield { progress: r.progress };
+      else if ("subitems" in r)
+        yield { group: { label: r.label, matches: r.subitems.map((s) => toMatch(s.cfi, s.excerpt as Excerpt)) } };
+    }
   }
 
   get location(): ReaderLocation | null {

@@ -9,6 +9,7 @@
     columnWidth,
     defaultLayout,
     type BookInfo,
+    type ImageDetail,
     type ReaderLocation,
     type Typography,
   } from "@chibareader/reader-core";
@@ -67,10 +68,15 @@
   import ThemePanel from "$lib/components/ThemePanel.svelte";
   import TocDrawer from "$lib/components/TocDrawer.svelte";
   import TypographyPanel from "$lib/components/TypographyPanel.svelte";
+  import SearchPanel from "$lib/components/SearchPanel.svelte";
+  import Lightbox from "$lib/components/Lightbox.svelte";
 
   let container: HTMLDivElement;
-  let reader: Reader | null = null;
+  // Raw state: reactive for the template (search panel, Back) without proxying the Reader.
+  let reader = $state.raw<Reader | null>(null);
   let bookKey: string | undefined;
+  /** The open book's file, for Rust-side helpers such as search pre-filtering. */
+  let bookPath = $state<string | undefined>();
 
   let info = $state<BookInfo | null>(null);
   let location = $state<ReaderLocation | null>(null);
@@ -89,7 +95,12 @@
     await openPath(path);
     await reader?.goToMatch(section, query).catch(() => null);
   }
-  let panel = $state<"none" | "typography" | "theme">("none");
+  let panel = $state<"none" | "typography" | "theme" | "search">("none");
+  // Reader interactions (#40, #44): an open footnote (its href), link history, a lightbox image.
+  let footnote = $state<string | null>(null);
+  let canGoBack = $state(false);
+  let image = $state<ImageDetail | null>(null);
+  let noteHost: HTMLDivElement;
   let tocOpen = $state(false);
   let themeChoice = $state<ThemeChoice>({ ...defaultChoice });
   let customPages = $state<PagePalette[]>([]);
@@ -144,14 +155,21 @@
       const { book, url } = await registerBook(path);
       closeBook();
       bookKey = book.key;
+      bookPath = path;
       settings = settingsForBook(defaults, book.saved?.settings);
       reader = new Reader(
         container,
         { animated: true, maxColumnCount: settings.spread ? 2 : 1 },
         typography(settings),
-        { extraCss: fontFaceCss() },
+        { extraCss: fontFaceCss(), footnoteHost: noteHost },
       );
       reader.addEventListener("relocate", (e) => onRelocate((e as CustomEvent<ReaderLocation>).detail));
+      reader.addEventListener("footnote", (e) => (footnote = (e as CustomEvent<{ href: string }>).detail.href));
+      reader.addEventListener(
+        "history",
+        (e) => (canGoBack = (e as CustomEvent<{ canGoBack: boolean }>).detail.canGoBack),
+      );
+      reader.addEventListener("image", (e) => (image = (e as CustomEvent<ImageDetail>).detail));
       reader.addEventListener("keydown", (e) => onKey((e as CustomEvent<KeyboardEvent>).detail));
       reader.addEventListener("wheel", (e) => onWheel((e as CustomEvent<WheelEvent>).detail));
       info = await reader.open(url, book.saved?.cfi ?? undefined);
@@ -178,6 +196,11 @@
     location = null;
     markers = [];
     tocOpen = false;
+    footnote = null;
+    canGoBack = false;
+    bookPath = undefined;
+    image = null;
+    if (panel === "search") panel = "none";
   }
 
   async function addFolder() {
@@ -295,9 +318,20 @@
       chooseFile();
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && info) {
+      event.preventDefault();
+      panel = "search";
+      return;
+    }
     if (event.key === "Escape") {
-      if (panel !== "none") panel = "none";
+      if (footnote) footnote = null;
+      else if (panel !== "none") panel = "none";
       else tocOpen = false;
+      return;
+    }
+    if (event.altKey && event.key === "ArrowLeft" && canGoBack) {
+      event.preventDefault();
+      reader?.back();
       return;
     }
     if (!reader || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -396,6 +430,17 @@
           }),
           setTheme: (choice: ThemeChoice) => pickTheme(choice),
           streamStats: () => reader?.streamStats ?? null,
+          // Click something inside the book's document (it lives in an iframe in a shadow root).
+          clickInBook: (selector: string) => {
+            for (const { doc } of reader?.contents() ?? []) {
+              const el = doc.querySelector(selector);
+              if (el) {
+                el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+                return true;
+              }
+            }
+            return false;
+          },
           tint: () => document.documentElement.style.getPropertyValue("--tint") || null,
           // The folder dialog can't be driven by WebDriver; same command the dialog path uses.
           addFolder: async (path: string) => {
@@ -455,6 +500,15 @@
         data-testid="typography-button"><span class="aa" aria-hidden="true">Aa</span>Typography</button
       >
       <button
+        class="icon glow-hover"
+        aria-label="Search in book"
+        title="Search in book (Ctrl+F)"
+        aria-pressed={panel === "search"}
+        disabled={!info}
+        onclick={() => (panel = panel === "search" ? "none" : "search")}
+        data-testid="search-button"><Icon name="search" size={18} /></button
+      >
+      <button
         class="tool glow-hover"
         aria-pressed={panel === "theme"}
         onclick={() => (panel = panel === "theme" ? "none" : "theme")}
@@ -478,6 +532,29 @@
         <span class="corner bl" aria-hidden="true"></span>
         <span class="corner br" aria-hidden="true"></span>
         {#if twoColumns}<span class="spine" aria-hidden="true"></span>{/if}
+        {#if canGoBack && info}
+          <button class="back glow-hover" onclick={() => reader?.back()} title="Back (Alt+←)" data-testid="back"
+            ><Icon name="prev" size={14} />Back</button
+          >
+        {/if}
+        <!-- Footnotes (#40) render here, over the page; reader-core mounts the note's view. -->
+        <div class="note" class:open={!!footnote} role="dialog" aria-label="Footnote" data-testid="footnote">
+          <header>
+            <span class="kicker">NOTE</span>
+            <span class="spacer"></span>
+            <button
+              class="link"
+              onclick={() => {
+                if (footnote) reader?.goToHref(footnote);
+                footnote = null;
+              }}>Go to note</button
+            >
+            <button class="icon" aria-label="Close note" onclick={() => (footnote = null)}
+              ><Icon name="close" size={14} /></button
+            >
+          </header>
+          <div class="notehost" bind:this={noteHost}></div>
+        </div>
         <!-- Always laid out: foliate paginates against this element's size, even while opening. -->
         <div class="reader" bind:this={container}></div>
       </div>
@@ -519,7 +596,9 @@
 
       {#if panel !== "none"}
         <div class="popover">
-          {#if panel === "typography"}
+          {#if panel === "search" && reader}
+            <SearchPanel {reader} path={bookPath} onclose={() => (panel = "none")} />
+          {:else if panel === "typography"}
             <TypographyPanel {settings} onchange={changeSettings} onclose={() => (panel = "none")} />
           {:else}
             <ThemePanel
@@ -564,7 +643,88 @@
   </footer>
 </main>
 
+{#if image}
+  <Lightbox {image} onclose={() => (image = null)} />
+{/if}
+
 <style>
+  .back {
+    position: absolute;
+    left: 14px;
+    top: 14px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px 4px 6px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--raised);
+    color: var(--ui);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .note {
+    position: absolute;
+    left: 50%;
+    bottom: 18px;
+    z-index: 3;
+    width: min(600px, calc(100% - 48px));
+    height: min(260px, 45%);
+    transform: translate(-50%, 12px);
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--page);
+    box-shadow:
+      0 18px 50px rgba(0, 0, 0, 0.4),
+      0 0 0 1px color-mix(in srgb, var(--accentB) 25%, transparent);
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 0.15s ease,
+      transform 0.15s ease;
+  }
+  .note.open {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+  }
+  .note header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px 4px 14px;
+    background: transparent;
+    border: 0;
+  }
+  .note .kicker {
+    font:
+      500 10px "JetBrains Mono Variable",
+      ui-monospace,
+      monospace;
+    letter-spacing: 0.24em;
+    color: var(--accentB);
+  }
+  .note .spacer {
+    flex: 1;
+  }
+  .note .link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .notehost {
+    flex: 1;
+    min-height: 0;
+    padding: 0 18px 12px;
+  }
   :global(html, body) {
     margin: 0;
     height: 100%;

@@ -50,6 +50,8 @@ export declare class View extends HTMLElement {
   renderer: FoliatePaginator;
   lastLocation: FoliateRelocateDetail | null;
   isFixedLayout: boolean;
+  /** Link-following history (Back after following an internal link). */
+  history: EventTarget & { back(): void; forward(): void; readonly canGoBack: boolean };
   open(book: Blob | File | string | FoliateBook): Promise<void>;
   close(): void;
   init(opts: { lastLocation?: string | number; showTextStart?: boolean }): Promise<void>;
@@ -59,6 +61,8 @@ export declare class View extends HTMLElement {
   search(opts: {
     query: string;
     index?: number;
+    /** Only these sections (ChibaReader patch, #41). */
+    indexes?: number[];
     matchCase?: boolean;
     matchDiacritics?: boolean;
     matchWholeWords?: boolean;
