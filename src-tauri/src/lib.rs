@@ -1,6 +1,7 @@
 mod books;
 mod calibre;
 mod library;
+mod shelves;
 mod store;
 mod watch;
 mod window;
@@ -45,6 +46,11 @@ pub fn run() {
             library::library_remove_folder,
             library::library_rescan,
             library::library_books,
+            shelves::shelves_list,
+            shelves::shelf_create,
+            shelves::shelf_rename,
+            shelves::shelf_delete,
+            shelves::shelf_set_book,
             window::backdrop_supported,
             window::set_backdrop
         ])

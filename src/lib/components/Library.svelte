@@ -9,10 +9,14 @@
     filterCounts,
     filters,
     FINISHED,
+    onShelf,
+    parseRule,
+    seriesLabel,
     shelve,
     sorts,
     visibleRows,
     type Filter,
+    type ShelfDef,
     type Sort,
   } from "$lib/library";
   import Icon from "./Icon.svelte";
@@ -21,20 +25,30 @@
     books,
     folders,
     scan,
+    shelves = [],
     onopen,
     onopenfile,
     onaddfolder,
     onremovefolder,
     onrescan,
+    onshelfcreate = () => {},
+    onshelfrename = () => {},
+    onshelfdelete = () => {},
+    onshelfset = () => {},
   }: {
     books: LibraryBook[];
     folders: LibraryFolder[];
     scan: ScanProgress | null;
+    shelves?: ShelfDef[];
     onopen: (path: string) => void;
     onopenfile: () => void;
     onaddfolder: () => void;
     onremovefolder: (id: number) => void;
     onrescan: () => void;
+    onshelfcreate?: (name: string, rule: string | null) => void;
+    onshelfrename?: (id: number, name: string) => void;
+    onshelfdelete?: (id: number) => void;
+    onshelfset?: (id: number, key: string, on: boolean) => void;
   } = $props();
 
   // View preferences are per-device conveniences.
@@ -59,8 +73,53 @@
   let view = $state<"grid" | "list">(stored("view", "grid") as "grid" | "list");
   let showFolders = $state(false);
 
-  const shelved = $derived(shelve(books, { filter, query, sort }));
-  const counts = $derived(filterCounts(books));
+  // Shelves: collections and smart shelves (#36).
+  let activeShelfId = $state<number | null>(null);
+  const activeShelf = $derived(shelves.find((s) => s.id === activeShelfId) ?? null);
+  const pool = $derived(activeShelf ? onShelf(books, activeShelf) : books);
+  const collections = $derived(shelves.filter((s) => !s.rule));
+  let creating = $state(false);
+  let newName = $state("");
+  let newSmart = $state(false);
+  let newDays = $state(0);
+  let renaming = $state(false);
+  let renameTo = $state("");
+
+  function createShelf() {
+    if (!newName.trim()) return;
+    const rule = newSmart
+      ? JSON.stringify({ filter, query, ...(newDays > 0 ? { openedWithinDays: newDays } : {}) })
+      : null;
+    onshelfcreate(newName.trim(), rule);
+    creating = false;
+    newName = "";
+    newSmart = false;
+    newDays = 0;
+  }
+
+  function describeRule(s: ShelfDef) {
+    const r = parseRule(s.rule);
+    if (!r) return `${s.keys.length} ${s.keys.length === 1 ? "book" : "books"}`;
+    const parts = [filters.find((f) => f.id === r.filter)?.label ?? "All"];
+    if (r.query) parts.push(`“${r.query}”`);
+    if (r.openedWithinDays) parts.push(`opened in the last ${r.openedWithinDays} days`);
+    return `Smart shelf: ${parts.join(", ")}`;
+  }
+
+  // Context menu: put a book on collections.
+  let menu = $state<{ x: number; y: number; book: LibraryBook } | null>(null);
+  function openMenu(e: MouseEvent, book: LibraryBook) {
+    e.preventDefault();
+    const target = e.currentTarget as HTMLElement;
+    const r = target.getBoundingClientRect();
+    // Keyboard (context menu key / Shift+F10) reports 0,0: anchor to the card instead.
+    const x = e.clientX || r.left + r.width / 2;
+    const y = e.clientY || r.top + 24;
+    menu = { x: Math.min(x, innerWidth - 240), y: Math.min(y, innerHeight - 220), book };
+  }
+
+  const shelved = $derived(shelve(pool, { filter, query, sort }));
+  const counts = $derived(filterCounts(pool));
   const continueReading = $derived(
     books
       .filter((b) => b.exists && b.openedAt > 0 && b.fraction < FINISHED)
@@ -212,6 +271,78 @@
     </div>
   </div>
 
+  <div class="shelves" role="radiogroup" aria-label="Shelves" data-testid="shelves">
+    <button role="radio" aria-checked={activeShelfId === null} onclick={() => (activeShelfId = null)}>All books</button>
+    {#each shelves as s (s.id)}
+      <button
+        role="radio"
+        aria-checked={activeShelfId === s.id}
+        title={describeRule(s)}
+        data-testid="shelf-{s.name}"
+        onclick={() => ((activeShelfId = s.id), (renaming = false))}
+        >{#if s.rule}<span class="smart" aria-label="smart shelf">✦</span>{/if}{s.name}</button
+      >
+    {/each}
+    {#if creating}
+      <form
+        class="newshelf"
+        onsubmit={(e) => {
+          e.preventDefault();
+          createShelf();
+        }}
+      >
+        <!-- svelte-ignore a11y_autofocus -->
+        <input
+          bind:value={newName}
+          placeholder="Shelf name"
+          aria-label="Shelf name"
+          autofocus
+          data-testid="shelf-name"
+        />
+        <label title="Use the current filter and search as a live rule"
+          ><input type="checkbox" bind:checked={newSmart} data-testid="shelf-smart" /> Smart</label
+        >
+        {#if newSmart}
+          <select bind:value={newDays} aria-label="Opened within">
+            <option value={0}>any time</option>
+            <option value={7}>opened in 7 days</option>
+            <option value={30}>opened in 30 days</option>
+            <option value={90}>opened in 90 days</option>
+          </select>
+        {/if}
+        <button class="link" type="submit" disabled={!newName.trim()} data-testid="shelf-create">Create</button>
+        <button class="link" type="button" onclick={() => (creating = false)}>Cancel</button>
+      </form>
+    {:else}
+      <button class="add" onclick={() => (creating = true)} data-testid="new-shelf">+ Shelf</button>
+    {/if}
+    {#if activeShelf}
+      <span class="shelfinfo">{describeRule(activeShelf)}</span>
+      {#if renaming}
+        <form
+          class="newshelf"
+          onsubmit={(e) => {
+            e.preventDefault();
+            if (renameTo.trim()) onshelfrename(activeShelf.id, renameTo.trim());
+            renaming = false;
+          }}
+        >
+          <input bind:value={renameTo} aria-label="New shelf name" />
+          <button class="link" type="submit">Save</button>
+        </form>
+      {:else}
+        <button class="link" onclick={() => ((renameTo = activeShelf.name), (renaming = true))}>Rename</button>
+        <button
+          class="link"
+          onclick={() => {
+            onshelfdelete(activeShelf.id);
+            activeShelfId = null;
+          }}>Delete shelf</button
+        >
+      {/if}
+    {/if}
+  </div>
+
   <div class="chips" role="radiogroup" aria-label="Show">
     {#each filters as f (f.id)}
       {#if f.id !== "missing" || counts.missing}
@@ -300,6 +431,8 @@
                   title={b.exists ? b.path : `Missing: ${b.path}`}
                   onfocus={() => (focusIndex = i)}
                   onclick={() => onopen(b.path)}
+                  oncontextmenu={(e) => openMenu(e, b)}
+                  aria-haspopup="menu"
                 >
                   <span class="cover" class:holo={view === "grid"}>
                     {#if b.hasCover}
@@ -327,8 +460,9 @@
                     <span class="t">{displayTitle(b)}</span>
                     <span class="a"
                       >{b.exists ? (b.author ?? "") : "File not found"}{#if b.series && view === "list"}
-                        · {b.series}{b.seriesIndex ? ` ${b.seriesIndex}` : ""}{/if}</span
+                        · {seriesLabel(b)}{/if}</span
                     >
+                    {#if b.series && view === "grid"}<span class="s">{seriesLabel(b)}</span>{/if}
                   </span>
                   {#if view === "list"}<span class="lpct">{b.fraction > 0 ? `${pct(b.fraction)}%` : ""}</span>{/if}
                 </button>
@@ -340,6 +474,40 @@
       </div>
     {/if}
   </div>
+
+  {#if menu}
+    {@const book = menu.book}
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+    <div class="scrim" onclick={() => (menu = null)} oncontextmenu={(e) => (e.preventDefault(), (menu = null))}></div>
+    <div
+      class="menu"
+      role="menu"
+      tabindex="-1"
+      aria-label="Shelves for {displayTitle(book)}"
+      style="left: {menu.x}px; top: {menu.y}px"
+      data-testid="book-menu"
+      onkeydown={(e) => e.key === "Escape" && (menu = null)}
+    >
+      <p class="mtitle">{displayTitle(book)}</p>
+      {#each collections as s (s.id)}
+        {@const on = s.keys.includes(book.key)}
+        <button role="menuitemcheckbox" aria-checked={on} onclick={() => onshelfset(s.id, book.key, !on)}
+          ><span class="check">{on ? "✓" : ""}</span>{s.name}</button
+        >
+      {:else}
+        <p class="muted small">No collections yet.</p>
+      {/each}
+      <button
+        role="menuitem"
+        onclick={() => {
+          menu = null;
+          creating = true;
+        }}><span class="check">+</span>New shelf…</button
+      >
+      <button role="menuitem" onclick={() => (onopen(book.path), (menu = null))}><span class="check"></span>Open</button
+      >
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -521,6 +689,123 @@
   .small {
     font-size: 11px;
     margin-top: 10px;
+  }
+  .shelves {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 24px 10px;
+    flex-wrap: wrap;
+  }
+  .shelves > button,
+  .menu button {
+    font: inherit;
+    cursor: pointer;
+  }
+  .shelves > button[role="radio"] {
+    padding: 4px 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .shelves > button[aria-checked="true"] {
+    color: var(--ui);
+    border-color: var(--line);
+    background: var(--surface);
+    box-shadow: inset 0 -2px 0 var(--accentB);
+  }
+  .smart {
+    color: var(--accentB);
+    margin-right: 5px;
+  }
+  .add {
+    padding: 4px 10px;
+    border: 1px dashed var(--line);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .newshelf {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .newshelf input:not([type="checkbox"]) {
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--ui);
+    font: inherit;
+    font-size: 12px;
+  }
+  .newshelf select {
+    height: 28px;
+    font-size: 12px;
+  }
+  .shelfinfo {
+    margin-left: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .s {
+    font:
+      10px "JetBrains Mono Variable",
+      ui-monospace,
+      monospace;
+    color: var(--accentB);
+    letter-spacing: 0.04em;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+  }
+  .menu {
+    position: fixed;
+    z-index: 21;
+    width: 230px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--raised);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4);
+    display: flex;
+    flex-direction: column;
+  }
+  .mtitle {
+    margin: 4px 8px 6px;
+    font-size: 12px;
+    color: var(--muted);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .menu button {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ui);
+    font-size: 13px;
+    text-align: left;
+  }
+  .menu button:hover,
+  .menu button:focus-visible {
+    background: var(--surface);
+  }
+  .check {
+    width: 14px;
+    color: var(--accent);
   }
   .chips {
     display: flex;
