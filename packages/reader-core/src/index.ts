@@ -12,6 +12,7 @@ import {
 import { FootnoteHandler } from "../vendor/foliate-js/footnotes.js";
 import { Overlayer } from "../vendor/foliate-js/overlayer.js";
 import { onPage, rangeRect, readSelection, type Selection } from "./annotations";
+import { BLOCKS, blocksIn, DIM_CLASS, focusCss, lineRects, markFocus } from "./focus";
 
 type DrawFn = (draw: (typeof Overlayer)["highlight"], opts: Record<string, unknown>) => void;
 import {
@@ -103,8 +104,12 @@ export type ReaderEvents = {
   image: CustomEvent<ImageDetail>;
   /** Text selected in the book (or null when the selection is cleared) (#42). */
   selection: CustomEvent<Selection | null>;
+  /** Where the reading ruler's line is on screen (#49), or null when hidden. */
+  ruler: CustomEvent<Selection["rect"] | null>;
   /** Clicked an existing highlight (#42), with where it is on screen. */
   annotation: CustomEvent<{ cfi: string; rect: Selection["rect"] }>;
+  /** The mouse moved over the book (for showing hidden chrome, #48). */
+  activity: Event;
 };
 
 const toToc = (items: FoliateTocItem[] | null | undefined): TocItem[] =>
@@ -190,6 +195,24 @@ export class Reader extends EventTarget {
         this.dispatchEvent(new CustomEvent("selection", { detail }));
       };
       doc.addEventListener("pointerup", () => setTimeout(reportSelection, 0));
+      // Focus (#49): new chapters pick up dimming; the focus follows the mouse.
+      doc.documentElement.classList.toggle(DIM_CLASS, this.#focus.dim);
+      let lastMove = 0;
+      doc.addEventListener("mousemove", (m) => {
+        this.dispatchEvent(new CustomEvent("activity"));
+        if (!(this.#focus.dim || this.#focus.ruler) || m.timeStamp - lastMove < 60) return;
+        lastMove = m.timeStamp;
+        const block = (m.target as Element | null)?.closest?.(BLOCKS);
+        if (!block || block.querySelector(BLOCKS)) return;
+        const lines = this.#lines(block);
+        const line = Math.max(
+          0,
+          lines.findIndex(
+            (l) => m.clientY >= l.top && m.clientY <= l.bottom && m.clientX >= l.left - 20 && m.clientX <= l.right + 20,
+          ),
+        );
+        if (block !== this.#focusBlock || line !== this.#focusLine) this.#setFocus(block, line);
+      });
       doc.addEventListener("keyup", (k) => k.shiftKey && reportSelection());
       this.dispatchEvent(new CustomEvent("load", { detail: { sectionIndex: index, doc } }));
     });
@@ -259,6 +282,115 @@ export class Reader extends EventTarget {
     const changed = [...next].filter(([cfi, color]) => this.#highlights.get(cfi) !== color);
     this.#highlights = next;
     for (const [cfi] of changed) this.view.addAnnotation({ value: cfi });
+  }
+
+  // Focus dimming and reading ruler (#49) ------------------------------------------------------
+  #focus = { dim: false, ruler: false };
+  #focusBlock: Element | null = null;
+  #focusLine = 0;
+  #visibleRange: Range | null = null;
+
+  get focusMode() {
+    return { ...this.#focus };
+  }
+
+  /** Dim all but the current paragraph, and/or show a ruler on the current line. */
+  setFocusMode(mode: { dim: boolean; ruler: boolean }): void {
+    this.#focus = { ...mode };
+    for (const { doc } of this.contents()) doc.documentElement.classList.toggle(DIM_CLASS, mode.dim);
+    if ((mode.dim || mode.ruler) && !this.#focusBlockVisible()) this.#focusFirst();
+    if (!mode.dim && !mode.ruler) this.#setFocus(null, 0);
+    else this.#emitFocus();
+  }
+
+  /** Move the focus by a line (ruler on) or a paragraph, turning the page at the edges. */
+  async moveFocus(delta: 1 | -1): Promise<void> {
+    if (!this.#focus.dim && !this.#focus.ruler) return;
+    const blocks = this.#blocks();
+    let i = this.#focusBlock ? blocks.indexOf(this.#focusBlock) : -1;
+    if (i < 0) return this.#focusFirst();
+    if (this.#focus.ruler) {
+      const lines = this.#lines(this.#focusBlock!);
+      const line = this.#focusLine + delta;
+      if (line >= 0 && line < lines.length) return this.#setFocus(this.#focusBlock, line);
+    }
+    i += delta;
+    if (i >= 0 && i < blocks.length) {
+      const lines = this.#focus.ruler ? this.#lines(blocks[i]) : [];
+      return this.#setFocus(blocks[i], delta > 0 ? 0 : Math.max(0, lines.length - 1));
+    }
+    // Past the page: turn it, then focus its first (or last) line.
+    await (delta > 0 ? this.next() : this.prev());
+    this.#focusFirst(delta < 0);
+  }
+
+  /** A block's lines that are on screen. foliate's visible range can spill one column past the
+   *  page in WebKit (sub-pixel scroll positions), so lines are also checked against the view. */
+  #lines(block: Element): DOMRect[] {
+    const [start, end] = this.#pageSpan();
+    // By the line's centre: robust to WebKit's sub-pixel offsets either way.
+    return lineRects(block, this.#visibleRange ?? undefined).filter((l) => {
+      const centre = l.left + l.width / 2;
+      return centre > start && centre < end;
+    });
+  }
+
+  /** The visible page (or spread) as an x-range in the book document's own coordinates: the
+   *  paginator scrolls a document laid out in columns, and start/end are its scroll window.
+   *  Neighbouring columns are laid out too, just off screen. */
+  #pageSpan(): [number, number] {
+    const r = this.view.renderer as unknown as { start?: number; end?: number; size?: number; scrolled?: boolean };
+    // As foliate's own visible-range query: the scroll window includes a leading blank page that
+    // isn't part of the document, so shift by one page. Right-to-left books shift the other way.
+    if (r.scrolled || typeof r.start !== "number" || typeof r.end !== "number" || !r.size) return [-Infinity, Infinity];
+    const shift = this.#info?.dir === "rtl" ? -r.size : r.size;
+    return [r.start - shift, r.end - shift];
+  }
+
+  /** Blocks with at least one line on screen, in reading order. Cheap bounding-box check first:
+   *  the visible range can be far longer than the page. */
+  #blocks(): Element[] {
+    if (!this.#visibleRange) return [];
+    const [start, end] = this.#pageSpan();
+    return blocksIn(this.#visibleRange).filter((b) => {
+      const r = b.getBoundingClientRect();
+      return r.right > start && r.left < end && this.#lines(b).length > 0;
+    });
+  }
+
+  #focusBlockVisible(): boolean {
+    return !!this.#focusBlock && this.#blocks().includes(this.#focusBlock);
+  }
+
+  #focusFirst(last = false): void {
+    const blocks = this.#blocks();
+    const block = last ? blocks.at(-1) : blocks[0];
+    if (!block) return this.#setFocus(null, 0);
+    const lines = this.#lines(block);
+    this.#setFocus(block, last ? Math.max(0, lines.length - 1) : 0);
+  }
+
+  #setFocus(block: Element | null, line: number): void {
+    for (const { doc } of this.contents()) markFocus(doc, doc.contains(block) ? block : null);
+    this.#focusBlock = block;
+    this.#focusLine = line;
+    this.#emitFocus();
+  }
+
+  #emitFocus(): void {
+    let rect: Selection["rect"] | null = null;
+    if (this.#focus.ruler && this.#focusBlock) {
+      const line = this.#lines(this.#focusBlock)[this.#focusLine];
+      const frame = this.#focusBlock.ownerDocument.defaultView?.frameElement?.getBoundingClientRect();
+      if (line)
+        rect = {
+          x: line.left + (frame?.left ?? 0),
+          y: line.top + (frame?.top ?? 0),
+          width: line.width,
+          height: line.height,
+        };
+    }
+    this.dispatchEvent(new CustomEvent("ruler", { detail: rect }));
   }
 
   /** Clear the text selection in the book. */
@@ -472,7 +604,7 @@ export class Reader extends EventTarget {
 
   #applyTypography(): void {
     if (this.view.isFixedLayout) return;
-    this.view.renderer?.setStyles(this.#extraCss + buildBookCss(this.#typography));
+    this.view.renderer?.setStyles(this.#extraCss + buildBookCss(this.#typography) + focusCss);
   }
 
   /** foliate's paginator keeps a blank page before and after the text, so text pages are
@@ -495,6 +627,20 @@ export class Reader extends EventTarget {
       minutesLeft: d.time ? { section: Math.ceil(d.time.section), book: Math.ceil(d.time.total) } : undefined,
       pageChars: d.range ? d.range.toString().replace(/\s+/g, " ").replaceAll("­", "").length : undefined,
     };
+    this.#visibleRange = d.range ?? null;
+    // WebKit applies the page scroll a frame after foliate reports the move, so the page number
+    // read above can be one behind: check again next frame and correct it.
+    requestAnimationFrame(() => {
+      const page = this.#sectionPage();
+      const loc = this.#location;
+      if (page && loc?.cfi === d.cfi && page.current !== loc.page?.current) {
+        this.#location = { ...loc, page };
+        this.dispatchEvent(new CustomEvent("relocate", { detail: this.#location }));
+      }
+    });
+    // A new page: keep the focus on it (#49).
+    if ((this.#focus.dim || this.#focus.ruler) && !this.#focusBlockVisible()) this.#focusFirst();
+    else if (this.#focus.ruler) this.#emitFocus();
     this.dispatchEvent(new CustomEvent("relocate", { detail: this.#location }));
   }
 }
