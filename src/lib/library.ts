@@ -1,0 +1,119 @@
+// Library view logic (#36): search, filters and sorting over the indexed books. Pure functions
+// (no Tauri imports): unit-tested in tests/unit/library.test.ts and fast enough for 10k books.
+
+export interface ShelfBook {
+  key: string;
+  path: string;
+  title: string | null;
+  author: string | null;
+  series: string | null;
+  seriesIndex: number | null;
+  fraction: number;
+  openedAt: number;
+  addedAt: number;
+  exists: boolean;
+}
+
+export type Filter = "all" | "reading" | "unread" | "finished" | "missing";
+export type Sort = "recent" | "title" | "author" | "series" | "progress" | "added";
+
+/** Reading this far counts as finished (the last pages are often notes and acknowledgements). */
+export const FINISHED = 0.98;
+
+export const filters: { id: Filter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "reading", label: "Reading" },
+  { id: "unread", label: "Unread" },
+  { id: "finished", label: "Finished" },
+  { id: "missing", label: "Missing" },
+];
+
+export const sorts: { id: Sort; label: string }[] = [
+  { id: "recent", label: "Recently read" },
+  { id: "title", label: "Title" },
+  { id: "author", label: "Author" },
+  { id: "series", label: "Series" },
+  { id: "progress", label: "Progress" },
+  { id: "added", label: "Recently added" },
+];
+
+const fileName = (p: string) => (p.split(/[\\/]/).pop() ?? p).replace(/\.epub$/i, "");
+
+export const displayTitle = (b: Pick<ShelfBook, "title" | "path">) => b.title?.trim() || fileName(b.path);
+
+const fold = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** Leading articles do not count when sorting by title. */
+const titleKey = (b: ShelfBook) => fold(displayTitle(b)).replace(/^(the|a|an)\s+/, "");
+
+/** "Ursula K. Le Guin, X" sorts under the first author's surname. */
+const authorKey = (b: ShelfBook) => {
+  const first = (b.author ?? "").split(/,| & | and /)[0].trim();
+  if (!first) return "￿";
+  const parts = first.split(/\s+/);
+  return fold(parts.length > 1 ? `${parts.at(-1)} ${parts.slice(0, -1).join(" ")}` : first);
+};
+
+export const matchesFilter = (b: ShelfBook, f: Filter): boolean => {
+  switch (f) {
+    case "all":
+      return true;
+    case "reading":
+      return b.exists && b.openedAt > 0 && b.fraction < FINISHED;
+    case "unread":
+      return b.exists && b.openedAt === 0 && b.fraction === 0;
+    case "finished":
+      return b.fraction >= FINISHED;
+    case "missing":
+      return !b.exists;
+  }
+};
+
+/** Every word of the query must appear in the title, author or series (accents ignored). */
+export const matchesQuery = (b: ShelfBook, query: string): boolean => {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = fold(`${displayTitle(b)} ${b.author ?? ""} ${b.series ?? ""}`);
+  return words.every((w) => hay.includes(w));
+};
+
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+const comparators: Record<Sort, (a: ShelfBook, b: ShelfBook) => number> = {
+  recent: (a, b) => b.openedAt - a.openedAt || b.addedAt - a.addedAt || compare(titleKey(a), titleKey(b)),
+  title: (a, b) => compare(titleKey(a), titleKey(b)),
+  author: (a, b) => compare(authorKey(a), authorKey(b)) || compare(titleKey(a), titleKey(b)),
+  series: (a, b) =>
+    compare(a.series ? fold(a.series) : "￿", b.series ? fold(b.series) : "￿") ||
+    (a.seriesIndex ?? Infinity) - (b.seriesIndex ?? Infinity) ||
+    compare(titleKey(a), titleKey(b)),
+  progress: (a, b) => b.fraction - a.fraction || b.openedAt - a.openedAt,
+  added: (a, b) => b.addedAt - a.addedAt || compare(titleKey(a), titleKey(b)),
+};
+
+/** Filters combine: status filter AND search query, then sort. */
+export const shelve = <T extends ShelfBook>(books: T[], opts: { filter: Filter; query: string; sort: Sort }): T[] =>
+  books.filter((b) => matchesFilter(b, opts.filter) && matchesQuery(b, opts.query)).sort(comparators[opts.sort]);
+
+/** Counts per filter, for the chips. */
+export const filterCounts = (books: ShelfBook[]): Record<Filter, number> =>
+  Object.fromEntries(filters.map((f) => [f.id, books.filter((b) => matchesFilter(b, f.id)).length])) as Record<
+    Filter,
+    number
+  >;
+
+/** The visible window of a virtualised grid: which rows to render for a scroll position. */
+export const visibleRows = (opts: {
+  count: number;
+  columns: number;
+  rowHeight: number;
+  scrollTop: number;
+  viewport: number;
+  overscan?: number;
+}) => {
+  const { count, columns, rowHeight, scrollTop, viewport, overscan = 2 } = opts;
+  const rows = Math.ceil(count / Math.max(1, columns));
+  const first = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
+  const last = Math.min(rows - 1, Math.ceil((scrollTop + viewport) / rowHeight) + overscan);
+  return { rows, first, last: Math.max(first - 1, last), height: rows * rowHeight };
+};

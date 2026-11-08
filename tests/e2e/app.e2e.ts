@@ -246,6 +246,48 @@ test("effects can be turned off, persist, and never touch the reading page (#28,
   });
 });
 
+test("library: add a folder, browse shelves, search, and open a book (#32–#36)", async () => {
+  const cards = `document.querySelectorAll('[data-testid="book-card"]')`;
+  await withApp("library", async (app) => {
+    await app.waitFor(`return !!window.__chibaTest`);
+    await app.execAsync(
+      `window.__chibaTest.addFolder(arguments[0]).then(() => done(true), (e) => done(String(e)))`,
+      join(root, "tests/fixtures/generated"),
+    );
+    await app.waitFor(
+      `return document.querySelector('[data-testid="scan-status"]')?.textContent.includes("Indexed")`,
+      60_000,
+    );
+    // Every readable fixture is on the shelves; the truncated one never joins the library.
+    const titles = await app.waitFor<string[]>(
+      `const t = [...${cards}].map((c) => c.textContent); return t.length >= 10 && t`,
+    );
+    assert.ok(titles.some((t) => t.includes("The Quiet Archive")));
+    assert.ok(!titles.some((t) => t.toLowerCase().includes("malformed")), "unreadable file left out");
+    // The cover thumbnail loads through the book:// protocol (CSP img-src, /cover/<key> route).
+    await app.waitFor(
+      `const img = [...${cards}].find((c) => c.textContent.includes("The Quiet Archive"))?.querySelector("img");
+       return !!img && img.complete && img.naturalWidth > 0`,
+    );
+    // Search narrows the shelves.
+    await app.exec(
+      `const s = document.querySelector('[data-testid="library-search"]'); s.value = "mirror"; s.dispatchEvent(new Event("input", { bubbles: true }))`,
+    );
+    const found = await app.waitFor<string[]>(
+      `const t = [...${cards}].map((c) => c.textContent); return t.length === 1 && t`,
+    );
+    assert.ok(found[0].includes("Mirror Stacks"));
+    // Opening from the shelf.
+    await app.exec(`${cards}[0].click()`);
+    assert.equal(await app.waitFor<string>(title), "Mirror Stacks");
+  });
+  // Folders persist, and a relaunch rescans without losing the shelves.
+  await withApp("library-2", async (app) => {
+    await app.waitFor(`return !!window.__chibaTest`);
+    await app.waitFor(`return ${cards}.length >= 10`);
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");

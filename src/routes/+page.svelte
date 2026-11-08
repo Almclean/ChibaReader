@@ -15,11 +15,19 @@
   import {
     initialBookPath,
     pickBookPath,
-    recentBooks,
+    addLibraryFolder,
+    libraryBooks,
+    libraryFolders,
+    onScanProgress,
+    pickFolder,
     registerBook,
+    removeLibraryFolder,
+    rescanLibrary,
+    type LibraryBook,
+    type LibraryFolder,
+    type ScanProgress,
     bookOpened,
     saveProgress,
-    type RecentBook,
   } from "$lib/books";
   import { fontById, fontFaceCss } from "$lib/fonts";
   import {
@@ -44,7 +52,7 @@
   } from "$lib/effects";
   import Icon from "$lib/components/Icon.svelte";
   import ProgressRail from "$lib/components/ProgressRail.svelte";
-  import RecentBooks from "$lib/components/RecentBooks.svelte";
+  import Library from "$lib/components/Library.svelte";
   import ThemePanel from "$lib/components/ThemePanel.svelte";
   import TocDrawer from "$lib/components/TocDrawer.svelte";
   import TypographyPanel from "$lib/components/TypographyPanel.svelte";
@@ -59,7 +67,9 @@
   let error = $state<string | null>(null);
   let loading = $state(false);
   let dragging = $state(false);
-  let recent = $state<RecentBook[]>([]);
+  let library = $state<LibraryBook[]>([]);
+  let folders = $state<LibraryFolder[]>([]);
+  let scan = $state<ScanProgress | null>(null);
   let panel = $state<"none" | "typography" | "theme">("none");
   let tocOpen = $state(false);
   let themeChoice = $state<ThemeChoice>({ ...defaultChoice });
@@ -100,7 +110,7 @@
   );
 
   async function refreshRecent() {
-    recent = await recentBooks().catch(() => []);
+    [library, folders] = await Promise.all([libraryBooks().catch(() => []), libraryFolders().catch(() => [])]);
   }
 
   async function openPath(path: string) {
@@ -125,7 +135,7 @@
       retrieving = true;
       markers = reader.tocMarkers();
       // Awaited so the first saved position always has a library row to land in.
-      await bookOpened(book.key, path, info.title, info.authors.join(", ")).catch(() => {});
+      await bookOpened(book.key, path, info.title, info.authors.join(" & ")).catch(() => {});
     } catch (e) {
       closeBook();
       error = friendly(e);
@@ -143,6 +153,31 @@
     location = null;
     markers = [];
     tocOpen = false;
+  }
+
+  async function addFolder() {
+    const path = await pickFolder();
+    if (!path) return;
+    try {
+      folders = [...folders.filter((f) => f.path !== path), await addLibraryFolder(path)];
+    } catch (e) {
+      error = friendly(e);
+    }
+  }
+
+  async function removeFolder(id: number) {
+    await removeLibraryFolder(id).catch(() => {});
+    await refreshRecent();
+  }
+
+  // Scan progress: refresh the shelves as books arrive (at most twice a second) and at the end.
+  let lastLibraryRefresh = 0;
+  function onScan(p: ScanProgress) {
+    scan = p;
+    if (p.finished || performance.now() - lastLibraryRefresh > 500) {
+      lastLibraryRefresh = performance.now();
+      refreshRecent();
+    }
   }
 
   async function backToLibrary() {
@@ -268,6 +303,7 @@
     });
     // macOS: the OS asks a running app to open a double-clicked .epub (see lib.rs).
     const unlistenOpen = listen<string>("open-file", (event) => openPath(event.payload));
+    const unlistenScan = onScanProgress(onScan);
     const ro = new ResizeObserver(([entry]) => (stageWidth = entry.contentRect.width));
     ro.observe(container);
 
@@ -316,6 +352,10 @@
             softHyphens: !!reader?.contents()[0]?.doc.body.textContent?.includes("­"),
           }),
           setTheme: (choice: ThemeChoice) => pickTheme(choice),
+          // The folder dialog can't be driven by WebDriver; same command the dialog path uses.
+          addFolder: async (path: string) => {
+            folders = [...folders, await addLibraryFolder(path)];
+          },
           goToFraction: (f: number) => reader?.goToFraction(f),
           bookColors: () => {
             const doc = reader?.contents()[0]?.doc;
@@ -333,6 +373,7 @@
     return () => {
       unlisten.then((fn) => fn());
       unlistenOpen.then((fn) => fn());
+      unlistenScan.then((fn) => fn());
       ro.disconnect();
       reduced.removeEventListener("change", onReduced);
       closeBook();
@@ -407,11 +448,16 @@
           {#if loading}
             <p class="hint">Retrieving from the archive…</p>
           {:else}
-            <p class="kicker">NO BOOK OPEN</p>
-            <p class="hint">Drop an EPUB here, or</p>
-            <button class="open big glow-hover" onclick={chooseFile}><Icon name="folder" />Open EPUB…</button>
-            <p class="keys">Ctrl + O</p>
-            {#if recent.length}<RecentBooks books={recent} onopen={openPath} />{/if}
+            <Library
+              books={library}
+              {folders}
+              {scan}
+              onopen={openPath}
+              onopenfile={chooseFile}
+              onaddfolder={addFolder}
+              onremovefolder={removeFolder}
+              onrescan={() => rescanLibrary()}
+            />
           {/if}
         </div>
       {/if}
@@ -590,11 +636,6 @@
     cursor: pointer;
     white-space: nowrap;
   }
-  .open.big {
-    height: 44px;
-    padding: 0 20px;
-    font-size: 15px;
-  }
   .body {
     display: flex;
     min-height: 0;
@@ -705,25 +746,8 @@
     overflow-y: auto;
     background: var(--bg);
   }
-  .kicker {
-    margin: 0;
-    font:
-      500 11px "JetBrains Mono Variable",
-      ui-monospace,
-      monospace;
-    letter-spacing: 0.3em;
-    color: var(--accent);
-  }
   .hint {
     margin: 0;
-    color: var(--muted);
-  }
-  .keys {
-    margin: 4px 0 0;
-    font:
-      11px "JetBrains Mono Variable",
-      ui-monospace,
-      monospace;
     color: var(--muted);
   }
   .popover {

@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 pub struct Store(Mutex<Connection>);
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -24,13 +24,13 @@ impl Store {
     }
 
     #[cfg(test)]
-    fn in_memory() -> Self {
+    pub(crate) fn in_memory() -> Self {
         let conn = Connection::open_in_memory().unwrap();
         migrate(&conn).unwrap();
         Self(Mutex::new(conn))
     }
 
-    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.0.lock().unwrap()
     }
 }
@@ -53,10 +53,33 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
     }
+    if version < 2 {
+        // Library (#32): indexed metadata on the same rows that hold reading progress, so a
+        // book found by a folder scan and a book opened from a file are one record. Books that
+        // were indexed but never opened have opened_at = 0.
+        conn.execute_batch(
+            "ALTER TABLE books ADD COLUMN series TEXT;
+             ALTER TABLE books ADD COLUMN series_index REAL;
+             ALTER TABLE books ADD COLUMN language TEXT;
+             ALTER TABLE books ADD COLUMN publisher TEXT;
+             ALTER TABLE books ADD COLUMN description TEXT;
+             ALTER TABLE books ADD COLUMN has_cover INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE books ADD COLUMN size INTEGER;
+             ALTER TABLE books ADD COLUMN mtime INTEGER;
+             ALTER TABLE books ADD COLUMN folder_id INTEGER;
+             ALTER TABLE books ADD COLUMN indexed_at INTEGER;
+             CREATE INDEX books_path ON books(path);
+             CREATE TABLE folders (
+                id INTEGER PRIMARY KEY,
+                path TEXT NOT NULL UNIQUE,
+                added_at INTEGER NOT NULL
+             );",
+        )?;
+    }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -168,7 +191,7 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT key, path, title, author, fraction, opened_at FROM books
-             ORDER BY opened_at DESC LIMIT ?1",
+             WHERE opened_at > 0 ORDER BY opened_at DESC LIMIT ?1",
         )?;
         stmt.query_map([limit], |r| {
             let path: String = r.get(1)?;
