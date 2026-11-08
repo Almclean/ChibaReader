@@ -9,6 +9,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # No debug info in CI builds: much less to compile, link and cache (tests inherit it).
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
   lint:
     name: Lint & type-check
@@ -38,6 +42,11 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
+      # Browser downloads took over 4 minutes on Windows; cached per Playwright version.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:engines
       # Visual baselines (#11): compared where this OS has baselines, skipped (with how to
@@ -77,9 +86,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      # One Rust cache per OS, shared with the E2E job and saved only from main: per-job and
+      # per-branch caches (several GB each) evicted one another, so builds kept starting cold.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: app
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - run: npm run build
       - run: npm run lint:rust
@@ -116,6 +129,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: app
+          save-if: false
       - run: cargo install tauri-driver --locked
       - run: npm ci
       - run: npm run test:e2e:build
@@ -133,6 +148,11 @@ jobs:
         run: npm run test:e2e
       - name: E2E (Linux, WebKitGTK)
         if: runner.os == 'Linux'
+        # Under xvfb there is no accessibility bus, and GTK waits out a 25 s D-Bus timeout looking
+        # for one on every launch (sessions took ~28 s). Accessibility isn't under test here.
+        env:
+          NO_AT_BRIDGE: 1
+          GTK_A11Y: none
         run: xvfb-run --auto-servernum npm run test:e2e
       # Always, so the tauri-driver log arrives even when a step times out.
       - uses: actions/upload-artifact@v4
