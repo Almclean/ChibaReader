@@ -66,6 +66,16 @@
   import Icon from "$lib/components/Icon.svelte";
   import ProgressRail from "$lib/components/ProgressRail.svelte";
   import Library from "$lib/components/Library.svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import {
+    addSample,
+    initialSpeed,
+    parseSpeed,
+    personalMinutes,
+    trusted,
+    wordsPerMinute,
+    type Speed,
+  } from "$lib/reading-speed";
   import ThemePanel from "$lib/components/ThemePanel.svelte";
   import TocDrawer from "$lib/components/TocDrawer.svelte";
   import TypographyPanel from "$lib/components/TypographyPanel.svelte";
@@ -74,6 +84,7 @@
   import SelectionToolbar from "$lib/components/SelectionToolbar.svelte";
   import AnnotationsPanel from "$lib/components/AnnotationsPanel.svelte";
   import QuoteCard from "$lib/components/QuoteCard.svelte";
+  import LookupPopover from "$lib/components/LookupPopover.svelte";
   import { fileSafe, toMarkdown, toReadwiseCsv, type Annotation } from "$lib/annotations";
   import type { CardContent } from "$lib/quote-card";
   import { annotationDelete, annotationSave, annotationsList, saveExport } from "$lib/books";
@@ -114,6 +125,8 @@
   let selection = $state<(Selection & { annotation?: Annotation }) | null>(null);
   let notesOpen = $state(false);
   let card = $state<CardContent | null>(null);
+  /** A word being looked up (#45), with where to show it. */
+  let lookup = $state<{ term: string; rect: Selection["rect"] } | null>(null);
   const bookmarks = $derived(annotations.filter((a) => a.kind === "bookmark"));
   const bookmarkHere = $derived(
     location && reader ? (reader.bookmarksOnPage(bookmarks.map((b) => b.cfi))[0] ?? null) : null,
@@ -318,6 +331,7 @@
     selection = null;
     notesOpen = false;
     card = null;
+    lookup = null;
     image = null;
     if (panel === "search") panel = "none";
   }
@@ -368,7 +382,29 @@
 
   // Save the reading position shortly after it settles (#16).
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  // Reading speed (#43): each forward page turn is a sample of the page just read.
+  let speed = $state<Speed>(initialSpeed);
+  let pageOpenedAt = performance.now();
+  let speedSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  function sampleSpeed(prev: ReaderLocation | null, next: ReaderLocation) {
+    const now = performance.now();
+    const forward = prev && next.fraction > prev.fraction && (next.page?.current ?? 0) - (prev.page?.current ?? 0) <= 1;
+    if (forward && prev?.pageChars) {
+      const updated = addSample(speed, prev.pageChars, (now - pageOpenedAt) / 1000);
+      if (updated !== speed) {
+        speed = updated;
+        clearTimeout(speedSaveTimer);
+        speedSaveTimer = setTimeout(
+          () => invoke("set_pref", { key: "readingSpeed", value: JSON.stringify(speed) }).catch(() => {}),
+          2000,
+        );
+      }
+    }
+    pageOpenedAt = now;
+  }
+
   function onRelocate(loc: ReaderLocation) {
+    sampleSpeed(location, loc);
     location = loc;
     const key = bookKey;
     clearTimeout(saveTimer);
@@ -443,7 +479,8 @@
       return;
     }
     if (event.key === "Escape") {
-      if (selection) endSelection();
+      if (lookup) lookup = null;
+      else if (selection) endSelection();
       else if (footnote) footnote = null;
       else if (panel !== "none") panel = "none";
       else tocOpen = false;
@@ -515,6 +552,15 @@
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     const onReduced = () => applyEffects(effects);
     reduced.addEventListener("change", onReduced);
+
+    // Reading speed (#43): saved figure, and time away from the window never counts as reading.
+    invoke<string | null>("get_pref", { key: "readingSpeed" })
+      .then((s) => (speed = parseSpeed(s)))
+      .catch(() => {});
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") pageOpenedAt = performance.now();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
 
     loadPrefs()
       .then((prefs) => {
@@ -609,6 +655,7 @@
       unlistenText.then((fn) => fn());
       ro.disconnect();
       reduced.removeEventListener("change", onReduced);
+      document.removeEventListener("visibilitychange", onVisibility);
       closeBook();
     };
   });
@@ -805,7 +852,10 @@
         {markers}
         chapter={location?.tocLabel}
         page={location?.page}
-        minutesLeft={location?.minutesLeft?.section}
+        minutesLeft={location?.minutesLeft ? personalMinutes(location.minutesLeft.section, speed) : undefined}
+        speedNote={trusted(speed)
+          ? `In this chapter, at your reading speed (about ${wordsPerMinute(speed)} words a minute). Book: ${personalMinutes(location?.minutesLeft?.book ?? 0, speed)} min.`
+          : "In this chapter, at an average reading speed. ChibaReader learns yours as you read."}
         onseek={(f) => reader?.goToFraction(f)}
       />
     {:else}
@@ -827,12 +877,21 @@
     onnote={addNote}
     oncopy={() => navigator.clipboard.writeText(selection?.text ?? "").catch(() => {})}
     oncard={openCard}
+    onlookup={selection.annotation
+      ? undefined
+      : () => {
+          if (selection) lookup = { term: selection.text, rect: selection.rect };
+          endSelection();
+        }}
     ondelete={selection.annotation ? () => removeAnnotation(selection!.annotation!.id) : undefined}
     onclose={endSelection}
   />
 {/if}
 {#if card}
   <QuoteCard content={card} chrome={theme.chrome} page={theme.page} onclose={() => (card = null)} />
+{/if}
+{#if lookup}
+  <LookupPopover term={lookup.term} language={info?.language} rect={lookup.rect} onclose={() => (lookup = null)} />
 {/if}
 
 <style>
