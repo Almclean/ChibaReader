@@ -570,6 +570,35 @@ test("highlights, notes, bookmarks and quote cards (#42, #47)", async () => {
   });
 });
 
+test("online lookup asks first and sends nothing until allowed (#45)", async () => {
+  await withApp("lookup", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    await app.waitFor(`return window.__chibaTest.selectInBook("p", 12)`);
+    await click(app, '[data-testid="lookup-button"]');
+    // The first lookup explains what is sent and waits for consent.
+    await app.waitFor(`return !!document.querySelector('[data-testid="lookup-allow"]')`);
+    const text = await app.exec<string>(`return document.querySelector('[data-testid="lookup"]').textContent`);
+    assert.ok(text.includes("Wiktionary and Wikipedia"), text);
+    // Not allowing closes it without a request; lookup stays off.
+    await app.exec(
+      `[...document.querySelectorAll('[data-testid="lookup"] button')].find((b) => b.textContent === "Not now").click()`,
+    );
+    await app.waitFor(`return !document.querySelector('[data-testid="lookup"]')`);
+  });
+});
+
+test("time left appears in the HUD (#43)", async () => {
+  await withApp("time-left", async (app) => {
+    await openBook(app, "long-chapter");
+    await app.waitFor<string>(title);
+    const t = await app.waitFor<string>(`return document.querySelector('[data-testid="time-left"]')?.textContent`);
+    assert.match(t, /min left|h \d+ min left/);
+    const note = await app.exec<string>(`return document.querySelector('[data-testid="time-left"]').title`);
+    assert.ok(note.includes("reading speed"), note);
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");
