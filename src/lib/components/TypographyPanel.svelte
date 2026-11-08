@@ -25,10 +25,11 @@
   } = $props();
 
   const step = (v: number, d: number, min: number, max: number) => Math.min(max, Math.max(min, +(v + d).toFixed(2)));
-  const toggles: { key: "justify" | "hyphenate" | "publisherStyles" | "spread"; label: string }[] = [
+  const toggles: { key: "justify" | "hyphenate" | "publisherStyles" | "spread" | "scrolled"; label: string }[] = [
     { key: "justify", label: "Justify text" },
     { key: "hyphenate", label: "Hyphenation" },
     { key: "publisherStyles", label: "Use publisher styles" },
+    { key: "scrolled", label: "Continuous scroll" },
     { key: "spread", label: "Two-page spread" },
   ];
 </script>
@@ -106,7 +107,13 @@
 
   <div class="toggles">
     {#each toggles as t (t.key)}
-      <button class="toggle" aria-pressed={settings[t.key]} onclick={() => onchange({ [t.key]: !settings[t.key] })}>
+      <button
+        class="toggle"
+        aria-pressed={settings[t.key]}
+        disabled={t.key === "spread" && settings.scrolled}
+        data-testid="toggle-{t.key}"
+        onclick={() => onchange({ [t.key]: !settings[t.key] })}
+      >
         {t.label}<span class="switch" aria-hidden="true"><span></span></span>
       </button>
     {/each}
