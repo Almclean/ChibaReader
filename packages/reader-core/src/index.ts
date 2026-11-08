@@ -52,6 +52,11 @@ export interface ReaderLocation {
   sectionIndex: number;
   sectionCount: number;
   tocLabel?: string;
+  /** Screen within the current section (a spread counts as one), 1-based. Paginated only. */
+  page?: { current: number; total: number };
+  /** Rough minutes left in the section and the book at an average reading speed. A personal
+   *  reading speed replaces this in #43. */
+  minutesLeft?: { section: number; book: number };
 }
 
 export interface BookInfo {
@@ -269,6 +274,15 @@ export class Reader extends EventTarget {
     this.view.renderer?.setStyles(this.#extraCss + buildBookCss(this.#typography));
   }
 
+  /** foliate's paginator keeps a blank page before and after the text, so text pages are
+   *  1..pages-2. */
+  #sectionPage(): ReaderLocation["page"] {
+    const r = this.view.renderer as unknown as { page?: number; pages?: number; scrolled?: boolean } | undefined;
+    if (!r || r.scrolled || !r.pages || r.page === undefined) return undefined;
+    const total = Math.max(1, r.pages - 2);
+    return { current: Math.min(total, Math.max(1, r.page)), total };
+  }
+
   #onRelocate(d: FoliateRelocateDetail): void {
     this.#location = {
       cfi: d.cfi,
@@ -276,6 +290,8 @@ export class Reader extends EventTarget {
       sectionIndex: d.section?.current ?? 0,
       sectionCount: d.section?.total ?? this.#info?.sectionCount ?? 0,
       tocLabel: d.tocItem?.label?.trim(),
+      page: this.#sectionPage(),
+      minutesLeft: d.time ? { section: Math.ceil(d.time.section), book: Math.ceil(d.time.total) } : undefined,
     };
     this.dispatchEvent(new CustomEvent("relocate", { detail: this.#location }));
   }

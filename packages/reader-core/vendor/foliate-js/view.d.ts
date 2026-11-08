@@ -30,6 +30,8 @@ export interface FoliateRelocateDetail {
   fraction: number;
   section?: { current: number; total: number };
   location?: { current: number; next: number; total: number };
+  /** Estimated minutes left, at foliate's default 1600 characters per minute. */
+  time?: { section: number; total: number };
   tocItem?: { label?: string; href?: string };
   cfi: string;
   range: Range;

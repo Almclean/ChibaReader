@@ -26,12 +26,13 @@
     applyTheme,
     defaultSettings,
     loadPrefs,
+    saveCustomPages,
     saveSettings,
     saveTheme,
     settingsForBook,
-    themeById,
     type ReadingSettings,
   } from "$lib/settings";
+  import { defaultChoice, resolveTheme, type PagePalette, type ThemeChoice } from "$lib/theme/palettes";
   import Icon from "$lib/components/Icon.svelte";
   import ProgressRail from "$lib/components/ProgressRail.svelte";
   import RecentBooks from "$lib/components/RecentBooks.svelte";
@@ -52,12 +53,13 @@
   let recent = $state<RecentBook[]>([]);
   let panel = $state<"none" | "typography" | "theme">("none");
   let tocOpen = $state(false);
-  let themeId = $state("archivist");
+  let themeChoice = $state<ThemeChoice>({ ...defaultChoice });
+  let customPages = $state<PagePalette[]>([]);
   let defaults = $state<ReadingSettings>({ ...defaultSettings });
   let settings = $state<ReadingSettings>({ ...defaultSettings });
   let stageWidth = $state(0);
 
-  const theme = $derived(themeById(themeId));
+  const theme = $derived(resolveTheme(themeChoice, customPages));
   const typography = (s: ReadingSettings): Partial<Typography> => ({
     fontFamily: fontById(s.fontId).stack,
     fontSize: s.fontSize,
@@ -66,8 +68,10 @@
     justify: s.justify,
     hyphenate: s.hyphenate,
     overridePublisher: !s.publisherStyles,
-    ink: theme.ink,
-    page: theme.page,
+    ink: theme.page.ink,
+    page: theme.page.page,
+    selection: theme.page.selection,
+    link: theme.page.ink,
   });
   // Two columns appear when the stage is wider than one column; show the lit spine then.
   const twoColumns = $derived(
@@ -160,11 +164,23 @@
     saveSettings(settings, bookKey).catch(() => {});
   }
 
-  function pickTheme(id: string) {
-    themeId = id;
-    applyTheme(themeById(id));
+  function pickTheme(choice: ThemeChoice) {
+    themeChoice = choice;
+    applyTheme(theme.chrome, theme.page);
     reader?.setTypography(typography(settings));
-    saveTheme(id).catch(() => {});
+    saveTheme(choice).catch(() => {});
+  }
+
+  function saveCustomPage(palette: PagePalette) {
+    customPages = [...customPages.filter((p) => p.id !== palette.id), palette];
+    saveCustomPages(customPages).catch(() => {});
+    pickTheme({ ...themeChoice, page: palette.id });
+  }
+
+  function deleteCustomPage(id: string) {
+    customPages = customPages.filter((p) => p.id !== id);
+    saveCustomPages(customPages).catch(() => {});
+    if (themeChoice.page === id) pickTheme({ ...themeChoice, page: themeChoice.chrome });
   }
 
   function goToHref(href: string) {
@@ -233,13 +249,14 @@
 
     loadPrefs()
       .then((prefs) => {
-        themeId = prefs.themeId;
+        themeChoice = prefs.theme;
+        customPages = prefs.customPages;
         defaults = prefs.settings;
         settings = { ...prefs.settings };
       })
       .catch(() => {})
       .finally(() => {
-        applyTheme(themeById(themeId));
+        applyTheme(theme.chrome, theme.page);
         refreshRecent();
         initialBookPath().then((path) => {
           if (path) openPath(path);
@@ -262,6 +279,14 @@
             mode: reader?.info?.hyphenation ?? null,
             softHyphens: !!reader?.contents()[0]?.doc.body.textContent?.includes("­"),
           }),
+          setTheme: (choice: ThemeChoice) => pickTheme(choice),
+          goToFraction: (f: number) => reader?.goToFraction(f),
+          bookColors: () => {
+            const doc = reader?.contents()[0]?.doc;
+            if (!doc) return null;
+            const html = getComputedStyle(doc.documentElement);
+            return { background: html.backgroundColor, ink: html.color };
+          },
           bookParagraphFont: () => {
             const p = reader?.contents()[0]?.doc.querySelector("p");
             return p ? getComputedStyle(p).fontFamily : null;
@@ -309,7 +334,7 @@
         class="tool"
         aria-pressed={panel === "theme"}
         onclick={() => (panel = panel === "theme" ? "none" : "theme")}
-        data-testid="theme-button"><Icon name="theme" size={18} />{theme.name}</button
+        data-testid="theme-button"><Icon name="theme" size={18} />{theme.chrome.name}</button
       >
       <button class="open" onclick={chooseFile} data-testid="open-button"
         ><Icon name="folder" size={18} />Open EPUB…</button
@@ -359,7 +384,14 @@
           {#if panel === "typography"}
             <TypographyPanel {settings} onchange={changeSettings} onclose={() => (panel = "none")} />
           {:else}
-            <ThemePanel {themeId} onpick={pickTheme} onclose={() => (panel = "none")} />
+            <ThemePanel
+              choice={themeChoice}
+              {customPages}
+              onpick={pickTheme}
+              onsave={saveCustomPage}
+              ondelete={deleteCustomPage}
+              onclose={() => (panel = "none")}
+            />
           {/if}
         </div>
       {/if}
@@ -381,6 +413,8 @@
         fraction={location?.fraction ?? 0}
         {markers}
         chapter={location?.tocLabel}
+        page={location?.page}
+        minutesLeft={location?.minutesLeft?.section}
         onseek={(f) => reader?.goToFraction(f)}
       />
     {:else}
