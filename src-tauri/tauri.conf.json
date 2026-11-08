@@ -65,7 +65,7 @@
     },
     "iOS": {
       "developmentTeam": "4A9SDGY88J",
-      "bundleVersion": "1"
+      "bundleVersion": "2"
     },
     "resources": ["resources/dictionary-en.tsv.gz"]
   },
