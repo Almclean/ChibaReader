@@ -3,6 +3,7 @@ mod calibre;
 mod edits;
 mod library;
 mod openlibrary;
+mod search;
 mod shelves;
 mod store;
 mod watch;
@@ -29,8 +30,14 @@ pub fn run() {
             let covers = dir.join("covers");
             std::fs::create_dir_all(&covers)?;
             app.manage(library::CoverDir(covers));
+            app.manage(
+                search::Search::open(&dir.join("search-index"))
+                    .map_err(|e| format!("search index: {e}"))?,
+            );
             // Pick up books added or removed while the app was closed, then watch (#33).
             library::start(app.handle());
+            // Index the text of anything new or changed (#38).
+            search::kick(app.handle());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol(books::SCHEME, books::handle_protocol)
@@ -54,6 +61,9 @@ pub fn run() {
             edits::read_image_file,
             openlibrary::openlibrary_search,
             openlibrary::openlibrary_use_cover,
+            search::fulltext_search,
+            search::fulltext_status,
+            search::fulltext_pause,
             shelves::shelves_list,
             shelves::shelf_create,
             shelves::shelf_rename,

@@ -419,6 +419,25 @@ test("books stream from disk through range requests (#76)", async () => {
   });
 });
 
+test("full-text search finds a book by its contents and opens it at the match (#38)", async () => {
+  await withApp("fulltext", async (app) => {
+    await app.waitFor(`return !!window.__chibaTest`);
+    // Text indexing runs in the background after the startup scan.
+    const hits = `document.querySelector('[data-testid="text-hits"]')`;
+    await app.waitFor(
+      `const s = document.querySelector('[data-testid="library-search"]');
+       if (!${hits}) { s.value = "classed span"; s.dispatchEvent(new Event("input", { bubbles: true })); }
+       return !!${hits} && ${hits}.textContent.includes("House Typefaces")`,
+      90_000,
+    );
+    assert.ok(await app.exec<boolean>(`return !!${hits}.querySelector("mark")`), "query words are highlighted");
+    await app.exec(
+      `[...${hits}.querySelectorAll("button")].find((b) => b.textContent.includes("House Typefaces")).click()`,
+    );
+    assert.equal(await app.waitFor<string>(title), "House Typefaces");
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");
