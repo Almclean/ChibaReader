@@ -481,6 +481,7 @@
               onshelfrename={renameShelf}
               onshelfdelete={deleteShelf}
               onshelfset={setOnShelf}
+              onedited={refreshRecent}
               onopen={openPath}
               onopenfile={chooseFile}
               onaddfolder={addFolder}

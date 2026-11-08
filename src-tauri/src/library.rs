@@ -383,6 +383,8 @@ pub struct LibraryBook {
     pub added_at: i64,
     pub size: Option<i64>,
     pub exists: bool,
+    /// The user edited this book's details (#39).
+    pub edited: bool,
 }
 
 /// What a scan found for one file.
@@ -524,11 +526,11 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT key, path, title, author, series, series_index, language, has_cover, fraction,
-                opened_at, added_at, size, tags FROM books",
+                opened_at, added_at, size, tags, overrides FROM books",
         )?;
         stmt.query_map([], |r| {
             let path: String = r.get(1)?;
-            Ok(LibraryBook {
+            let mut book = LibraryBook {
                 key: r.get(0)?,
                 exists: Path::new(&path).is_file(),
                 path,
@@ -543,7 +545,12 @@ impl Store {
                 added_at: r.get(10)?,
                 size: r.get(11)?,
                 tags: r.get(12)?,
-            })
+                edited: false,
+            };
+            // The user's edits (#39) win over indexed metadata.
+            crate::edits::Overrides::parse(r.get::<_, Option<String>>(13)?.as_deref())
+                .apply(&mut book);
+            Ok(book)
         })?
         .collect()
     }
@@ -802,7 +809,7 @@ pub fn cover_bytes(dir: &Path, key: &str) -> Option<Vec<u8>> {
     if key.is_empty() || key.len() > 128 || !key.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
-    std::fs::read(dir.join(format!("{key}.jpg"))).ok()
+    std::fs::read(crate::edits::cover_path(dir, key)).ok()
 }
 
 #[cfg(test)]

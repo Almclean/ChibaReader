@@ -371,6 +371,39 @@ test("shelves: a collection holds chosen books, a smart shelf follows its rule (
   });
 });
 
+test("editing a book's details persists, survives rescans and can be reset (#39)", async () => {
+  const cards = `[...document.querySelectorAll('[data-testid="book-card"]')]`;
+  const titlesOnShelf = `return ${cards}.map((c) => c.textContent).join("|")`;
+  const setValue = (sel: string, value: string) =>
+    `const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("input", { bubbles: true }))`;
+  const openMenuOn = (title: string) =>
+    `${cards}.find((c) => c.textContent.includes(${JSON.stringify(title)})).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 300, clientY: 300 }))`;
+  await withApp("edit-1", async (app) => {
+    await app.waitFor(`return ${cards}.length >= 10`);
+    await app.exec(openMenuOn("Things That Do Not Fit"));
+    await click(app, '[data-testid="menu-edit"]');
+    await app.waitFor(`return !!document.querySelector('[data-testid="edit-book"]')`);
+    await app.exec(setValue('[data-testid="edit-title"]', "Things That Fit Now"));
+    await app.exec(setValue('[data-testid="edit-series"]', "Layout Trials"));
+    await click(app, '[data-testid="edit-save"]');
+    await app.waitFor(
+      `const t = (() => { ${titlesOnShelf} })(); return t.includes("Things That Fit Now") && t.includes("Layout Trials") && t`,
+    );
+  });
+  await withApp("edit-2", async (app) => {
+    // The startup rescan rewrites indexed metadata; the edit still wins.
+    await app.waitFor(`const t = (() => { ${titlesOnShelf} })(); return t.includes("Things That Fit Now") && t`);
+    await app.exec(openMenuOn("Things That Fit Now"));
+    await click(app, '[data-testid="menu-edit"]');
+    await app.exec(
+      `[...document.querySelectorAll('[data-testid="edit-book"] button')].find((b) => b.textContent.includes("Reset")).click()`,
+    );
+    await app.waitFor(
+      `const t = (() => { ${titlesOnShelf} })(); return t.includes("Things That Do Not Fit") && !t.includes("Layout Trials") && t`,
+    );
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");
