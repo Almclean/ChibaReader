@@ -10,7 +10,30 @@ export interface Comfort {
   /** 20-20-20 style reminder every N minutes of reading; 0 = off. */
   breakEvery: number;
   sessionTimer: boolean;
+  /** Warmth filter on the page, 0-100 (#50). */
+  warmth: number;
+  /** Switch themes by time of day (#50). */
+  schedule: Schedule;
 }
+
+export interface Schedule {
+  /** off, follow the system's light/dark setting, or switch at set times. */
+  mode: "off" | "system" | "times";
+  /** Preset ids for day and night. */
+  day: string;
+  night: string;
+  /** "HH:MM" local times. */
+  dayFrom: string;
+  nightFrom: string;
+}
+
+export const defaultSchedule: Schedule = {
+  mode: "off",
+  day: "vellum",
+  night: "archivist",
+  dayFrom: "07:00",
+  nightFrom: "20:00",
+};
 
 export const defaultComfort: Comfort = {
   hideChromeAfter: 3,
@@ -18,6 +41,8 @@ export const defaultComfort: Comfort = {
   ruler: false,
   breakEvery: 0,
   sessionTimer: false,
+  warmth: 0,
+  schedule: defaultSchedule,
 };
 
 export const hideOptions = [0, 2, 3, 5, 8];
@@ -35,6 +60,8 @@ export async function loadComfort(): Promise<Comfort> {
       ruler: saved.ruler === true,
       breakEvery: breakOptions.includes(saved.breakEvery) ? saved.breakEvery : 0,
       sessionTimer: saved.sessionTimer === true,
+      warmth: Number.isFinite(saved.warmth) ? Math.min(100, Math.max(0, saved.warmth)) : 0,
+      schedule: parseSchedule(saved.schedule),
     };
   } catch {
     return { ...defaultComfort };
@@ -62,3 +89,31 @@ export const breakDue = (s: Session | null, everyMinutes: number, now: number) =
   !!s && everyMinutes > 0 && now - s.lastBreak >= everyMinutes * 60_000;
 
 export const sessionMinutes = (s: Session | null, now: number) => (s ? Math.floor((now - s.startedAt) / 60_000) : 0);
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function parseSchedule(raw: unknown): Schedule {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const str = (v: unknown, fallback: string) => (typeof v === "string" && v ? v : fallback);
+  return {
+    mode: r.mode === "system" || r.mode === "times" ? r.mode : "off",
+    day: str(r.day, defaultSchedule.day),
+    night: str(r.night, defaultSchedule.night),
+    dayFrom: typeof r.dayFrom === "string" && TIME.test(r.dayFrom) ? r.dayFrom : defaultSchedule.dayFrom,
+    nightFrom: typeof r.nightFrom === "string" && TIME.test(r.nightFrom) ? r.nightFrom : defaultSchedule.nightFrom,
+  };
+}
+
+const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+/** Which scheduled theme applies now, or null when the schedule is off. */
+export function scheduledPeriod(s: Schedule, now: Date, systemDark: boolean): "day" | "night" | null {
+  if (s.mode === "off") return null;
+  if (s.mode === "system") return systemDark ? "night" : "day";
+  const t = now.getHours() * 60 + now.getMinutes();
+  const day = minutes(s.dayFrom);
+  const night = minutes(s.nightFrom);
+  // Day runs from dayFrom to nightFrom, wrapping past midnight if needed.
+  const isDay = day <= night ? t >= day && t < night : t >= day || t < night;
+  return isDay ? "day" : "night";
+}
