@@ -686,11 +686,12 @@ test("read aloud speaks the page and pauses and resumes from the player (#52)", 
     await app.waitFor<string>(title);
     // Earlier tests may have left this book mid-way; reading starts from the page on screen.
     await app.exec(`return window.__chibaTest.goToFraction(0).then(() => true)`);
+    // A silent engine: CI machines may have no voices, and tests shouldn't talk. It goes first
+    // because the button stays disabled until there is something to speak with.
+    await app.exec(`window.__chibaTest.silentSpeech()`);
     await app.waitFor(
       `return document.querySelector('[data-testid="read-aloud-button"]') && !document.querySelector('[data-testid="read-aloud-button"]').disabled`,
     );
-    // A silent engine: CI machines may have no voices, and tests shouldn't talk.
-    await app.exec(`window.__chibaTest.silentSpeech()`);
     await click(app, '[data-testid="read-aloud-button"]');
     await app.waitFor(`return window.__chibaTest.spoken().length >= 3`);
     assert.equal(await app.exec<string>(`return window.__chibaTest.readAloudState()`), "playing");

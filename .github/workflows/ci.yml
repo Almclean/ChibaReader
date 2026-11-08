@@ -120,7 +120,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf webkitgtk-webdriver xvfb
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf webkitgtk-webdriver xvfb dbus
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -148,12 +148,12 @@ jobs:
         run: npm run test:e2e
       - name: E2E (Linux, WebKitGTK)
         if: runner.os == 'Linux'
-        # Under xvfb there is no accessibility bus, and GTK waits out a 25 s D-Bus timeout looking
-        # for one on every launch (sessions took ~28 s). Accessibility isn't under test here.
+        # Each WebDriver session takes ~26 s here, which looks like a 25 s D-Bus timeout. Turning off
+        # the accessibility bridge alone didn't change it, so the tests also get their own bus.
         env:
           NO_AT_BRIDGE: 1
           GTK_A11Y: none
-        run: xvfb-run --auto-servernum npm run test:e2e
+        run: dbus-run-session -- xvfb-run --auto-servernum npm run test:e2e
       # Always, so the tauri-driver log arrives even when a step times out.
       - uses: actions/upload-artifact@v4
         if: always()
