@@ -9,8 +9,19 @@ layout change is tested in both engines those WebViews use: **Chromium** and **W
 - Product requirements: [docs/PRD.md](docs/PRD.md) · design notes: [docs/design/inspiration.md](docs/design/inspiration.md)
 - Roadmap: GitHub milestones and issues
 
-> Status: pre-MVP. The reader opens and paginates DRM-free EPUBs; the library, theming and the rest of the MVP are in
-> progress (milestone M1). The first release will be **v0.1.0** (#72).
+> Status: **v0.1.0 preview (MVP).** Open DRM-free EPUBs, resume where you left off, tune the typography, and pick from
+> four themes (Archivist, Neon Noir, Vellum, Paper). Downloads are on the Releases page. The library ("The Stacks"),
+> annotations, read-aloud and sync come in later milestones.
+
+## Features (v0.1.0)
+
+- Open with a dialog (Ctrl+O), drag and drop, or a `.epub` file association
+- Paginated reading with an optional two-page spread; keyboard, mouse wheel, touchpad and on-screen page turns
+- Reading position saved and restored, even when a file is moved or renamed; recent books on the start screen
+- Typography panel: bundled Literata, Source Serif 4 and Atkinson Hyperlegible; size, line height, line length in
+  characters, justification, hyphenation, publisher styles; remembered per book
+- Contents drawer and a progress rail with chapter ticks
+- Book scripts are always blocked by the content security policy
 
 ## Platforms
 

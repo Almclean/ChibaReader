@@ -2,9 +2,9 @@
 // and in the plain-browser harness used for Chromium/WebKit testing.
 import "../vendor/foliate-js/view.js";
 import type { FoliateRelocateDetail, FoliateTocItem, View } from "../vendor/foliate-js/view.js";
-import { buildBookCss, defaultTypography, type Typography } from "./styles";
+import { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
 
-export { buildBookCss, defaultTypography, type Typography } from "./styles";
+export { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
 
 export type BookSource = Blob | File | string;
 export type Flow = "paginated" | "scrolled";
@@ -59,6 +59,8 @@ export interface BookInfo {
 export type ReaderEvents = {
   relocate: CustomEvent<ReaderLocation>;
   load: CustomEvent<{ sectionIndex: number; doc: Document }>;
+  keydown: CustomEvent<KeyboardEvent>;
+  wheel: CustomEvent<WheelEvent>;
 };
 
 const toToc = (items: FoliateTocItem[] | null | undefined): TocItem[] =>
@@ -87,11 +89,22 @@ export class Reader extends EventTarget {
   #typography: Typography;
   #location: ReaderLocation | null = null;
   #info: BookInfo | null = null;
+  #extraCss: string;
 
-  constructor(container: HTMLElement, layout: Partial<LayoutOptions> = {}, typography: Partial<Typography> = {}) {
+  /**
+   * @param options.extraCss CSS added to every book document, e.g. `@font-face` rules for
+   *   fonts bundled with the app (absolute URLs: book documents are blob: URLs).
+   */
+  constructor(
+    container: HTMLElement,
+    layout: Partial<LayoutOptions> = {},
+    typography: Partial<Typography> = {},
+    options: { extraCss?: string } = {},
+  ) {
     super();
     this.#layout = { ...defaultLayout, ...layout };
     this.#typography = { ...defaultTypography, ...typography };
+    this.#extraCss = options.extraCss ?? "";
     this.view = document.createElement("foliate-view") as View;
     this.view.style.display = "block";
     this.view.style.width = "100%";
@@ -100,6 +113,12 @@ export class Reader extends EventTarget {
     this.view.addEventListener("relocate", (e) => this.#onRelocate((e as CustomEvent<FoliateRelocateDetail>).detail));
     this.view.addEventListener("load", (e) => {
       const { doc, index } = (e as CustomEvent<{ doc: Document; index: number }>).detail;
+      // Book documents are iframes: key and wheel events inside them never reach the app's
+      // window, so re-emit them from the reader.
+      doc.addEventListener("keydown", (k) => this.dispatchEvent(new CustomEvent("keydown", { detail: k })));
+      doc.addEventListener("wheel", (w) => this.dispatchEvent(new CustomEvent("wheel", { detail: w })), {
+        passive: true,
+      });
       this.dispatchEvent(new CustomEvent("load", { detail: { sectionIndex: index, doc } }));
     });
   }
@@ -178,7 +197,20 @@ export class Reader extends EventTarget {
 
   setTypography(typography: Partial<Typography>): void {
     this.#typography = { ...this.#typography, ...typography };
+    // Line length depends on font size and measure, so the column width may change too.
+    this.#applyLayout();
     this.#applyTypography();
+  }
+
+  /** Top-level contents entries with their position in the book (0..1), for progress ticks. */
+  tocMarkers(): { label: string; href: string; fraction: number }[] {
+    const fractions = this.view.getSectionFractions?.() ?? [];
+    return (this.#info?.toc ?? []).flatMap((item) => {
+      const index = this.view.book.resolveHref?.(item.href)?.index;
+      return index === undefined || fractions[index] === undefined
+        ? []
+        : [{ label: item.label, href: item.href, fraction: Math.min(1, fractions[index]) }];
+    });
   }
 
   /** Documents of the currently rendered section(s); used by tests and annotations. */
@@ -192,7 +224,7 @@ export class Reader extends EventTarget {
     const l = this.#layout;
     r.setAttribute("flow", l.flow);
     r.setAttribute("max-column-count", String(l.maxColumnCount));
-    r.setAttribute("max-inline-size", `${l.maxInlineSize}px`);
+    r.setAttribute("max-inline-size", `${columnWidth(this.#typography, l.maxInlineSize)}px`);
     r.setAttribute("gap", `${l.gap}%`);
     r.setAttribute("margin", `${l.margin}px`);
     r.toggleAttribute("animated", l.animated);
@@ -200,7 +232,7 @@ export class Reader extends EventTarget {
 
   #applyTypography(): void {
     if (this.view.isFixedLayout) return;
-    this.view.renderer?.setStyles(buildBookCss(this.#typography));
+    this.view.renderer?.setStyles(this.#extraCss + buildBookCss(this.#typography));
   }
 
   #onRelocate(d: FoliateRelocateDetail): void {
