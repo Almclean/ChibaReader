@@ -153,6 +153,22 @@ test("typography settings apply and persist (#18)", async () => {
   });
 });
 
+test("choosing a font changes the book's text, even over publisher fonts", async () => {
+  await withApp("font", async (app) => {
+    await openBook(app, "publisher-fonts");
+    await app.waitFor<string>(title);
+    await click(app, '[data-testid="typography-button"]');
+    const font = (label: string) =>
+      `[...document.querySelectorAll('[role="radio"]')].find((b) => b.textContent.startsWith(${JSON.stringify(label)}))`;
+    const paragraphFont = (expected: string) =>
+      `const f = window.__chibaTest.bookParagraphFont(); return f && f.includes(${JSON.stringify(expected)}) && f`;
+    await app.exec(`${font("Atkinson Hyperlegible")}.click()`);
+    await app.waitFor<string>(paragraphFont("Chiba Atkinson"));
+    await app.exec(`${font("Book's font")}.click()`);
+    await app.waitFor<string>(paragraphFont("Trebuchet MS"));
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");
