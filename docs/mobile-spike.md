@@ -157,6 +157,7 @@ too. `compact` in `+page.svelte` is `narrow` below 600pt wide, `short` below 500
   row at the top.
 - **Panels:** bottom sheets in portrait, and the iPad popover at full height in landscape. Contents and Notes are full
   screen in portrait.
+- **Library:** search, sort and view share one row, and shelves and filters scroll sideways in a second row.
 - **Selection toolbar:** colours above icons, and it moves to the top when the selection is low on the screen.
 - **iPhone Duo:** folded it is 466×678pt, and unfolded 951×669pt with the crease down the middle of the wide layout. The
   two-page gap is centred, so it falls on the crease. The side margins drop to 48px on this screen.
