@@ -6,7 +6,7 @@
 // the E2E-only `__chibaTest.openPath` hook, which uses the same Rust registration and
 // `book://` protocol as the dialog, drag-drop and file-association paths.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -401,6 +401,21 @@ test("editing a book's details persists, survives rescans and can be reset (#39)
     await app.waitFor(
       `const t = (() => { ${titlesOnShelf} })(); return t.includes("Things That Do Not Fit") && !t.includes("Layout Trials") && t`,
     );
+  });
+});
+
+test("books stream from disk through range requests (#76)", async () => {
+  await withApp("streaming", async (app) => {
+    await openBook(app, "long-chapter");
+    await app.waitFor<string>(title);
+    const stats = await app.waitFor<{ requests: number; bytes: number }>(`return window.__chibaTest.streamStats()`);
+    assert.ok(stats.requests > 1, `range requests: ${stats.requests}`);
+    const size = statSync(fixture("long-chapter")).size;
+    assert.ok(stats.bytes < size, `read ${stats.bytes} of ${size} bytes`);
+    // Still a fully working book: turn a page.
+    const { f: start } = await app.waitFor<{ f: number }>(progress());
+    await app.exec(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`);
+    await app.waitFor(progress(start));
   });
 });
 

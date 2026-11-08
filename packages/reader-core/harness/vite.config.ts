@@ -41,6 +41,20 @@ const serveBooks = (): Plugin => ({
         return res.end();
       }
       res.setHeader("Content-Type", "application/epub+zip");
+      res.setHeader("Accept-Ranges", "bytes");
+      // Single byte ranges, like the app's book:// protocol (#76). "?whole" ignores Range, for
+      // comparing streamed and whole-file loading.
+      const range = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range ?? ""));
+      if (range && !(req.url ?? "").includes("whole") && size > 0) {
+        const start = Number(range[1]);
+        const end = Math.min(size - 1, range[2] ? Number(range[2]) : size - 1);
+        if (start <= end) {
+          res.statusCode = 206;
+          res.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
+          res.setHeader("Content-Length", end - start + 1);
+          return createReadStream(file, { start, end }).pipe(res);
+        }
+      }
       res.setHeader("Content-Length", size);
       createReadStream(file).pipe(res);
     });

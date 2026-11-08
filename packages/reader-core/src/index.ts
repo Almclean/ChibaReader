@@ -9,6 +9,7 @@ import {
   type HyphenationMode,
   type HyphenationPlan,
 } from "./hyphenation";
+import { openRangeFile, type RangeFile, type RangeStats } from "./range-file";
 import { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
 
 export { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
@@ -107,6 +108,7 @@ export class Reader extends EventTarget {
   #info: BookInfo | null = null;
   #extraCss: string;
   #forceHyphenationFallback: boolean;
+  #rangeFile: RangeFile | null = null;
 
   /**
    * @param options.extraCss CSS added to every book document, e.g. `@font-face` rules for
@@ -147,6 +149,11 @@ export class Reader extends EventTarget {
     return this.#location;
   }
 
+  /** Range reads made for a streamed book (#76), or null when it was loaded whole. */
+  get streamStats(): RangeStats | null {
+    return this.#rangeFile ? { ...this.#rangeFile.stats } : null;
+  }
+
   get info(): BookInfo | null {
     return this.#info;
   }
@@ -161,7 +168,10 @@ export class Reader extends EventTarget {
 
   /** Open a book and display it at `startAt` (CFI, href or section index) or the start of the text. */
   async open(source: BookSource, startAt?: string | number): Promise<BookInfo> {
-    await this.view.open(source);
+    // Stream from URLs that support range requests (#76); otherwise foliate fetches it whole.
+    const streamed = typeof source === "string" ? await openRangeFile(source) : null;
+    this.#rangeFile = streamed;
+    await this.view.open((streamed ?? source) as BookSource);
     const { book } = this.view;
     const meta = book.metadata ?? {};
     const language = Array.isArray(meta.language) ? String(meta.language[0]) : (meta.language as string | undefined);
