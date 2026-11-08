@@ -27,6 +27,7 @@ import {
 } from "./interactions";
 import { openRangeFile, type RangeFile, type RangeStats } from "./range-file";
 import { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
+import { adaptBookColours } from "./legibility";
 
 export { buildBookCss, columnWidth, defaultTypography, type Typography } from "./styles";
 export { SOFT_HYPHEN, type HyphenationMode } from "./hyphenation";
@@ -144,6 +145,7 @@ export class Reader extends EventTarget {
   #location: ReaderLocation | null = null;
   #info: BookInfo | null = null;
   #extraCss: string;
+  #touch: boolean;
   #forceHyphenationFallback: boolean;
   #rangeFile: RangeFile | null = null;
 
@@ -157,12 +159,19 @@ export class Reader extends EventTarget {
     container: HTMLElement,
     layout: Partial<LayoutOptions> = {},
     typography: Partial<Typography> = {},
-    options: { extraCss?: string; forceHyphenationFallback?: boolean; footnoteHost?: HTMLElement } = {},
+    options: {
+      extraCss?: string;
+      forceHyphenationFallback?: boolean;
+      footnoteHost?: HTMLElement;
+      /** Touch devices (iPad): report taps, and selections as their handles move. */
+      touch?: boolean;
+    } = {},
   ) {
     super();
     this.#layout = { ...defaultLayout, ...layout };
     this.#typography = { ...defaultTypography, ...typography };
     this.#extraCss = options.extraCss ?? "";
+    this.#touch = options.touch ?? false;
     this.#forceHyphenationFallback = options.forceHyphenationFallback ?? false;
     // A footnote's view must be in the DOM to render: the app's popover, or an off-screen box.
     this.footnoteHost =
@@ -193,6 +202,7 @@ export class Reader extends EventTarget {
       });
       // Selections (#42): report when one is made or cleared.
       const reportSelection = () => {
+        if (this.#isReadAloudSelection(doc)) return;
         const s = readSelection(doc);
         const detail: Selection | null = s
           ? { cfi: this.view.getCFI(index, s.range), text: s.text, rect: s.rect }
@@ -200,6 +210,8 @@ export class Reader extends EventTarget {
         this.dispatchEvent(new CustomEvent("selection", { detail }));
       };
       doc.addEventListener("pointerup", () => setTimeout(reportSelection, 0));
+      adaptBookColours(doc, this.#typography.ink, this.#typography.page);
+      if (this.#touch) this.#watchTouch(doc, reportSelection);
       // Focus (#49): new chapters pick up dimming; the focus follows the mouse.
       doc.documentElement.classList.toggle(DIM_CLASS, this.#focus.dim);
       let lastMove = 0;
@@ -407,8 +419,12 @@ export class Reader extends EventTarget {
   #speechRun = 0;
   #speechState: ReadAloudState = "stopped";
   #ttsCfi: string | null = null;
+  /** The sentence being read, which foliate marks with a real text selection. */
+  #ttsRange: Range | null = null;
   /** Colour for the sentence being read. */
   readAloudColor = "#5cb8ff";
+  /** How search matches are marked on the page: a theme colour, drawn like a highlight. */
+  searchColor = "#5cb8ff";
 
   get readAloudState(): ReadAloudState {
     return this.#speechState;
@@ -424,6 +440,7 @@ export class Reader extends EventTarget {
     const index = this.contents().find(({ doc }) => doc === range.startContainer.ownerDocument)?.sectionIndex;
     // The reader went somewhere else (the contents, a link): stop rather than read off-screen.
     if (index === undefined) return this.stopReading();
+    this.#ttsRange = range;
     void this.view.renderer.scrollToAnchor(range, true);
     if (this.#ttsCfi) this.view.deleteAnnotation({ value: this.#ttsCfi });
     this.#ttsCfi = this.view.getCFI(index, range);
@@ -476,6 +493,17 @@ export class Reader extends EventTarget {
     if (this.#ttsCfi) this.view.deleteAnnotation({ value: this.#ttsCfi });
     this.#ttsCfi = null;
     if (this.#speechState !== "stopped") this.#setSpeechState("stopped");
+    if (this.#touch && this.#ttsRange) this.clearSelection();
+    this.#ttsRange = null;
+  }
+
+  /** On touch every selection change is reported, including read aloud marking its sentence. */
+  #isReadAloudSelection(doc: Document): boolean {
+    if (!this.#touch || !this.#ttsRange) return false;
+    const selection = doc.getSelection();
+    // A selection reports its rendered text and a range its source text: they differ in spacing.
+    const text = (t: string) => t.replace(/[\s\u00ad]+/g, "");
+    return !!selection && !selection.isCollapsed && text(selection.toString()) === text(this.#ttsRange.toString());
   }
 
   async #speakFrom(ssml: string | undefined): Promise<void> {
@@ -505,6 +533,10 @@ export class Reader extends EventTarget {
       if (run !== this.#speechRun) return;
       ssml = this.view.tts!.next();
     }
+  }
+
+  #searchDraw() {
+    return { draw: Overlayer.highlight, drawOptions: { color: this.searchColor } };
   }
 
   /** Clear the text selection in the book. */
@@ -541,6 +573,7 @@ export class Reader extends EventTarget {
   async *search(query: string, opts: SearchOptions = {}): AsyncGenerator<SearchUpdate> {
     if (!query.trim()) return;
     for await (const r of this.view.search({
+      ...this.#searchDraw(),
       query,
       matchCase: opts.matchCase ?? false,
       matchDiacritics: opts.matchDiacritics ?? false,
@@ -568,6 +601,11 @@ export class Reader extends EventTarget {
 
   get info(): BookInfo | null {
     return this.#info;
+  }
+
+  /** Columns foliate actually laid out (1 in scrolled flow, or when the view is too narrow). */
+  get columnCount(): number {
+    return (this.view.renderer as unknown as { heads?: unknown[] | null } | undefined)?.heads?.length ?? 1;
   }
 
   get layout(): LayoutOptions {
@@ -649,7 +687,7 @@ export class Reader extends EventTarget {
     const tries = [query.trim(), ...words.sort((a, b) => b.length - a.length)];
     for (const q of new Set(tries)) {
       if (!q) continue;
-      for await (const r of this.view.search({ query: q, index })) {
+      for await (const r of this.view.search({ query: q, index, ...this.#searchDraw() })) {
         if (r === "done") break;
         if ("cfi" in r && r.cfi) {
           await this.view.goTo(r.cfi);
@@ -713,6 +751,56 @@ export class Reader extends EventTarget {
     return this.view.renderer?.getContents().map(({ index, doc }) => ({ sectionIndex: index, doc })) ?? [];
   }
 
+  /** iOS sends no click for a tap on plain text, so taps are read from the touches themselves. */
+  #watchTouch(doc: Document, reportSelection: () => void): void {
+    // The app's selection toolbar replaces the system's menu over book text.
+    doc.documentElement.style.setProperty("-webkit-touch-callout", "none");
+    let start: { x: number; y: number; time: number } | null = null;
+    doc.addEventListener(
+      "touchstart",
+      (e) => {
+        const t = e.touches[0];
+        // A tap that clears a selection is not a tap on the page.
+        start =
+          e.touches.length === 1 && doc.getSelection()?.isCollapsed !== false
+            ? { x: t.clientX, y: t.clientY, time: e.timeStamp }
+            : null;
+      },
+      { passive: true },
+    );
+    doc.addEventListener(
+      "touchmove",
+      (e) => {
+        const t = e.touches[0];
+        if (start && Math.hypot(t.clientX - start.x, t.clientY - start.y) > 10) start = null;
+      },
+      { passive: true },
+    );
+    doc.addEventListener("touchend", (e) => {
+      const begun = start;
+      start = null;
+      if (!begun || e.timeStamp - begun.time > 400) return;
+      const target = e.target as Element | null;
+      if (target?.closest?.("a[href], audio, video, button, input, select, textarea")) return;
+      const image = imageFromClick(e);
+      if (image) {
+        this.dispatchEvent(new CustomEvent("image", { detail: image }));
+        return;
+      }
+      // In the host window's coordinates: a page's iframe may be scrolled well off to one side.
+      const x = (doc.defaultView?.frameElement?.getBoundingClientRect().left ?? 0) + e.changedTouches[0].clientX;
+      // foliate settles the page on the frame after any touch, which would undo a turn begun before then.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => this.dispatchEvent(new CustomEvent("tap", { detail: { x } }))),
+      );
+    });
+    let selectionTimer: ReturnType<typeof setTimeout> | undefined;
+    doc.addEventListener("selectionchange", () => {
+      clearTimeout(selectionTimer);
+      selectionTimer = setTimeout(reportSelection, 200);
+    });
+  }
+
   #applyLayout(): void {
     const r = this.view.renderer;
     if (!r || this.view.isFixedLayout) return;
@@ -728,6 +816,8 @@ export class Reader extends EventTarget {
   #applyTypography(): void {
     if (this.view.isFixedLayout) return;
     this.view.renderer?.setStyles(this.#extraCss + buildBookCss(this.#typography) + focusCss);
+    const { ink, page } = this.#typography;
+    for (const { doc } of this.view.renderer?.getContents() ?? []) adaptBookColours(doc, ink, page);
   }
 
   /** foliate's paginator keeps a blank page before and after the text, so text pages are

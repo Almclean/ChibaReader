@@ -120,6 +120,18 @@
 </div>
 
 <style>
+  /* iPad: a bottom sheet, clear of the text being looked up. */
+  :global(html[data-touch="on"]) .pop {
+    top: auto !important;
+    left: 0 !important;
+    right: 0;
+    bottom: 0;
+    margin-inline: auto;
+    width: min(640px, 100vw);
+    max-height: 60dvh;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
   .pop {
     position: fixed;
     z-index: 26;
@@ -147,7 +159,7 @@
   h4 {
     margin: 10px 0 4px;
     font:
-      500 10px "JetBrains Mono Variable",
+      500 12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.16em;

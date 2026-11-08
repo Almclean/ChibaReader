@@ -86,7 +86,7 @@
   }
   .kicker {
     font:
-      500 11px "JetBrains Mono Variable",
+      500 12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.24em;
@@ -144,7 +144,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--muted);
   }
   .dot {

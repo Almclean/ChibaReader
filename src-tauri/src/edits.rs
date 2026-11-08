@@ -106,7 +106,7 @@ impl Store {
     }
 }
 
-fn custom_cover(dir: &Path, key: &str) -> std::path::PathBuf {
+pub(crate) fn custom_cover(dir: &Path, key: &str) -> std::path::PathBuf {
     dir.join(format!("{key}.custom.jpg"))
 }
 
