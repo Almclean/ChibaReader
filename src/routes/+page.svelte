@@ -19,6 +19,9 @@
   import {
     initialBookPath,
     pickBookPath,
+    pickBooksToImport,
+    importBooks,
+    usesImport,
     addLibraryFolder,
     libraryBooks,
     libraryFolders,
@@ -145,6 +148,8 @@
   let dragging = $state(false);
   let library = $state<LibraryBook[]>([]);
   let folders = $state<LibraryFolder[]>([]);
+  /** iPad: books are imported instead of read from folders. */
+  let importMode = $state(false);
   let scan = $state<ScanProgress | null>(null);
   let shelves = $state<ShelfDef[]>([]);
   let textIndex = $state<TextIndexStatus | null>(null);
@@ -615,7 +620,21 @@
     return msg;
   };
 
+  async function importFiles() {
+    const picked = await pickBooksToImport();
+    if (!picked.length) return;
+    try {
+      const { paths, errors } = await importBooks(picked);
+      await refreshRecent();
+      if (errors.length) error = errors.join(" ");
+      else if (paths.length === 1) await openPath(paths[0]);
+    } catch (e) {
+      error = friendly(e);
+    }
+  }
+
   async function chooseFile() {
+    if (importMode) return importFiles();
     const path = await pickBookPath();
     if (path) await openPath(path);
   }
@@ -752,6 +771,7 @@
     const unlistenOpen = listen<string>("open-file", (event) => openPath(event.payload));
     const unlistenScan = onScanProgress(onScan);
     const unlistenText = onFulltextProgress((s) => (textIndex = s));
+    usesImport().then((v) => (importMode = v));
     fulltextStatus()
       .then((s) => (textIndex = s))
       .catch(() => {});
@@ -1071,6 +1091,8 @@
               onopen={openPath}
               onopenfile={chooseFile}
               onaddfolder={addFolder}
+              {importMode}
+              onimport={importFiles}
               onremovefolder={removeFolder}
               onrescan={() => rescanLibrary()}
             />

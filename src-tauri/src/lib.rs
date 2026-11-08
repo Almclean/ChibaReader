@@ -3,6 +3,7 @@ mod books;
 mod calibre;
 mod dictionary;
 mod edits;
+mod import;
 mod library;
 mod lookup;
 mod openlibrary;
@@ -12,6 +13,7 @@ mod speech;
 mod speech_process;
 mod store;
 mod tint;
+#[cfg(desktop)]
 mod watch;
 mod window;
 
@@ -39,14 +41,14 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init());
+        .plugin(tauri_plugin_process::init())
+        .manage(watch::Watchers::default());
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(books::Books::default())
         .manage(books::PendingOpen::default())
         .manage(library::Scans::default())
-        .manage(watch::Watchers::default())
         .manage(tint::TintCache::default())
         .manage(dictionary::Dictionary::default())
         .manage(speech::Speaking::default())
@@ -57,6 +59,13 @@ pub fn run() {
             let covers = dir.join("covers");
             std::fs::create_dir_all(&covers)?;
             app.manage(library::CoverDir(covers));
+            let imported = dir.join("books");
+            if cfg!(mobile) {
+                app.state::<store::Store>()
+                    .rebase_imported(&imported)
+                    .map_err(|e| format!("imported books: {e}"))?;
+            }
+            app.manage(import::ImportDir(imported));
             app.manage(
                 search::Search::open(&dir.join("search-index"))
                     .map_err(|e| format!("search index: {e}"))?,
@@ -82,6 +91,8 @@ pub fn run() {
             library::library_remove_folder,
             library::library_rescan,
             library::library_books,
+            import::library_uses_import,
+            import::library_import,
             edits::book_edit,
             edits::book_edit_reset,
             edits::book_set_cover,
@@ -136,8 +147,8 @@ pub fn run() {
 }
 
 /// Whether this copy can update itself (#61, #62): Windows and macOS installs can; on Linux only
-/// the AppImage can (packages and the Flatpak update through the system).
+/// the AppImage can (packages and the Flatpak update through the system). Stores update mobile.
 #[tauri::command]
 fn updates_supported() -> bool {
-    !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some()
+    cfg!(desktop) && (!cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some())
 }

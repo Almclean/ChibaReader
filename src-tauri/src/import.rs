@@ -1,0 +1,226 @@
+//! Importing books (iPad): the iOS sandbox has no library folders to read in place. The document
+//! picker hands over a temporary copy of each file; it is copied to `<app data>/books` and that
+//! copy is indexed and read. Files are named by content fingerprint, so importing a book twice
+//! is harmless and its position and annotations keep the identity they have on desktop.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+
+use crate::library::{CoverDir, index_file, read_epub};
+use crate::store::{Store, fingerprint};
+
+/// Where imported books are kept: `<app data>/books`.
+pub struct ImportDir(pub PathBuf);
+
+#[derive(Serialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    /// The app's own copy of each book that was imported.
+    pub paths: Vec<String>,
+    /// One message per file that could not be imported.
+    pub errors: Vec<String>,
+}
+
+/// The iOS picker returns `file://` URLs, percent-encoded; desktop dialogs return plain paths.
+fn path_from_picker(picked: &str) -> PathBuf {
+    match picked.strip_prefix("file://") {
+        Some(rest) => PathBuf::from(crate::books::percent_decode(rest)),
+        None => PathBuf::from(picked),
+    }
+}
+
+/// Copy one EPUB into `dir` under its fingerprint and return the copy's path. The copy goes
+/// through a temporary name, so an interrupted import never leaves a truncated book behind.
+fn import_copy(source: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "book.epub".into());
+    read_epub(source).map_err(|e| format!("“{name}” is not a readable EPUB: {e}"))?;
+    let key = fingerprint(source).map_err(|e| format!("Could not read “{name}”: {e}"))?;
+    let dest = dir.join(format!("{key}.epub"));
+    if !dest.is_file() {
+        let failed = |e: std::io::Error| format!("Could not import “{name}”: {e}");
+        std::fs::create_dir_all(dir).map_err(failed)?;
+        let partial = dir.join(format!("{key}.partial"));
+        std::fs::copy(source, &partial).map_err(failed)?;
+        std::fs::rename(&partial, &dest).map_err(failed)?;
+    }
+    Ok(dest)
+}
+
+/// Whether `path` is inside `dir`, comparing real paths (iOS reports `/var` for `/private/var`).
+fn is_inside(path: &Path, dir: &Path) -> bool {
+    match (std::fs::canonicalize(path), std::fs::canonicalize(dir)) {
+        (Ok(path), Ok(dir)) => path.starts_with(dir),
+        _ => false,
+    }
+}
+
+impl Store {
+    /// iOS can move the app's container when the app is updated, which breaks stored absolute
+    /// paths. Point every book whose file has gone at its imported copy, when there is one.
+    pub fn rebase_imported(&self, dir: &Path) -> rusqlite::Result<usize> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT key, path FROM books")?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut moved = 0;
+        for (key, path) in rows {
+            let copy = dir.join(format!("{key}.epub"));
+            if !Path::new(&path).is_file() && copy.is_file() {
+                conn.execute(
+                    "UPDATE books SET path = ?1 WHERE key = ?2",
+                    rusqlite::params![copy.to_string_lossy(), key],
+                )?;
+                moved += 1;
+            }
+        }
+        Ok(moved)
+    }
+}
+
+/// Whether this platform imports books instead of reading folders in place.
+#[tauri::command]
+pub fn library_uses_import() -> bool {
+    cfg!(mobile)
+}
+
+/// Import the picked files and index them, so they are on the shelves when this returns.
+#[tauri::command]
+pub async fn library_import<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    paths: Vec<String>,
+) -> Result<ImportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = app.state::<ImportDir>().0.clone();
+        let covers = app.state::<CoverDir>().0.clone();
+        let store = app.state::<Store>();
+        let temp = app.path().temp_dir().ok();
+        let mut result = ImportResult::default();
+        for picked in &paths {
+            let source = path_from_picker(picked);
+            match import_copy(&source, &dir) {
+                Ok(copy) => {
+                    index_file(&store, &covers, None, &copy);
+                    result.paths.push(copy.to_string_lossy().into_owned());
+                    // The picker's temporary copy is ours to clean up; a file anywhere else is not.
+                    if temp.as_deref().is_some_and(|t| is_inside(&source, t)) {
+                        let _ = std::fs::remove_file(&source);
+                    }
+                }
+                Err(e) => result.errors.push(e),
+            }
+        }
+        crate::search::kick(&app);
+        result
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::tests::write_epub;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("chiba-import-{name}-{}", crate::store::now()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn picker_urls_and_plain_paths_become_paths() {
+        assert_eq!(
+            path_from_picker("file:///tmp/Inbox/A%20Book.epub"),
+            PathBuf::from("/tmp/Inbox/A Book.epub")
+        );
+        assert_eq!(
+            path_from_picker("/tmp/A%20Book.epub"),
+            PathBuf::from("/tmp/A%20Book.epub")
+        );
+    }
+
+    #[test]
+    fn import_is_named_by_fingerprint_and_repeatable() {
+        let root = temp_dir("copy");
+        let source = root.join("Some Book.epub");
+        write_epub(&source, "Some Book", None);
+        let dir = root.join("books");
+        let copy = import_copy(&source, &dir).unwrap();
+        assert_eq!(
+            copy,
+            dir.join(format!("{}.epub", fingerprint(&source).unwrap()))
+        );
+        assert_eq!(import_copy(&source, &dir).unwrap(), copy);
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "one copy, no leftovers"
+        );
+        assert_eq!(fingerprint(&copy).unwrap(), fingerprint(&source).unwrap());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn import_refuses_files_that_are_not_epubs() {
+        let root = temp_dir("bad");
+        let source = root.join("notes.epub");
+        std::fs::write(&source, b"not a zip").unwrap();
+        let dir = root.join("books");
+        let err = import_copy(&source, &dir).unwrap_err();
+        assert!(err.contains("not a readable EPUB"), "{err}");
+        assert!(!dir.exists(), "nothing was copied");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn only_files_inside_the_directory_count_as_inside() {
+        let root = temp_dir("inside");
+        let inner = root.join("tmp");
+        std::fs::create_dir_all(&inner).unwrap();
+        let (a, b) = (inner.join("a.epub"), root.join("b.epub"));
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&b, b"x").unwrap();
+        assert!(is_inside(&a, &inner));
+        assert!(!is_inside(&b, &inner));
+        assert!(!is_inside(&inner.join("missing.epub"), &inner));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rebase_repoints_only_books_whose_file_moved() {
+        let root = temp_dir("rebase");
+        let dir = root.join("books");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("moved.epub"), b"x").unwrap();
+        let elsewhere = root.join("elsewhere.epub");
+        std::fs::write(&elsewhere, b"x").unwrap();
+        let store = Store::in_memory();
+        let elsewhere = elsewhere.to_string_lossy().into_owned();
+        store
+            .record_open("moved", "/old/container/moved.epub", "A", "B")
+            .unwrap();
+        store.record_open("present", &elsewhere, "C", "D").unwrap();
+        store
+            .record_open("lost", "/old/container/lost.epub", "E", "F")
+            .unwrap();
+        assert_eq!(store.rebase_imported(&dir).unwrap(), 1);
+        let path = |key: &str| {
+            store
+                .conn()
+                .query_row("SELECT path FROM books WHERE key = ?1", [key], |r| {
+                    r.get::<_, String>(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(path("moved"), dir.join("moved.epub").to_string_lossy());
+        assert_eq!(path("present"), elsewhere);
+        assert_eq!(path("lost"), "/old/container/lost.epub");
+        std::fs::remove_dir_all(root).ok();
+    }
+}
