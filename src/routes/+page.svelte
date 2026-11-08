@@ -10,6 +10,7 @@
     defaultLayout,
     type BookInfo,
     type ImageDetail,
+    type Selection,
     type ReaderLocation,
     type Typography,
   } from "@chibareader/reader-core";
@@ -70,6 +71,12 @@
   import TypographyPanel from "$lib/components/TypographyPanel.svelte";
   import SearchPanel from "$lib/components/SearchPanel.svelte";
   import Lightbox from "$lib/components/Lightbox.svelte";
+  import SelectionToolbar from "$lib/components/SelectionToolbar.svelte";
+  import AnnotationsPanel from "$lib/components/AnnotationsPanel.svelte";
+  import QuoteCard from "$lib/components/QuoteCard.svelte";
+  import { fileSafe, toMarkdown, toReadwiseCsv, type Annotation } from "$lib/annotations";
+  import type { CardContent } from "$lib/quote-card";
+  import { annotationDelete, annotationSave, annotationsList, saveExport } from "$lib/books";
 
   let container: HTMLDivElement;
   // Raw state: reactive for the template (search panel, Back) without proxying the Reader.
@@ -100,6 +107,102 @@
   let footnote = $state<string | null>(null);
   let canGoBack = $state(false);
   let image = $state<ImageDetail | null>(null);
+
+  // Annotations (#42, #46, #47) ----------------------------------------------------------------
+  let annotations = $state<Annotation[]>([]);
+  /** Selected text, or a clicked highlight (then `annotation` is set). */
+  let selection = $state<(Selection & { annotation?: Annotation }) | null>(null);
+  let notesOpen = $state(false);
+  let card = $state<CardContent | null>(null);
+  const bookmarks = $derived(annotations.filter((a) => a.kind === "bookmark"));
+  const bookmarkHere = $derived(
+    location && reader ? (reader.bookmarksOnPage(bookmarks.map((b) => b.cfi))[0] ?? null) : null,
+  );
+
+  // Highlights take the page palette's colours, so they recolour with the theme.
+  $effect(() => {
+    const inks = theme.page.highlights;
+    reader?.setHighlights(
+      annotations.filter((a) => a.kind === "highlight").map((a) => ({ cfi: a.cfi, color: inks[a.color] ?? inks[0] })),
+    );
+  });
+
+  const blank = (kind: Annotation["kind"], cfi: string, text: string | null): Annotation => ({
+    id: crypto.randomUUID(),
+    key: bookKey!,
+    kind,
+    cfi,
+    color: 0,
+    note: null,
+    text,
+    chapter: location?.tocLabel ?? null,
+    fraction: location?.fraction ?? null,
+    createdAt: 0,
+    updatedAt: 0,
+  });
+
+  async function saveAnnotation(a: Annotation) {
+    try {
+      const saved = await annotationSave(a);
+      annotations = [...annotations.filter((x) => x.id !== saved.id), saved];
+    } catch (e) {
+      error = friendly(e);
+    }
+  }
+
+  function endSelection() {
+    reader?.clearSelection();
+    selection = null;
+  }
+
+  async function highlight(color: number) {
+    if (!selection || !bookKey) return;
+    const base = selection.annotation ?? blank("highlight", selection.cfi, selection.text);
+    await saveAnnotation({ ...base, color });
+    endSelection();
+  }
+
+  async function addNote(note: string) {
+    if (!selection || !bookKey) return;
+    const base = selection.annotation ?? blank("highlight", selection.cfi, selection.text);
+    await saveAnnotation({ ...base, note });
+    endSelection();
+  }
+
+  async function removeAnnotation(id: string) {
+    await annotationDelete(id).catch(() => {});
+    annotations = annotations.filter((a) => a.id !== id);
+    if (selection?.annotation?.id === id) selection = null;
+  }
+
+  async function toggleBookmark() {
+    if (!location || !bookKey) return;
+    const here = bookmarks.find((b) => b.cfi === bookmarkHere);
+    if (here) await removeAnnotation(here.id);
+    else await saveAnnotation(blank("bookmark", location.cfi, location.tocLabel ?? null));
+  }
+
+  function openCard() {
+    const text = selection?.annotation?.text ?? selection?.text;
+    if (text && info) card = { text, title: info.title, author: info.authors.join(" & ") || null };
+    endSelection();
+  }
+
+  async function exportNotes(format: "md" | "csv") {
+    if (!info || !bookKey) return;
+    const meta = { key: bookKey, title: info.title, author: info.authors.join(" & ") || null };
+    try {
+      if (format === "md") await saveExport(`${fileSafe(info.title)} - notes.md`, "md", toMarkdown(meta, annotations));
+      else
+        await saveExport(
+          `${fileSafe(info.title)} - highlights.csv`,
+          "csv",
+          toReadwiseCsv(new Map([[bookKey, meta]]), annotations),
+        );
+    } catch (e) {
+      error = friendly(e);
+    }
+  }
   let noteHost: HTMLDivElement;
   let tocOpen = $state(false);
   let themeChoice = $state<ThemeChoice>({ ...defaultChoice });
@@ -170,10 +273,22 @@
         (e) => (canGoBack = (e as CustomEvent<{ canGoBack: boolean }>).detail.canGoBack),
       );
       reader.addEventListener("image", (e) => (image = (e as CustomEvent<ImageDetail>).detail));
+      reader.addEventListener("selection", (e) => {
+        const s = (e as CustomEvent<Selection | null>).detail;
+        // Clearing the book's selection doesn't close the toolbar while a note is being typed.
+        if (s) selection = s;
+        else if (!selection?.annotation) selection = null;
+      });
+      reader.addEventListener("annotation", (e) => {
+        const { cfi, rect } = (e as CustomEvent<{ cfi: string; rect: Selection["rect"] }>).detail;
+        const annotation = annotations.find((a) => a.cfi === cfi);
+        if (annotation) selection = { cfi, text: annotation.text ?? "", rect, annotation };
+      });
       reader.addEventListener("keydown", (e) => onKey((e as CustomEvent<KeyboardEvent>).detail));
       reader.addEventListener("wheel", (e) => onWheel((e as CustomEvent<WheelEvent>).detail));
       info = await reader.open(url, book.saved?.cfi ?? undefined);
       retrieving = true;
+      annotations = await annotationsList(book.key).catch(() => []);
       markers = reader.tocMarkers();
       // Awaited so the first saved position always has a library row to land in.
       await bookOpened(book.key, path, info.title, info.authors.join(" & ")).catch(() => {});
@@ -199,6 +314,10 @@
     footnote = null;
     canGoBack = false;
     bookPath = undefined;
+    annotations = [];
+    selection = null;
+    notesOpen = false;
+    card = null;
     image = null;
     if (panel === "search") panel = "none";
   }
@@ -324,7 +443,8 @@
       return;
     }
     if (event.key === "Escape") {
-      if (footnote) footnote = null;
+      if (selection) endSelection();
+      else if (footnote) footnote = null;
       else if (panel !== "none") panel = "none";
       else tocOpen = false;
       return;
@@ -430,6 +550,28 @@
           }),
           setTheme: (choice: ThemeChoice) => pickTheme(choice),
           streamStats: () => reader?.streamStats ?? null,
+          // Select the first `chars` characters of an element's text in the book, as a reader would.
+          selectInBook: (selector: string, chars: number) => {
+            for (const { doc } of reader?.contents() ?? []) {
+              // The first text node long enough, inside the first matching element that has one.
+              let text: Text | null = null;
+              for (const el of doc.querySelectorAll(selector)) {
+                const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                while (walker.nextNode() && !text)
+                  if ((walker.currentNode as Text).data.length > chars) text = walker.currentNode as Text;
+                if (text) break;
+              }
+              if (!text) continue;
+              const range = doc.createRange();
+              range.setStart(text, 0);
+              range.setEnd(text, chars);
+              doc.getSelection()?.removeAllRanges();
+              doc.getSelection()?.addRange(range);
+              doc.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+              return true;
+            }
+            return false;
+          },
           // Click something inside the book's document (it lives in an iframe in a shadow root).
           clickInBook: (selector: string) => {
             for (const { doc } of reader?.contents() ?? []) {
@@ -507,6 +649,25 @@
         disabled={!info}
         onclick={() => (panel = panel === "search" ? "none" : "search")}
         data-testid="search-button"><Icon name="search" size={18} /></button
+      >
+      <button
+        class="icon glow-hover"
+        class:marked={!!bookmarkHere}
+        aria-label={bookmarkHere ? "Remove bookmark" : "Bookmark this page"}
+        title={bookmarkHere ? "Remove bookmark" : "Bookmark this page"}
+        aria-pressed={!!bookmarkHere}
+        disabled={!info}
+        onclick={toggleBookmark}
+        data-testid="bookmark-button"><Icon name="bookmark" size={18} /></button
+      >
+      <button
+        class="icon glow-hover"
+        aria-label="Notes and highlights"
+        title="Notes and highlights"
+        aria-pressed={notesOpen}
+        disabled={!info}
+        onclick={() => (notesOpen = !notesOpen)}
+        data-testid="notes-button"><Icon name="highlights" size={18} /></button
       >
       <button
         class="tool glow-hover"
@@ -625,6 +786,16 @@
         </div>
       {/if}
     </div>
+    {#if notesOpen && info}
+      <AnnotationsPanel
+        {annotations}
+        colors={theme.page.highlights}
+        onjump={(cfi) => reader?.goTo(cfi)}
+        ondelete={removeAnnotation}
+        onexport={exportNotes}
+        onclose={() => (notesOpen = false)}
+      />
+    {/if}
   </div>
 
   <footer class="chrome-grain">
@@ -646,8 +817,28 @@
 {#if image}
   <Lightbox {image} onclose={() => (image = null)} />
 {/if}
+{#if selection}
+  <SelectionToolbar
+    rect={selection.rect}
+    colors={theme.page.highlights}
+    current={selection.annotation?.color ?? null}
+    note={selection.annotation?.note ?? ""}
+    onhighlight={highlight}
+    onnote={addNote}
+    oncopy={() => navigator.clipboard.writeText(selection?.text ?? "").catch(() => {})}
+    oncard={openCard}
+    ondelete={selection.annotation ? () => removeAnnotation(selection!.annotation!.id) : undefined}
+    onclose={endSelection}
+  />
+{/if}
+{#if card}
+  <QuoteCard content={card} chrome={theme.chrome} page={theme.page} onclose={() => (card = null)} />
+{/if}
 
 <style>
+  .icon.marked {
+    color: var(--accentB);
+  }
   .back {
     position: absolute;
     left: 14px;

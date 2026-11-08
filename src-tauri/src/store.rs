@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 pub struct Store(Mutex<Connection>);
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -107,6 +107,26 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         // Full-text search (#38): the file mtime a book's text was last indexed at, so indexing
         // is incremental and resumes where it stopped.
         conn.execute_batch("ALTER TABLE books ADD COLUMN fts_mtime INTEGER;")?;
+    }
+    if version < 7 {
+        // Annotations (#42): highlights (a CFI range), bookmarks (a CFI point) and notes. UUID ids
+        // and updated_at timestamps keep them sync-ready (M8).
+        conn.execute_batch(
+            "CREATE TABLE annotations (
+                id TEXT PRIMARY KEY,
+                key TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('highlight', 'bookmark')),
+                cfi TEXT NOT NULL,
+                color INTEGER NOT NULL DEFAULT 0,
+                note TEXT,
+                text TEXT,
+                chapter TEXT,
+                fraction REAL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+             );
+             CREATE INDEX annotations_key ON annotations(key);",
+        )?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)
 }
