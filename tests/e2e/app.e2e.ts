@@ -738,6 +738,15 @@ test("contents drawer navigates to a chapter (#17)", async () => {
 
 test("update checks can be turned off, and stay off (#61)", async () => {
   const box = `return document.querySelector('[data-testid="auto-update"]')`;
+  if (process.platform === "linux") {
+    // Outside an AppImage, Linux copies update through the system: no updater, no toggle (#62).
+    await withApp("updates-linux", async (app) => {
+      await app.waitFor(`return !!window.__chibaTest`);
+      await app.waitFor(`return /v\\d+\\./.test(document.querySelector("footer").textContent)`);
+      assert.equal(await app.exec<boolean>(`${box} === null`), true);
+    });
+    return;
+  }
   await withApp("updates-off", async (app) => {
     assert.equal(await app.waitFor<boolean>(`${box}?.checked`), true, "on by default");
     await click(app, '[data-testid="auto-update"]');

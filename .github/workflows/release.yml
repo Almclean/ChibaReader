@@ -53,6 +53,8 @@ jobs:
       # Secrets can't be tested in `if:` directly; these say whether each kind is configured.
       HAS_WINDOWS_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
       HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      HAS_APPLE_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      HAS_APPLE_NOTARY: ${{ secrets.APPLE_ID != '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Linux WebKitGTK dependencies
@@ -102,6 +104,30 @@ jobs:
             echo "RELEASE_ARGS=--config src-tauri/tauri.release.conf.json" >> "$GITHUB_ENV"
           fi
 
+      # macOS signing and notarisation (#62). The bundler reads these from the environment and
+      # treats an empty value as set, so they are exported only when configured. Without them,
+      # builds are ad-hoc signed (bundle.macOS.signingIdentity "-").
+      - name: macOS signing
+        if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          {
+            echo "APPLE_CERTIFICATE=$APPLE_CERTIFICATE"
+            echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY"
+            if [ "$HAS_APPLE_NOTARY" = "true" ]; then
+              echo "APPLE_ID=$APPLE_ID"
+              echo "APPLE_PASSWORD=$APPLE_PASSWORD"
+              echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+            fi
+          } >> "$GITHUB_ENV"
+
       - uses: tauri-apps/tauri-action@v0
         id: tauri
         env:
@@ -122,6 +148,28 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }} ${{ env.RELEASE_ARGS }}
 
+      # Flatpak (#62): the .deb repackaged on the GNOME runtime (flatpak/dev.chibareader.app.yml).
+      - name: Flatpak
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PATHS: ${{ steps.tauri.outputs.artifactPaths }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          deb=$(node -e 'console.log(JSON.parse(process.env.PATHS).find((p) => p.endsWith(".deb")))')
+          cp "$deb" flatpak/chibareader.deb
+          flatpak-builder --user --install-deps-from=flathub --force-clean --repo=flatpak-repo flatpak-build flatpak/dev.chibareader.app.yml
+          version=$(node -p 'require("./package.json").version')
+          bundle="$PWD/ChibaReader_${version}_x86_64.flatpak"
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo flatpak-repo "$bundle" dev.chibareader.app
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            gh release upload "$GITHUB_REF_NAME" "$bundle" --clobber
+          else
+            echo "EXTRA_ARTIFACT=$bundle" >> "$GITHUB_ENV"
+          fi
+
       - name: Collect dry-run builds
         if: github.ref_type != 'tag'
         shell: bash
@@ -131,7 +179,8 @@ jobs:
           node -e '
             const fs = require("fs"), path = require("path");
             fs.mkdirSync("dist", { recursive: true });
-            for (const p of JSON.parse(process.env.PATHS))
+            const extra = process.env.EXTRA_ARTIFACT ? [process.env.EXTRA_ARTIFACT] : [];
+            for (const p of [...JSON.parse(process.env.PATHS), ...extra])
               fs.cpSync(p, path.join("dist", path.basename(p)), { recursive: true });
           '
           ls -la dist

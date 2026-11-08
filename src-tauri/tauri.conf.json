@@ -59,7 +59,10 @@
         "mimeType": "application/epub+zip",
         "role": "Viewer"
       }
-    ]
+    ],
+    "macOS": {
+      "signingIdentity": "-"
+    }
   },
   "plugins": {
     "updater": {
