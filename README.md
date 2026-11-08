@@ -99,3 +99,8 @@ Real-app E2E (Windows and Linux; needs `cargo install tauri-driver`):
 npm run test:e2e:build
 npm run test:e2e
 ```
+
+## License
+
+ChibaReader is released under the [MIT License](LICENSE). Bundled third-party components are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

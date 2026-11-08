@@ -212,12 +212,11 @@ Premium features are kept out of the public source rather than hidden behind a f
 - **Large assets:** neural voice models are downloaded on first use, not bundled, so packages stay small.
 - **Limits:** keeping premium code out of the public source stops casual bypassing (deleting a frontend check does
   nothing), but no client-side check is uncrackable. That is an accepted risk.
-- **Licence consequence:** linking a proprietary plugin into the same binary needs a permissive licence for the
-  public repo (MIT or Apache-2.0), not GPL.
+- **Licence:** the public repo is **MIT** (decided), which allows the private Pro plugin to be linked into the same
+  binary.
 
 ## 7. Open questions
 
-- License: MIT or Apache-2.0 for the public repo (GPL is ruled out by §6.1).
 - Premium pricing and payment provider for direct downloads: one-off or subscription, what stays free (#79).
 - Sync conflict model for highlights.
 - Which AI providers to support first.
