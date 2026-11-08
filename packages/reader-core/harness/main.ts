@@ -2,6 +2,7 @@
 // in every engine. Open a book manually with `?book=/books/fixtures/basic.epub`.
 import { Reader, type LayoutOptions, type Typography } from "../src/index";
 import { inspectBook, revealFirstOffender, type InspectOptions } from "./inspect";
+import { search as foliateSearch } from "../vendor/foliate-js/search.js";
 
 const container = document.getElementById("reader")!;
 let reader: Reader | null = null;
@@ -37,6 +38,16 @@ const harness = {
     const info = await reader.open(url, opts.startAt);
     await relocated;
     return info;
+  },
+  /** foliate's string matcher, for testing match ranges directly (#41). Returns matched text,
+   *  with "|" where a match crosses from one string to the next. */
+  searchStrings(strs: string[], query: string, sensitivity: "base" | "accent" | "case" | "variant" = "base") {
+    return [...foliateSearch(strs, query, { granularity: "grapheme", sensitivity })].map(
+      ({ range: { startIndex, startOffset, endIndex, endOffset } }) =>
+        startIndex === endIndex
+          ? strs[startIndex].slice(startOffset, endOffset)
+          : strs[startIndex].slice(startOffset) + "|" + strs[endIndex].slice(0, endOffset),
+    );
   },
   /** Move the open book to its first layout offender (report screenshots, #9). */
   revealOffender() {
