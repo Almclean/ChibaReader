@@ -112,18 +112,20 @@ Then install `ChibaReader.app` with `xcrun simctl install`. Without `tauri/custo
 All of this applies only to mobile builds (`html[data-touch="on"]`), and was verified in the iOS 26.4 Simulator in
 portrait and landscape.
 
-- **Reading space:** the page runs the full height of the screen, with a 26px top and bottom margin instead of 48px. The
+- **Reading space:** the page runs the full height of the screen, with a 40px top and bottom margin instead of 48px. The
   toolbars float over the page instead of taking space from it, and the system status bar is hidden throughout the app.
 - **Page turns:** the side margins stay as the forward and back controls, along their whole height, and swipes turn
   pages too. Tapping the page shows or hides the toolbars, which stay until the next tap.
 - **Library:** shelves and filters share one row, the header's "Import…" replaces the Library's own button, the footer is
   gone, and covers grow to fill each row. Touching and holding a card opens the shelf and edit menu, which is right-click
   only on desktop.
-- **Sheets:** Typography, Theme, Search and Lookup open as bottom sheets; the contents and notes drawers stay at the
-  side, which suits an iPad.
+- **Panels:** Typography, Theme and Search hang from the top of the screen and stop short of the bottom edge, with their
+  title bar pinned while they scroll. Typography fits portrait without scrolling and scrolls in landscape. Lookup is a
+  bottom sheet, and the contents and notes drawers stay at the side, which suits an iPad.
 - **Selection:** ChibaReader's selection toolbar has 44pt targets and follows the selection handles. A category in
   `gen/apple/Sources/chibareader/main.mm` removes the system's edit menu, except while the keyboard is up.
-- **Spine:** the lit spine now follows the columns foliate actually lays out, on every platform.
+- **Spine:** the lit spine now follows the columns foliate actually lays out, on every platform. On iPad it is a soft
+  shaded fold that fades out towards the top and bottom of the page, instead of a line.
 
 Two things to keep in mind:
 
