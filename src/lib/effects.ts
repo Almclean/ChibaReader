@@ -12,9 +12,18 @@ export interface Effects {
   glow: boolean;
   /** Mica backdrop behind the interface (Windows 11 only, #29). */
   mica: boolean;
+  /** Glow tinted by the open book's cover (#31). */
+  tint: boolean;
 }
 
-export const defaultEffects: Effects = { motion: "full", grain: true, grid: true, glow: true, mica: false };
+export const defaultEffects: Effects = {
+  motion: "full",
+  grain: true,
+  grid: true,
+  glow: true,
+  mica: false,
+  tint: true,
+};
 
 export const prefersReducedMotion = () =>
   typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -35,9 +44,16 @@ export async function loadEffects(): Promise<Effects> {
   try {
     const saved = raw ? JSON.parse(raw) : {};
     const motion: Motion = ["full", "subtle", "off"].includes(saved.motion) ? saved.motion : defaultEffects.motion;
-    const flag = (k: "grain" | "grid" | "glow" | "mica") =>
+    const flag = (k: "grain" | "grid" | "glow" | "mica" | "tint") =>
       typeof saved[k] === "boolean" ? saved[k] : defaultEffects[k];
-    return { motion, grain: flag("grain"), grid: flag("grid"), glow: flag("glow"), mica: flag("mica") };
+    return {
+      motion,
+      grain: flag("grain"),
+      grid: flag("grid"),
+      glow: flag("glow"),
+      mica: flag("mica"),
+      tint: flag("tint"),
+    };
   } catch {
     return { ...defaultEffects };
   }
@@ -54,4 +70,17 @@ export async function applyBackdrop(mica: boolean, dark: boolean) {
   if (active) document.documentElement.dataset.backdrop = "mica";
   else delete document.documentElement.dataset.backdrop;
   return active;
+}
+
+/** Tint the glow around the page from a book's cover (#31), or clear it (key null / tint off). */
+export async function applyTint(key: string | null, on: boolean) {
+  const root = document.documentElement;
+  const color = key && on ? await invoke<string | null>("cover_tint", { key }).catch(() => null) : null;
+  if (color) {
+    root.style.setProperty("--tint", color);
+    root.dataset.tint = "on";
+  } else {
+    root.style.removeProperty("--tint");
+    delete root.dataset.tint;
+  }
 }
