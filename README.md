@@ -89,6 +89,7 @@ npx playwright install chromium webkit
 npm run tauri dev        # run the app
 npm run harness          # reader harness at http://127.0.0.1:5174/?book=/books/fixtures/basic.epub
 npm run test:engines     # Chromium + WebKit layout tests
+npm run test:visual      # screenshot baselines per engine and OS (add -- --update-snapshots after an intended change)
 npm run lint             # prettier + eslint
 npm run check            # svelte-check / TypeScript
 npm run lint:rust        # rustfmt + clippy
