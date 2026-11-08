@@ -18,6 +18,8 @@
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
 	<string>3</string>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
@@ -52,6 +54,10 @@
 			<key>CFBundleTypeExtensions</key>
 			<array>
 				<string>epub</string>
+			</array>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.idpf.epub-container</string>
 			</array>
 			<key>CFBundleTypeName</key>
 			<string>EPUB book</string>

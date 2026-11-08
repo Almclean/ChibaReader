@@ -421,6 +421,8 @@ export class Reader extends EventTarget {
   #ttsRange: Range | null = null;
   /** Colour for the sentence being read. */
   readAloudColor = "#5cb8ff";
+  /** How search matches are marked on the page: a theme colour, drawn like a highlight. */
+  searchColor = "#5cb8ff";
 
   get readAloudState(): ReadAloudState {
     return this.#speechState;
@@ -531,6 +533,10 @@ export class Reader extends EventTarget {
     }
   }
 
+  #searchDraw() {
+    return { draw: Overlayer.highlight, drawOptions: { color: this.searchColor } };
+  }
+
   /** Clear the text selection in the book. */
   clearSelection(): void {
     for (const { doc } of this.contents()) doc.getSelection()?.removeAllRanges();
@@ -565,6 +571,7 @@ export class Reader extends EventTarget {
   async *search(query: string, opts: SearchOptions = {}): AsyncGenerator<SearchUpdate> {
     if (!query.trim()) return;
     for await (const r of this.view.search({
+      ...this.#searchDraw(),
       query,
       matchCase: opts.matchCase ?? false,
       matchDiacritics: opts.matchDiacritics ?? false,
@@ -678,7 +685,7 @@ export class Reader extends EventTarget {
     const tries = [query.trim(), ...words.sort((a, b) => b.length - a.length)];
     for (const q of new Set(tries)) {
       if (!q) continue;
-      for await (const r of this.view.search({ query: q, index })) {
+      for await (const r of this.view.search({ query: q, index, ...this.#searchDraw() })) {
         if (r === "done") break;
         if ("cfi" in r && r.cfi) {
           await this.view.goTo(r.cfi);

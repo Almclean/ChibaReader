@@ -113,6 +113,9 @@ export interface ImportResult {
 /** iPad: books are imported into app storage, because there are no folders to read in place. */
 export const usesImport = () => invoke<boolean>("library_uses_import").catch(() => false);
 export const importBooks = (paths: string[]) => invoke<ImportResult>("library_import", { paths });
+/** iPad: import a file dragged in from another app, which arrives as bytes rather than a path. */
+export const importDropped = async (file: File) =>
+  invoke<ImportResult>("library_import_data", await file.arrayBuffer());
 /** iPad: delete an imported book and everything kept for it. */
 export const deleteBook = (key: string) => invoke("library_delete_book", { key });
 
@@ -218,8 +221,22 @@ export const annotationsList = (key?: string) => invoke<Ann[]>("annotations_list
 export const annotationSave = (annotation: Ann) => invoke<Ann>("annotation_save", { annotation });
 export const annotationDelete = (id: string) => invoke("annotation_delete", { id });
 
+/** iPad: exports go through the system share sheet. Resolves to false when cancelled. */
+async function shareExport(name: string, ext: "md" | "csv" | "png", data: string | Uint8Array) {
+  const types = { md: "text/markdown", csv: "text/csv", png: "image/png" };
+  const file = new File([data as BlobPart], name, { type: types[ext] });
+  try {
+    await navigator.share({ files: [file] });
+    return true;
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") return false;
+    throw e;
+  }
+}
+
 /** Ask where to save, then write. Resolves to false when cancelled. */
 export async function saveExport(defaultName: string, ext: "md" | "csv" | "png", data: string | Uint8Array) {
+  if (document.documentElement.dataset.touch === "on") return shareExport(defaultName, ext, data);
   const { save } = await import("@tauri-apps/plugin-dialog");
   const names = { md: "Markdown", csv: "CSV", png: "PNG image" };
   const path = await save({ defaultPath: defaultName, filters: [{ name: names[ext], extensions: [ext] }] });

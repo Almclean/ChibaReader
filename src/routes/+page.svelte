@@ -19,6 +19,7 @@
     pickBookPath,
     pickBooksToImport,
     importBooks,
+    importDropped,
     deleteBook,
     usesImport,
     addLibraryFolder,
@@ -54,9 +55,17 @@
     saveSettings,
     saveTheme,
     settingsForBook,
+    limits,
     type ReadingSettings,
   } from "$lib/settings";
-  import { defaultChoice, presets, resolveTheme, type PagePalette, type ThemeChoice } from "$lib/theme/palettes";
+  import {
+    defaultChoice,
+    pagePalettes,
+    presets,
+    resolveTheme,
+    type PagePalette,
+    type ThemeChoice,
+  } from "$lib/theme/palettes";
   import { warm } from "$lib/theme/warmth";
   import {
     applyBackdrop,
@@ -99,6 +108,7 @@
   import SearchPanel from "$lib/components/SearchPanel.svelte";
   import Lightbox from "$lib/components/Lightbox.svelte";
   import SelectionToolbar from "$lib/components/SelectionToolbar.svelte";
+  import SettingsPanel from "$lib/components/SettingsPanel.svelte";
   import AnnotationsPanel from "$lib/components/AnnotationsPanel.svelte";
   import QuoteCard from "$lib/components/QuoteCard.svelte";
   import LookupPopover from "$lib/components/LookupPopover.svelte";
@@ -153,6 +163,9 @@
   const touch = $derived(importMode);
   /** Space above and below the text on iPad, where the desktop page has a 48px margin. */
   const TOUCH_PAGE_MARGIN = 40;
+  const isMac = navigator.platform.startsWith("Mac");
+  const modifier = isMac ? "⌘" : "Ctrl+";
+  const comma = isMac ? "," : "comma";
   let scan = $state<ScanProgress | null>(null);
   let shelves = $state<ShelfDef[]>([]);
   let textIndex = $state<TextIndexStatus | null>(null);
@@ -162,7 +175,7 @@
     await openPath(path);
     await reader?.goToMatch(section, query).catch(() => null);
   }
-  let panel = $state<"none" | "typography" | "theme" | "search">("none");
+  let panel = $state<"none" | "typography" | "theme" | "search" | "settings">("none");
   // Reader interactions (#40, #44): an open footnote (its href), link history, a lightbox image.
   let footnote = $state<string | null>(null);
   let canGoBack = $state(false);
@@ -374,7 +387,10 @@
     const t = theme;
     const apply = () => {
       applyTheme(t.chrome, t.page);
-      untrack(() => reader?.setTypography(typography(settings)));
+      untrack(() => {
+        if (reader) reader.searchColor = t.page.highlights[0];
+        reader?.setTypography(typography(settings));
+      });
     };
     const switched = appliedPeriod !== undefined && period !== appliedPeriod;
     appliedPeriod = period;
@@ -387,7 +403,7 @@
     fontSize: s.fontSize,
     lineHeight: s.lineHeight,
     measure: s.measure,
-    justify: s.justify,
+    justify: s.justify && !narrowColumn,
     hyphenate: s.hyphenate,
     overridePublisher: !s.publisherStyles,
     ink: theme.page.ink,
@@ -395,9 +411,13 @@
     selection: theme.page.selection,
     link: theme.page.ink,
   });
-  // The lit spine follows the columns actually laid out.
   let columnCount = $state(1);
-  const twoColumns = $derived(!!info && !info.fixedLayout && !settings.scrolled && columnCount === 2);
+  /** Justified text opens wide word gaps once a line holds fewer than about 45 characters. */
+  const narrowColumn = $derived(stageWidth > 0 && (stageWidth * 0.9) / columnCount / (settings.fontSize * 0.5) < 45);
+  $effect(() => {
+    void narrowColumn;
+    untrack(() => reader?.setTypography(typography(settings)));
+  });
   // A resize changes the column count without necessarily moving the reading position.
   $effect(() => {
     if (!stageWidth) return;
@@ -434,6 +454,7 @@
         typography(settings),
         { extraCss: fontFaceCss(), footnoteHost: noteHost, touch },
       );
+      reader.searchColor = theme.page.highlights[0];
       reader.addEventListener("relocate", (e) => onRelocate((e as CustomEvent<ReaderLocation>).detail));
       reader.addEventListener("footnote", (e) => (footnote = (e as CustomEvent<{ href: string }>).detail.href));
       reader.addEventListener(
@@ -529,6 +550,56 @@
   async function removeFolder(id: number) {
     await removeLibraryFolder(id).catch(() => {});
     await refreshRecent();
+  }
+
+  /** Commands from the macOS menu bar and iPad keyboard shortcuts. */
+  function runCommand(id: string) {
+    const toggle = (p: typeof panel) => (panel = panel === p ? "none" : p);
+    const size = (d: number) =>
+      changeSettings({
+        fontSize: Math.min(limits.fontSize.max, Math.max(limits.fontSize.min, settings.fontSize + d)),
+      });
+    const commands: Record<string, () => unknown> = {
+      open: chooseFile,
+      library: () => info && backToLibrary(),
+      settings: () => toggle("settings"),
+      typography: () => toggle("typography"),
+      theme: () => toggle("theme"),
+      search: () => info && toggle("search"),
+      contents: () => info && (tocOpen = !tocOpen),
+      notes: () => info && (notesOpen = !notesOpen),
+      bookmark: () => info && toggleBookmark(),
+      bigger: () => size(1),
+      smaller: () => size(-1),
+      back: () => canGoBack && reader?.back(),
+      next: () => reader?.next(),
+      previous: () => reader?.prev(),
+    };
+    commands[id]?.();
+  }
+
+  /** iPad: panels and drawers follow the system's Larger Text setting. */
+  function fitTextSize() {
+    const probe = document.createElement("span");
+    probe.style.font = "-apple-system-body";
+    document.body.append(probe);
+    const size = parseFloat(getComputedStyle(probe).fontSize);
+    probe.remove();
+    const zoom = Math.min(1.4, Math.max(1, (size || 17) / 17));
+    document.documentElement.style.setProperty("--text-zoom", zoom.toFixed(2));
+  }
+
+  async function importFromDrop(files: FileList | undefined) {
+    const epubs = [...(files ?? [])].filter((f) => f.name.toLowerCase().endsWith(".epub"));
+    if (!epubs.length) return;
+    try {
+      let last: string | undefined;
+      for (const file of epubs) last = (await importDropped(file)).paths.at(-1);
+      await refreshRecent();
+      if (epubs.length === 1 && last && !info) openPath(last);
+    } catch (e) {
+      error = friendly(e);
+    }
   }
 
   async function removeBook(key: string) {
@@ -752,9 +823,38 @@
       chooseFile();
       return;
     }
+    if (isMac && event.ctrlKey && event.metaKey && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      toggleFullscreen();
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && info) {
       event.preventDefault();
       panel = "search";
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+      const size = (d: number) =>
+        changeSettings({
+          fontSize: Math.min(limits.fontSize.max, Math.max(limits.fontSize.min, settings.fontSize + d)),
+        });
+      const shortcuts: Record<string, () => unknown> = {
+        ",": () => (panel = "settings"),
+        "=": () => size(1),
+        "+": () => size(1),
+        "-": () => size(-1),
+        b: () => info && toggleBookmark(),
+      };
+      const shortcut = shortcuts[event.key.toLowerCase()];
+      if (shortcut) {
+        event.preventDefault();
+        shortcut();
+        return;
+      }
+    }
+    if (isMac && event.metaKey && event.key === "[" && canGoBack) {
+      event.preventDefault();
+      reader?.back();
       return;
     }
     if (event.key === "Escape") {
@@ -821,6 +921,7 @@
     });
     // macOS: the OS asks a running app to open a double-clicked .epub (see lib.rs).
     const unlistenOpen = listen<string>("open-file", (event) => openPath(event.payload));
+    const unlistenMenu = listen<string>("menu", (event) => runCommand(event.payload));
     const unlistenScan = onScanProgress(onScan);
     const unlistenText = onFulltextProgress((s) => (textIndex = s));
     usesImport().then((v) => {
@@ -836,6 +937,15 @@
       };
       viewport?.addEventListener("resize", fitKeyboard);
       viewport?.addEventListener("scroll", fitKeyboard);
+      fitTextSize();
+      document.addEventListener("visibilitychange", fitTextSize);
+      (window as unknown as { __chibaCommand: typeof runCommand }).__chibaCommand = runCommand;
+      // EPUBs dragged in from Files or another app.
+      window.addEventListener("dragover", (e) => e.preventDefault());
+      window.addEventListener("drop", (e) => {
+        e.preventDefault();
+        void importFromDrop(e.dataTransfer?.files);
+      });
     });
     fulltextStatus()
       .then((s) => (textIndex = s))
@@ -998,6 +1108,7 @@
     return () => {
       unlisten.then((fn) => fn());
       unlistenOpen.then((fn) => fn());
+      unlistenMenu.then((fn) => fn());
       unlistenScan.then((fn) => fn());
       unlistenText.then((fn) => fn());
       ro.disconnect();
@@ -1022,11 +1133,19 @@
 >
   <header class="chrome-grain">
     <div class="left">
-      <button class="icon glow-hover" aria-label="Library" title="Library" onclick={backToLibrary} disabled={!info}>
+      <button
+        class="icon glow-hover"
+        hidden={touch && !info}
+        aria-label="Library"
+        title="Library"
+        onclick={backToLibrary}
+        disabled={!info}
+      >
         <Icon name="library" />
       </button>
       <button
         class="icon glow-hover"
+        hidden={touch && !info}
         aria-label="Contents"
         title="Contents"
         aria-pressed={tocOpen}
@@ -1040,14 +1159,17 @@
     <div class="right">
       <button
         class="tool glow-hover"
+        aria-label="Typography"
         aria-pressed={panel === "typography"}
         onclick={() => (panel = panel === "typography" ? "none" : "typography")}
-        data-testid="typography-button"><span class="aa" aria-hidden="true">Aa</span>Typography</button
+        data-testid="typography-button"
+        ><span class="aa" aria-hidden="true">Aa</span><span class="label">Typography</span></button
       >
       <button
         class="icon glow-hover"
+        hidden={touch && !info}
         aria-label="Search in book"
-        title="Search in book (Ctrl+F)"
+        title="Search in book ({modifier}F)"
         aria-pressed={panel === "search"}
         disabled={!info}
         onclick={() => (panel = panel === "search" ? "none" : "search")}
@@ -1056,6 +1178,7 @@
       <button
         class="icon glow-hover"
         class:marked={!!bookmarkHere}
+        hidden={touch && !info}
         aria-label={bookmarkHere ? "Remove bookmark" : "Bookmark this page"}
         title={bookmarkHere ? "Remove bookmark" : "Bookmark this page"}
         aria-pressed={!!bookmarkHere}
@@ -1065,6 +1188,7 @@
       >
       <button
         class="icon glow-hover"
+        hidden={touch && !info}
         aria-label="Notes and highlights"
         title="Notes and highlights"
         aria-pressed={notesOpen}
@@ -1074,6 +1198,7 @@
       >
       <button
         class="icon glow-hover"
+        hidden={touch && !info}
         aria-label="Read aloud"
         title={canSpeak ? "Read aloud" : "Read aloud needs system voices (on Linux, install speech-dispatcher)"}
         aria-pressed={playerOpen}
@@ -1083,17 +1208,30 @@
       >
       <button
         class="tool glow-hover"
+        hidden={touch}
         aria-pressed={panel === "theme"}
         onclick={() => (panel = panel === "theme" ? "none" : "theme")}
-        data-testid="theme-button"><Icon name="theme" size={18} />{theme.chrome.name}</button
+        data-testid="theme-button"><Icon name="theme" size={18} />Theme</button
       >
-      <button class="open glow-hover" onclick={chooseFile} data-testid="open-button"
+      <button
+        class="icon glow-hover"
+        aria-label="Settings"
+        title="Settings ({modifier}{comma})"
+        aria-pressed={panel === "settings"}
+        onclick={() => (panel = panel === "settings" ? "none" : "settings")}
+        data-testid="settings-button"><Icon name="settings" size={18} /></button
+      >
+      <button class="open glow-hover" hidden={touch && !!info} onclick={chooseFile} data-testid="open-button"
         ><Icon name="folder" size={18} />{touch ? "Import…" : "Open EPUB…"}</button
       >
     </div>
   </header>
 
   <div class="body" class:sheet={touch && panel !== "none"}>
+    {#if touch && (tocOpen || notesOpen) && info}
+      <button class="drawer-scrim" aria-label="Close panel" onclick={() => ((tocOpen = false), (notesOpen = false))}
+      ></button>
+    {/if}
     {#if tocOpen && info}
       <TocDrawer toc={info.toc} current={location?.tocLabel} onselect={goToHref} onclose={() => (tocOpen = false)} />
     {/if}
@@ -1105,7 +1243,6 @@
         <span class="corner tr" aria-hidden="true"></span>
         <span class="corner bl" aria-hidden="true"></span>
         <span class="corner br" aria-hidden="true"></span>
-        {#if twoColumns && !touch}<span class="spine" aria-hidden="true"></span>{/if}
         {#if canGoBack && info}
           <button class="back glow-hover" onclick={() => reader?.back()} title="Back (Alt+←)" data-testid="back"
             ><Icon name="prev" size={14} />Back</button
@@ -1157,8 +1294,6 @@
               onshelfdelete={deleteShelf}
               onshelfset={setOnShelf}
               onedited={refreshRecent}
-              {textIndex}
-              ontextpause={(p) => fulltextPause(p).then((s) => (textIndex = s))}
               onopenmatch={openMatch}
               onopen={openPath}
               onopenfile={chooseFile}
@@ -1181,25 +1316,45 @@
           {#if panel === "search" && reader}
             <SearchPanel {reader} path={bookPath} onclose={() => (panel = "none")} />
           {:else if panel === "typography"}
-            <TypographyPanel
-              {settings}
-              onchange={changeSettings}
-              onclose={() => (panel = "none")}
+            <TypographyPanel {settings} onchange={changeSettings} onclose={() => (panel = "none")}>
+              {#if touch}
+                <div class="aa-themes" role="radiogroup" aria-label="Theme">
+                  {#each presets as p (p.id)}
+                    {@const palette = pagePalettes.find((x) => x.id === p.page)!}
+                    <button
+                      role="radio"
+                      aria-checked={theme.chrome.id === p.chrome && theme.page.id.startsWith(p.page)}
+                      aria-label={p.name}
+                      style="background: {palette.page}; color: {palette.ink}"
+                      onclick={() => pickTheme({ chrome: p.chrome, page: p.page })}>Aa</button
+                    >
+                  {/each}
+                  <button class="more" onclick={() => (panel = "theme")}>More…</button>
+                </div>
+              {/if}
+            </TypographyPanel>
+          {:else if panel === "settings"}
+            <SettingsPanel
               {comfort}
               oncomfort={changeComfort}
-              onfullscreen={toggleFullscreen}
+              {effects}
+              oneffects={changeEffects}
+              {micaSupported}
+              {period}
+              autoUpdate={updatePrefs?.auto}
+              onautoupdate={updatePrefs ? setAutoUpdate : undefined}
+              {textIndex}
+              ontextpause={(p) => fulltextPause(p).then((s) => (textIndex = s))}
+              onfullscreen={touch ? undefined : toggleFullscreen}
+              onclose={() => (panel = "none")}
             />
           {:else}
             <ThemePanel
               choice={themeChoice}
               {customPages}
-              {effects}
-              {micaSupported}
               {comfort}
               oncomfort={changeComfort}
-              {period}
               onpick={pickTheme}
-              oneffects={changeEffects}
               onsave={saveCustomPage}
               ondelete={deleteCustomPage}
               onclose={() => (panel = "none")}
@@ -1245,17 +1400,6 @@
       />
     {:else}
       <span class="hud">Local-first · DRM-free EPUB{appVersion ? ` · v${appVersion}` : ""}</span>
-      {#if updatePrefs}
-        <label class="hud updates" title="Once a day, ChibaReader asks GitHub whether a newer release exists">
-          <input
-            type="checkbox"
-            checked={updatePrefs.auto}
-            onchange={(e) => setAutoUpdate(e.currentTarget.checked)}
-            data-testid="auto-update"
-          />
-          Check for updates
-        </label>
-      {/if}
     {/if}
   </footer>
 </main>
@@ -1308,6 +1452,9 @@
     onhighlight={highlight}
     onnote={addNote}
     oncopy={() => navigator.clipboard.writeText(selection?.text ?? "").catch(() => {})}
+    onshare={touch && navigator.share
+      ? () => navigator.share({ text: selection?.text ?? "" }).catch(() => {})
+      : undefined}
     oncard={openCard}
     onlookup={selection.annotation
       ? undefined
@@ -1383,6 +1530,17 @@
   main[data-touch="on"] .empty {
     inset: 52px 0 0 0;
   }
+  main[data-touch="on"] .brand,
+  main[data-touch="on"] .label {
+    display: none;
+  }
+  main[data-touch="on"] > header :global([hidden]) {
+    display: none;
+  }
+  /* The toolbar stays above an open panel, so the button that opened it can close it. */
+  main[data-touch="on"]:has(.body.sheet) > header {
+    z-index: 21;
+  }
   main[data-touch="on"][data-reading="true"] .frame {
     border-radius: 0;
   }
@@ -1394,27 +1552,44 @@
     opacity: 0.45;
     pointer-events: auto;
   }
+  /* Controls inside panels and drawers meet the 44pt touch minimum. */
+  main[data-touch="on"] :is(.popover, .body > aside) :global(:is(button, select):not(.swatch, .color)) {
+    min-height: 44px;
+  }
+  main[data-touch="on"] :is(.popover :global(.panel), .body > :global(aside.drawer)) {
+    zoom: var(--text-zoom, 1);
+  }
+  main[data-touch="on"] :is(.popover, .body > aside) :global(button.icon) {
+    width: 44px;
+    height: 44px;
+  }
+  main[data-touch="on"] :is(.popover, .body > aside) :global(label.toggle) {
+    min-height: 44px;
+  }
+  main[data-touch="on"] > header :global(button) {
+    min-height: 44px;
+  }
   /* While a sheet is open, it and its scrim sit above the floating toolbars. */
   .body.sheet {
     position: relative;
     z-index: 20;
   }
-  /* Panels hang from the top, so their title stays put as the content changes height, and they
-     stop short of the bottom edge. Anything taller than the screen scrolls inside the panel. */
+  /* Panels hang from the toolbar, like an iPad popover, leaving the page beside them visible. They
+     stop short of the bottom edge, and anything taller than the screen scrolls inside the panel. */
   main[data-touch="on"] .popover {
     position: fixed;
-    top: max(12px, env(safe-area-inset-top));
+    top: calc(56px + env(safe-area-inset-top));
     left: 12px;
     right: 12px;
     bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--keyboard, 0px));
     z-index: 30;
     display: flex;
-    justify-content: center;
+    justify-content: flex-end;
     align-items: flex-start;
     pointer-events: none;
   }
   main[data-touch="on"] .popover :global(.panel) {
-    width: min(540px, 100%);
+    width: min(420px, 100%);
     max-width: 100%;
     max-height: 100%;
     overflow-y: auto;
@@ -1437,7 +1612,53 @@
     inset: 0;
     z-index: 29;
     border: 0;
-    background: rgba(0, 0, 0, 0.35);
+    background: transparent;
+  }
+  /* Too little width for a drawer beside the page: it slides over instead, without repaginating. */
+  .drawer-scrim {
+    display: none;
+  }
+  @media (max-width: 1099px) {
+    main[data-touch="on"] .body > :global(aside.drawer) {
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      z-index: 8;
+    }
+    main[data-touch="on"] .body > :global(aside[data-testid="toc"]) {
+      left: 0;
+    }
+    main[data-touch="on"] .body > :global(aside[data-testid="annotations-panel"]) {
+      right: 0;
+    }
+    main[data-touch="on"] .drawer-scrim {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 7;
+      border: 0;
+      background: rgba(0, 0, 0, 0.35);
+    }
+  }
+  .aa-themes {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+  }
+  .aa-themes button {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 15px;
+  }
+  .aa-themes button[aria-checked="true"] {
+    outline: 2px solid var(--accent);
+  }
+  .aa-themes .more {
+    grid-column: 1 / -1;
+    background: transparent;
+    color: var(--ui);
   }
 
   /* Zero-chrome (#48): fade, never collapse, so nothing reflows. */
@@ -1557,7 +1778,7 @@
   }
   .note .kicker {
     font:
-      500 10px "JetBrains Mono Variable",
+      500 12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.24em;
@@ -1733,7 +1954,11 @@
     position: absolute;
     inset: 0;
   }
+  main[data-chrome="hidden"] .corner {
+    opacity: 0;
+  }
   .corner {
+    transition: opacity 0.4s ease;
     position: absolute;
     width: 16px;
     height: 16px;
@@ -1765,17 +1990,6 @@
     bottom: 10px;
     border-bottom-width: 1.5px;
     border-right-width: 1.5px;
-  }
-  .spine {
-    position: absolute;
-    left: 50%;
-    top: 44px;
-    bottom: 44px;
-    width: 1px;
-    background: color-mix(in srgb, var(--accent) 35%, transparent);
-    box-shadow: 0 0 16px 1px color-mix(in srgb, var(--accent) 25%, transparent);
-    pointer-events: none;
-    z-index: 1;
   }
   .turn {
     position: absolute;
@@ -1841,20 +2055,9 @@
     color: var(--ui);
     z-index: 6;
   }
-  .updates {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-left: auto;
-    cursor: pointer;
-  }
-  .updates input {
-    accent-color: var(--accent);
-    margin: 0;
-  }
   .hud {
     font:
-      11px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.14em;

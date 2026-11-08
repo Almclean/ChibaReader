@@ -10,7 +10,6 @@
     type LibraryFolder,
     type ScanProgress,
     type TextHit,
-    type TextIndexStatus,
   } from "$lib/books";
   import {
     displayTitle,
@@ -49,8 +48,6 @@
     onshelfdelete = () => {},
     onshelfset = () => {},
     onedited = () => {},
-    textIndex = null,
-    ontextpause = () => {},
     onopenmatch = () => {},
   }: {
     books: LibraryBook[];
@@ -71,8 +68,6 @@
     onshelfdelete?: (id: number) => void;
     onshelfset?: (id: number, key: string, on: boolean) => void;
     onedited?: () => void;
-    textIndex?: TextIndexStatus | null;
-    ontextpause?: (paused: boolean) => void;
     onopenmatch?: (path: string, section: number, query: string) => void;
   } = $props();
 
@@ -163,7 +158,11 @@
   let deleting = $state(false);
   function placeMenu(x: number, y: number, book: LibraryBook) {
     deleting = false;
-    menu = { x: Math.min(x, innerWidth - 240), y: Math.min(y, innerHeight - (importMode ? 280 : 220)), book };
+    menu = {
+      x: Math.min(x, innerWidth - 240),
+      y: Math.max(12, Math.min(y, innerHeight - (importMode ? 340 : 220))),
+      book,
+    };
   }
   function openMenu(e: MouseEvent, book: LibraryBook) {
     e.preventDefault();
@@ -446,14 +445,6 @@
           {/if}
         </span>
       {/if}
-      {#if textIndex && textIndex.total && (textIndex.indexed < textIndex.total || textIndex.paused)}
-        <span class="scan" role="status" data-testid="text-index-status">
-          Text search {textIndex.indexed}/{textIndex.total}
-          <button class="link" onclick={() => ontextpause(!textIndex.paused)}
-            >{textIndex.paused ? "Resume" : "Pause"}</button
-          >
-        </span>
-      {/if}
     </div>
   </div>
 
@@ -644,21 +635,6 @@
         >
         <button role="menuitem" onclick={() => (deleting = false)}><span class="check"></span>Cancel</button>
       {:else}
-        {#each collections as s (s.id)}
-          {@const on = s.keys.includes(book.key)}
-          <button role="menuitemcheckbox" aria-checked={on} onclick={() => onshelfset(s.id, book.key, !on)}
-            ><span class="check">{on ? "✓" : ""}</span>{s.name}</button
-          >
-        {:else}
-          <p class="muted small">No collections yet.</p>
-        {/each}
-        <button
-          role="menuitem"
-          onclick={() => {
-            menu = null;
-            creating = true;
-          }}><span class="check">+</span>New shelf…</button
-        >
         <button role="menuitem" onclick={() => (onopen(book.path), (menu = null))}
           ><span class="check"></span>Open</button
         >
@@ -669,6 +645,21 @@
             editing = book;
             menu = null;
           }}><span class="check"></span>Edit details…</button
+        >
+        {#each collections as s (s.id)}
+          {@const on = s.keys.includes(book.key)}
+          <button role="menuitemcheckbox" aria-checked={on} onclick={() => onshelfset(s.id, book.key, !on)}
+            ><span class="check">{on ? "✓" : ""}</span>{s.name}</button
+          >
+        {:else}
+          <p class="muted small">No shelves yet.</p>
+        {/each}
+        <button
+          role="menuitem"
+          onclick={() => {
+            menu = null;
+            creating = true;
+          }}><span class="check">+</span>New shelf…</button
         >
         {#if importMode}
           <button role="menuitem" class="danger" data-testid="menu-delete" onclick={() => (deleting = true)}
@@ -711,6 +702,23 @@
     display: contents;
   }
   /* iPad: shelves and filters share a row, and the toolbar sits closer to the top. */
+  :global(html[data-touch="on"]) .menu {
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+  }
+  :global(html[data-touch="on"]) .menu button {
+    min-height: 44px;
+    font-size: 15px;
+  }
+  /* Pills and links keep their size and gain a 44pt touch area. */
+  :global(html[data-touch="on"]) :is(.chips button, .shelves button, .link) {
+    position: relative;
+  }
+  :global(html[data-touch="on"]) :is(.chips button, .shelves button, .link)::after {
+    content: "";
+    position: absolute;
+    inset: -9px -3px;
+  }
   :global(html[data-touch="on"]) .toolbar {
     padding: 10px 24px 8px;
   }
@@ -727,7 +735,7 @@
   .kicker {
     margin: 0;
     font:
-      500 11px "JetBrains Mono Variable",
+      500 12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.3em;
@@ -861,7 +869,7 @@
     border-radius: 4px;
     color: var(--accentB);
     font:
-      10px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
   }
@@ -886,7 +894,7 @@
     margin: 0;
   }
   .small {
-    font-size: 11px;
+    font-size: 12px;
     margin-top: 10px;
   }
   .shelves {
@@ -955,7 +963,7 @@
   }
   .s {
     font:
-      10px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     color: var(--accentB);
@@ -1038,7 +1046,7 @@
   }
   .n {
     font-family: "JetBrains Mono Variable", ui-monospace, monospace;
-    font-size: 10px;
+    font-size: 12px;
     color: var(--muted);
     margin-left: 4px;
   }
@@ -1048,7 +1056,7 @@
     align-items: center;
     gap: 8px;
     font:
-      11px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     color: var(--muted);
@@ -1131,7 +1139,7 @@
   }
   .mpct {
     font:
-      10px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     color: var(--accent);
@@ -1235,7 +1243,7 @@
   .keys {
     margin: 0;
     font:
-      11px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     color: var(--muted);
@@ -1317,7 +1325,7 @@
     padding: 6px;
     border-left-width: 2px;
     font:
-      600 9px/1.2 "Literata Variable",
+      600 12px/1.2 "Literata Variable",
       Georgia,
       serif;
     overflow: hidden;
@@ -1336,7 +1344,7 @@
   }
   .pha {
     font:
-      10px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.08em;
@@ -1372,7 +1380,7 @@
     position: absolute;
     left: -12px;
     right: -12px;
-    top: 212px;
+    top: calc(var(--card-h, 210px) + 2px);
     height: 8px;
     border-radius: 2px;
     background: linear-gradient(var(--raised), var(--surface));
@@ -1419,7 +1427,7 @@
   }
   .lpct {
     font:
-      11px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     color: var(--accent);

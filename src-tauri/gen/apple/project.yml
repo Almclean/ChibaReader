@@ -45,6 +45,7 @@ targets:
       path: chibareader_iOS/Info.plist
       properties:
         LSRequiresIPhoneOS: true
+        LSSupportsOpeningDocumentsInPlace: false
         ITSAppUsesNonExemptEncryption: false
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
