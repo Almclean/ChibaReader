@@ -60,5 +60,14 @@
         "role": "Viewer"
       }
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVGNTZFN0U3MjE0MjhDODkKUldTSmpFSWg1K2RXN3lnSmJBWkV0d1NldmFzWE5XK3lmSHAvakpvWE1JSnp3cS9ReHFBcjBtRmsK",
+      "endpoints": ["https://github.com/Almclean/ChibaReader/releases/latest/download/latest.json"],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

@@ -1,7 +1,7 @@
 name: Release
 
 # Push a version tag (e.g. v0.1.0) on a commit whose CI is green. Builds installers for all
-# three platforms and attaches them to a draft pre-release for review before publishing (#72).
+# three platforms and attaches them to a draft release for review before publishing (#72).
 #
 # Run it by hand (Actions → Release → Run workflow) for a dry run: the same builds, uploaded as
 # workflow artifacts instead of a release.
@@ -52,6 +52,7 @@ jobs:
     env:
       # Secrets can't be tested in `if:` directly; these say whether each kind is configured.
       HAS_WINDOWS_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
+      HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Linux WebKitGTK dependencies
@@ -73,22 +74,33 @@ jobs:
 
       # Windows code signing (#60) through Azure Artifact Signing (formerly Trusted Signing):
       # the certificate never leaves Azure, so CI only holds a service principal.
-      - name: Windows signing
+      - name: Windows signing tool
         if: runner.os == 'Windows' && env.HAS_WINDOWS_SIGNING == 'true'
+        run: cargo install trusted-signing-cli --locked
+      # Build-time config for what is configured: Windows signing, and signed update packages
+      # plus latest.json for the updater (#61), which need the updater's private key.
+      - name: Release config
         shell: bash
         env:
+          WINDOWS_SIGNING: ${{ runner.os == 'Windows' && env.HAS_WINDOWS_SIGNING == 'true' }}
           ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
           ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
           PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
         run: |
-          cargo install trusted-signing-cli --locked
           node -e '
-            const { ENDPOINT, ACCOUNT, PROFILE } = process.env;
-            const cmd = `trusted-signing-cli -e ${ENDPOINT} -a ${ACCOUNT} -c ${PROFILE} -d ChibaReader %1`;
-            require("fs").writeFileSync("src-tauri/tauri.signing.conf.json",
-              JSON.stringify({ bundle: { windows: { signCommand: cmd } } }));
+            const { WINDOWS_SIGNING, HAS_UPDATER_KEY, ENDPOINT, ACCOUNT, PROFILE } = process.env;
+            const bundle = {};
+            if (WINDOWS_SIGNING === "true")
+              bundle.windows = { signCommand: `trusted-signing-cli -e ${ENDPOINT} -a ${ACCOUNT} -c ${PROFILE} -d ChibaReader %1` };
+            if (HAS_UPDATER_KEY === "true") bundle.createUpdaterArtifacts = true;
+            if (Object.keys(bundle).length) {
+              require("fs").writeFileSync("src-tauri/tauri.release.conf.json", JSON.stringify({ bundle }));
+              console.log("Using", Object.keys(bundle).join(", "));
+            } else console.log("No signing configured: unsigned build");
           '
-          echo "SIGN_ARGS=--config src-tauri/tauri.signing.conf.json" >> "$GITHUB_ENV"
+          if [ -f src-tauri/tauri.release.conf.json ]; then
+            echo "RELEASE_ARGS=--config src-tauri/tauri.release.conf.json" >> "$GITHUB_ENV"
+          fi
 
       - uses: tauri-apps/tauri-action@v0
         id: tauri
@@ -97,14 +109,18 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           # No tag on a dry run: build only.
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: ChibaReader ${{ github.ref_name }}
           releaseBody: Release notes are being prepared.
           releaseDraft: true
-          prerelease: true
-          args: ${{ matrix.args }} ${{ env.SIGN_ARGS }}
+          # The updater follows the latest full release, so only tags like v1.1.0-beta.1 are
+          # pre-releases.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          args: ${{ matrix.args }} ${{ env.RELEASE_ARGS }}
 
       - name: Collect dry-run builds
         if: github.ref_type != 'tag'
