@@ -19,6 +19,14 @@ const SCHEMA_VERSION: i64 = 7;
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version > 0 && version < SCHEMA_VERSION {
+            // Rollback safety (#61): keep a copy of the library as the older version left it,
+            // before changing its schema. One backup per schema version, replaced each time.
+            let backup = path.with_extension(format!("v{version}.bak"));
+            let _ = std::fs::remove_file(&backup);
+            conn.execute("VACUUM INTO ?1", [backup.to_string_lossy()])?;
+        }
         migrate(&conn)?;
         Ok(Self(Mutex::new(conn)))
     }
@@ -128,7 +136,12 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
              CREATE INDEX annotations_key ON annotations(key);",
         )?;
     }
-    conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+    // Never lower it: an older build opening a newer library (after a rollback) must leave the
+    // version alone, or the next upgrade would re-run migrations that already ran (#61).
+    if version < SCHEMA_VERSION {
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    }
+    Ok(())
 }
 
 pub fn now() -> i64 {
@@ -282,6 +295,46 @@ impl Store {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn upgrades_back_up_the_library_first_and_never_lower_the_version() {
+        let dir = std::env::temp_dir().join(format!("chiba-store-{}", now()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("library.db");
+        // A library as version 6 left it (before annotations).
+        drop(Store::open(&db).unwrap());
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch("DROP TABLE annotations; PRAGMA user_version = 6;")
+                .unwrap();
+        }
+        let store = Store::open(&db).unwrap();
+        assert!(
+            dir.join("library.v6.bak").exists(),
+            "backup before migrating"
+        );
+        let version: i64 = store
+            .conn()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        drop(store);
+
+        // A newer build's library opened by this one (a rollback): left as it is.
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+                .unwrap();
+        }
+        let store = Store::open(&db).unwrap();
+        let version: i64 = store
+            .conn()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION + 1);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn progress_survives_a_move() {

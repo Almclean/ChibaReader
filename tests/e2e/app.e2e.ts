@@ -736,6 +736,22 @@ test("contents drawer navigates to a chapter (#17)", async () => {
   });
 });
 
+test("update checks can be turned off, and stay off (#61)", async () => {
+  const box = `return document.querySelector('[data-testid="auto-update"]')`;
+  await withApp("updates-off", async (app) => {
+    assert.equal(await app.waitFor<boolean>(`${box}?.checked`), true, "on by default");
+    await click(app, '[data-testid="auto-update"]');
+    await app.waitFor(`${box}.checked === false`);
+    // The version is shown beside it.
+    assert.match(await app.exec<string>(`return document.querySelector("footer").textContent`), /v\d+\.\d+\.\d+/);
+  });
+  await withApp("updates-off-relaunch", async (app) => {
+    await app.waitFor(`return !!document.querySelector('[data-testid="auto-update"]')`);
+    assert.equal(await app.exec<boolean>(`${box}.checked`), false);
+    await click(app, '[data-testid="auto-update"]');
+  });
+});
+
 test("recently opened books are listed on the start screen", async () => {
   await withApp("recent", async (app) => {
     await openBook(app, "epub2-ncx");

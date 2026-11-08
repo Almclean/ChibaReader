@@ -32,6 +32,11 @@ pub fn run() {
             let _ = window.set_focus();
         }
     }));
+    // Auto-update (#61): signed manifests on GitHub Releases; the check itself is in the UI.
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
