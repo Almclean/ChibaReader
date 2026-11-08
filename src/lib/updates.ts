@@ -31,6 +31,9 @@ export function parseUpdatePrefs(raw: string | null): UpdatePrefs {
 export const checkDue = (prefs: UpdatePrefs, now: number): boolean =>
   prefs.auto && (now - prefs.lastCheck >= CHECK_EVERY || prefs.lastCheck > now);
 
+/** Linux packages and the Flatpak update through the system; only the AppImage updates itself. */
+export const updatesSupported = () => invoke<boolean>("updates_supported").catch(() => false);
+
 export async function loadUpdatePrefs(): Promise<UpdatePrefs> {
   return parseUpdatePrefs(await invoke<string | null>("get_pref", { key: KEY }).catch(() => null));
 }
