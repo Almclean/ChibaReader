@@ -527,10 +527,13 @@ export class View extends HTMLElement {
         for (const { range, excerpt } of matcher(doc, query))
             yield { cfi: this.getCFI(index, range), excerpt }
     }
-    async * #searchBook(matcher, query) {
+    async * #searchBook(matcher, query, indexes) {
         const { sections } = this.book
         for (const [index, { createDocument }] of sections.entries()) {
             if (!createDocument) continue
+            // ChibaReader patch (#41): only the sections that can match (pre-filtered in Rust)
+            // are parsed; parsing every section dominated search time on long books.
+            if (indexes && !indexes.includes(index)) continue
             const doc = await createDocument()
             const subitems = Array.from(matcher(doc, query), ({ range, excerpt }) =>
                 ({ cfi: this.getCFI(index, range), excerpt }))
@@ -544,12 +547,12 @@ export class View extends HTMLElement {
         this.#searchDraw = opts.draw ?? Overlayer.outline
         this.#searchDrawOptions = opts.drawOptions
         const { searchMatcher } = await import('./search.js')
-        const { query, index } = opts
+        const { query, index, indexes } = opts
         const matcher = searchMatcher(textWalker,
             { defaultLocale: this.language, ...opts })
         const iter = index != null
             ? this.#searchSection(matcher, query, index)
-            : this.#searchBook(matcher, query)
+            : this.#searchBook(matcher, query, indexes)
 
         const list = []
         this.#searchResults.set(index, list)

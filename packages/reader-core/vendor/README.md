@@ -17,6 +17,11 @@
     starts instead of not moving at all (#70).
   - `epubcfi.js` `partsToNode()` and `nodeToParts()`: soft hyphens (U+00AD) are zero-width in character
     offsets, so CFIs don't change when the reader inserts soft hyphens for hyphenation (#20).
+  - `search.js` `search()`: accent-insensitive substring search folds the text once and uses `indexOf`
+    (with a map back to original offsets) instead of comparing every grapheme with `Intl.Collator`, which
+    took 13–35 s on a 325k-word book (#41). Whole-word search still uses the segmenter.
+  - `view.js` `search()`: accepts `indexes` to search only some sections (the app pre-filters chapters
+    that can match in Rust, #41), since parsing every section dominated search time on long books.
 
 ### Upgrading
 
