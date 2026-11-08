@@ -53,3 +53,42 @@ code-signing keys must now live in hardware.
 | `AZURE_SIGNING_PROFILE`  | variable | The certificate profile name                                            |
 
 The workflow then signs the app executable and both installers with `trusted-signing-cli`.
+
+## Auto-update (#61)
+
+Installed copies check `https://github.com/Almclean/ChibaReader/releases/latest/download/latest.json` a few seconds
+after launch, at most once a day. Readers can turn this off with **Check for updates** at the bottom of the start
+screen. When a newer version exists, a small card offers **Restart to update**; nothing installs without that click.
+
+- The updater only installs a package signed by the private key that matches the public key in
+  `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
+- The package is downloaded completely and its signature checked before the installed copy is touched. A failed
+  download or a bad signature leaves the current version as it is.
+- "Latest" means the latest **full** release. Tags with a suffix (`v1.1.0-beta.1`) become pre-releases, which the
+  updater ignores.
+
+### The updater key
+
+The keypair was generated with `npx tauri signer generate`. The private key is not in the repository.
+
+| Name                                 | Kind   | Value                                     |
+| ------------------------------------ | ------ | ----------------------------------------- |
+| `TAURI_SIGNING_PRIVATE_KEY`          | secret | The contents of the private key file      |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | secret | Its password (leave unset if it has none) |
+
+With the secret set, releases also carry `.sig` files and `latest.json`. Without it, releases build as before, but
+installed copies find no update.
+
+Keep a backup of the private key somewhere safe, such as a password manager. If it is lost, installed copies can't
+verify new releases, and everyone has to download the next version by hand. To rotate it, generate a new pair, ship
+one release signed with the **old** key that carries the **new** public key, then switch the secret.
+
+## Rolling back
+
+To go back a version, install the older release from the Releases page over the current one. The library is safe
+either way:
+
+- Before a new version changes the library database's schema, it saves a copy next to it
+  (`library.v<old schema>.bak` in the app data folder).
+- An older version opening a newer library leaves the schema version alone, so upgrading again later doesn't re-run
+  migrations.
