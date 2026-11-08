@@ -159,7 +159,7 @@
   h4 {
     margin: 10px 0 4px;
     font:
-      500 10px "JetBrains Mono Variable",
+      500 12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.16em;

@@ -121,31 +121,85 @@ pub async fn library_import<R: tauri::Runtime>(
     app: AppHandle<R>,
     paths: Vec<String>,
 ) -> Result<ImportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || import_paths(&app, &paths))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Import a file handed over as bytes (a drag from another app).
+#[tauri::command]
+pub async fn library_import_data<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<ImportResult, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("The dropped file could not be read.".into());
+    };
+    let temp = app.path().temp_dir().map_err(|e| e.to_string())?;
+    let bytes = bytes.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let dir = app.state::<ImportDir>().0.clone();
-        let covers = app.state::<CoverDir>().0.clone();
-        let store = app.state::<Store>();
-        let temp = app.path().temp_dir().ok();
-        let mut result = ImportResult::default();
-        for picked in &paths {
-            let source = path_from_picker(picked);
-            match import_copy(&source, &dir) {
-                Ok(copy) => {
-                    index_file(&store, &covers, None, &copy);
-                    result.paths.push(copy.to_string_lossy().into_owned());
-                    // The picker's temporary copy is ours to clean up; a file anywhere else is not.
-                    if temp.as_deref().is_some_and(|t| is_inside(&source, t)) {
-                        let _ = std::fs::remove_file(&source);
-                    }
-                }
-                Err(e) => result.errors.push(e),
-            }
-        }
-        crate::search::kick(&app);
-        result
+        let path = temp.join(format!("dropped-{}.epub", crate::store::now()));
+        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        Ok(import_paths(&app, &[path.to_string_lossy().into_owned()]))
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
+}
+
+/// Copy books into app storage and index them, so they are on the shelves when this returns.
+fn import_paths<R: tauri::Runtime>(app: &AppHandle<R>, paths: &[String]) -> ImportResult {
+    let dir = app.state::<ImportDir>().0.clone();
+    let covers = app.state::<CoverDir>().0.clone();
+    let store = app.state::<Store>();
+    let temp = app.path().temp_dir().ok();
+    let mut result = ImportResult::default();
+    for picked in paths {
+        let source = path_from_picker(picked);
+        match import_copy(&source, &dir) {
+            Ok(copy) => {
+                index_file(&store, &covers, None, &copy);
+                result.paths.push(copy.to_string_lossy().into_owned());
+                // The picker's temporary copy is ours to clean up; a file anywhere else is not.
+                if temp.as_deref().is_some_and(|t| is_inside(&source, t)) {
+                    let _ = std::fs::remove_file(&source);
+                }
+            }
+            Err(e) => result.errors.push(e),
+        }
+    }
+    crate::search::kick(app);
+    result
+}
+
+/// iPad: a book opened from another app. iOS puts a copy in the app's Inbox, which is imported and
+/// opened like one picked inside the app.
+#[cfg(target_os = "ios")]
+pub fn open_from_system<R: tauri::Runtime>(app: &AppHandle<R>, urls: &[tauri::Url]) {
+    use tauri::Emitter;
+    let paths: Vec<String> = urls
+        .iter()
+        .filter_map(|u| u.to_file_path().ok())
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    if paths.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = import_paths(&app, &paths);
+        for path in &paths {
+            let _ = std::fs::remove_file(path);
+        }
+        if let Some(copy) = result.paths.last() {
+            // Queued for initial_book in case the window isn't listening yet.
+            *app.state::<crate::books::PendingOpen>().0.lock().unwrap() = Some(copy.clone());
+            let _ = app.emit(crate::OPEN_FILE_EVENT, copy.clone());
+        }
+    });
 }
 
 /// Delete an imported book for good. Only for platforms that import: a desktop library reads the

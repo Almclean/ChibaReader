@@ -149,10 +149,59 @@ html[data-tint="on"] .frame {
     0 0 70px color-mix(in srgb, var(--tint) 16%, transparent) !important;
   transition: box-shadow 0.6s ease;
 }
-html[data-tint="on"] .spine {
-  background: color-mix(in srgb, var(--tint) 45%, var(--accent)) !important;
-  box-shadow: 0 0 16px 1px color-mix(in srgb, var(--tint) 30%, transparent) !important;
-}
 html[data-motion="off"][data-tint="on"] .frame {
   transition: none;
+}
+
+/* Windows contrast themes: the OS replaces every colour, so decoration goes and state is drawn with
+   system colours. Colour samples keep their real colours, since showing them is their job. */
+@media (forced-colors: active) {
+  .chrome-grid,
+  .chrome-grain {
+    background-image: none !important;
+  }
+  .chrome-grain::before,
+  .chrome-grain::after,
+  .corner {
+    display: none !important;
+  }
+  button[aria-pressed="true"],
+  [role="radio"][aria-checked="true"],
+  [role="tab"][aria-selected="true"],
+  [role="menuitemcheckbox"][aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+  }
+  input[role="switch"] {
+    border: 1px solid ButtonText;
+  }
+  input[role="switch"]::before {
+    background: ButtonText !important;
+  }
+  input[role="switch"]:checked {
+    background: Highlight !important;
+  }
+  .switch {
+    border: 1px solid ButtonText;
+  }
+  .toggle[aria-pressed="true"] .switch {
+    background: Highlight !important;
+  }
+  .fill,
+  .knob {
+    background: Highlight !important;
+    forced-color-adjust: none;
+  }
+  .swatch,
+  .aa-themes button,
+  [data-testid^="preset-"] .page,
+  .sample {
+    forced-color-adjust: none;
+  }
+  .frame {
+    border: 1px solid CanvasText;
+  }
 }

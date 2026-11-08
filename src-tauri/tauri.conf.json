@@ -57,6 +57,7 @@
         "name": "EPUB book",
         "description": "EPUB e-book",
         "mimeType": "application/epub+zip",
+        "contentTypes": ["org.idpf.epub-container"],
         "role": "Viewer"
       }
     ],

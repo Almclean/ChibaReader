@@ -6,6 +6,8 @@ mod edits;
 mod import;
 mod library;
 mod lookup;
+#[cfg(target_os = "macos")]
+mod menu;
 mod openlibrary;
 mod search;
 mod shelves;
@@ -66,6 +68,8 @@ pub fn run() {
                     .map_err(|e| format!("imported books: {e}"))?;
             }
             app.manage(import::ImportDir(imported));
+            #[cfg(target_os = "macos")]
+            menu::install(app)?;
             app.manage(
                 search::Search::open(&dir.join("search-index"))
                     .map_err(|e| format!("search index: {e}"))?,
@@ -94,6 +98,7 @@ pub fn run() {
             import::library_uses_import,
             import::library_import,
             import::library_delete_book,
+            import::library_import_data,
             edits::book_edit,
             edits::book_edit_reset,
             edits::book_set_cover,
@@ -128,6 +133,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, _event| {
+            // iPad: "Open in ChibaReader" from Files, Mail or the share sheet.
+            #[cfg(target_os = "ios")]
+            if let tauri::RunEvent::Opened { urls } = &_event {
+                import::open_from_system(_app, urls);
+            }
             // macOS file association: double-clicking an .epub sends an Opened event.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = _event {

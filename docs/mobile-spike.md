@@ -119,13 +119,19 @@ portrait and landscape.
 - **Library:** shelves and filters share one row, the header's "Import…" replaces the Library's own button, the footer is
   gone, and covers grow to fill each row. Touching and holding a card opens the shelf and edit menu, which is right-click
   only on desktop.
-- **Panels:** Typography, Theme and Search hang from the top of the screen and stop short of the bottom edge, with their
-  title bar pinned while they scroll. Typography fits portrait without scrolling and scrolls in landscape. Lookup is a
-  bottom sheet, and the contents and notes drawers stay at the side, which suits an iPad.
-- **Selection:** ChibaReader's selection toolbar has 44pt targets and follows the selection handles. A category in
-  `gen/apple/Sources/chibareader/main.mm` removes the system's edit menu, except while the keyboard is up.
-- **Spine:** the lit spine now follows the columns foliate actually lays out. iPad has no divider at all: two text
-  blocks with the gap between them are enough.
+- **Toolbar:** Library, Contents, title, Search, Bookmark, Notes, Read aloud, Aa and Settings while reading. The wordmark
+  is gone on iPad and Import only appears in the library.
+- **Panels:** Aa, Theme, Search and Settings hang from the toolbar at the right, like an iPad popover, and scroll inside
+  if they are taller than the screen. Aa holds type settings and theme swatches. Panels stop above the on-screen keyboard
+  and scale with the Larger Text setting. Lookup is a bottom sheet.
+- **Drawers:** contents and notes slide over the page below 1100pt wide, so it doesn't repaginate, and sit beside it in
+  wider windows.
+- **Other apps:** "Open in ChibaReader" imports and opens the book. Books dragged in are imported as bytes. Exports go
+  through the share sheet. Holding ⌘ lists the keyboard shortcuts, which are `UIKeyCommand`s in `main.mm`.
+- **Library:** touch and hold a book to delete it with its annotations, cover, search text and imported copy.
+- **Selection:** ChibaReader's selection toolbar is docked at the foot of the screen with labelled 44pt targets. A
+  category in `gen/apple/Sources/chibareader/main.mm` removes the system's edit menu, except while the keyboard is up.
+- **Two pages:** no divider on any platform, only the gap between the two text blocks.
 
 Two things to keep in mind:
 
