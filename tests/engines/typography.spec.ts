@@ -42,6 +42,43 @@ test("the book's own font leaves publisher fonts alone", async ({ page }) => {
   expect(got["#classed"]).toContain("Arial");
 });
 
+const bookColours = (page: Page) =>
+  page.evaluate(() => {
+    const { doc } = window.harness.reader!.contents()[0];
+    const css = (s: string) => doc.defaultView!.getComputedStyle(doc.querySelector(s)!);
+    return {
+      plain: css("#plain").color,
+      boxed: css("#boxed").color,
+      box: css("#box").backgroundColor,
+      accent: css("#accent").color,
+      night: css("#night-text").color,
+      nightBox: css("#night").backgroundColor,
+      body: css("body").backgroundColor,
+    };
+  });
+
+test("a book's own dark text stays readable on a dark page", async ({ page }) => {
+  const dark = { ink: "#e6dfcc", page: "#11162a", link: "#e6dfcc" };
+  await open(page, "/books/fixtures/publisher-colours.epub", { typography: dark });
+  const got = await bookColours(page);
+  const ink = "rgb(230, 223, 204)";
+  expect(got.plain).toBe(ink);
+  expect(got.boxed).toBe(ink);
+  expect(got.box, "white callouts are toned down").not.toBe("rgb(255, 255, 255)");
+  expect(got.body).not.toBe("rgb(255, 255, 255)");
+  // Colours that already work are the book's to keep.
+  expect(got.accent).toBe("rgb(224, 90, 58)");
+  expect(got.night).toBe("rgb(240, 240, 240)");
+  expect(got.nightBox).toBe("rgb(32, 32, 48)");
+
+  // The book's colours come back on a light page, and go again on the way back to dark.
+  await page.evaluate(() => window.harness.reader!.setTypography({ ink: "#1a1a1a", page: "#fbf8f1", link: "#1a1a1a" }));
+  await expect.poll(() => bookColours(page).then((c) => c.plain)).toBe("rgb(17, 17, 17)");
+  expect((await bookColours(page)).box).toBe("rgb(255, 255, 255)");
+  await page.evaluate((t) => window.harness.reader!.setTypography(t), dark);
+  await expect.poll(() => bookColours(page).then((c) => c.plain)).toBe(ink);
+});
+
 test("page palette colours reach links and selections (#24)", async ({ page }) => {
   await open(page, "/books/fixtures/basic.epub", {
     typography: { ink: "#e6dfcc", page: "#11162a", link: "#e6dfcc", selection: "rgb(1, 2, 3)" },

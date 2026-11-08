@@ -130,7 +130,7 @@
   }
   .kicker {
     font:
-      500 11px "JetBrains Mono Variable",
+      500 12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     letter-spacing: 0.24em;
@@ -186,7 +186,7 @@
     align-items: center;
     gap: 8px;
     font:
-      11px "JetBrains Mono Variable",
+      12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
     color: var(--muted);
