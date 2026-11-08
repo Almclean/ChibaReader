@@ -232,9 +232,10 @@ export const fixtures: FixtureSpec[] = [
     seed: 5,
     // Must trip the layout invariants: a table wider than any column (both engines) and an
     // overflow:hidden box taller than any page (clipped in Chromium; WebKit fragments it instead).
-    // The wide box is an inline-block: reader styles fix wide tables (#68), not arbitrary boxes.
+    // The wide box is an inline-block span: reader styles fit tables and blocks to the column
+    // (#68), not arbitrary inline boxes.
     extra: `<div style="overflow: hidden; height: 4000px; border-left: 4px solid #ff2e88">tall block</div>
-<div style="display: inline-block; width: 3000px; border-top: 4px solid #5ce1e6">wide box</div>`,
+<p><span style="display: inline-block; width: 3000px; border-top: 4px solid #5ce1e6">wide box</span></p>`,
   },
   {
     name: "kindle-tables",
@@ -325,6 +326,27 @@ h1 { margin: 0; font-size: 36px; line-height: 1; }`,
           (_, i) => `Item ${r + 1}.${i + 1}: lanterns, ledgers and maps kept in the quiet archive.`,
         ).join(" ")}</p></td></tr>`,
     ).join("")}</table>`,
+  },
+  {
+    name: "kindle-margins",
+    title: "Pulled Margins",
+    lang: "en",
+    dir: "ltr",
+    chapters: 1,
+    paragraphs: 10,
+    seed: 13,
+    // #68: Kindle-conversion patterns that pushed blocks past the column: negative side margins
+    // (an auto-width box grows, and its width: 100% picture with it), width: 100% plus padding,
+    // and nowrap table cells.
+    css: `.pulled { margin-left: -7.8%; }
+.pulled img { width: 100%; }
+.padded { width: 100%; margin: 0 -4% 0 -4%; padding-left: 40px; }
+td { white-space: nowrap; }`,
+    extra: `<div class="pulled"><img src="../images/cover.png" alt="plate"/></div>
+<ul class="padded"><li>A list given the full width and padding as well.</li><li>Another item.</li></ul>
+<p style="margin-left: -28%">A paragraph pulled far to the left by an inline style.</p>
+<table><tr><td>The first cell holds a long line that must not stay on one line</td><td>The second cell does too, as converters mark every cell nowrap</td></tr></table>`,
+    cover: true,
   },
   {
     name: "many-images",
