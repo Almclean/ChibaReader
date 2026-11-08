@@ -46,4 +46,4 @@ screens/
 .tools/
 
 # Written by the release workflow when signing is configured
-src-tauri/tauri.signing.conf.json
+src-tauri/tauri.release.conf.json

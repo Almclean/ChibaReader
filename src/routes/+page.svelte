@@ -104,6 +104,17 @@
   import type { CardContent } from "$lib/quote-card";
   import { annotationDelete, annotationSave, annotationsList, saveExport } from "$lib/books";
   import ReadAloudBar from "$lib/components/ReadAloudBar.svelte";
+  import UpdateNotice from "$lib/components/UpdateNotice.svelte";
+  import { getVersion } from "@tauri-apps/api/app";
+  import type { Update } from "@tauri-apps/plugin-updater";
+  import {
+    checkDue,
+    findUpdate,
+    installUpdate,
+    loadUpdatePrefs,
+    saveUpdatePrefs,
+    type UpdatePrefs,
+  } from "$lib/updates";
   import {
     listVoices,
     loadSpeechPrefs,
@@ -153,6 +164,24 @@
   /** A word being looked up (#45), with where to show it. */
   let lookup = $state<{ term: string; rect: Selection["rect"] } | null>(null);
   const bookmarks = $derived(annotations.filter((a) => a.kind === "bookmark"));
+
+  // Auto-update (#61) -----------------------------------------------------------------------------
+  let appVersion = $state("");
+  let updatePrefs = $state<UpdatePrefs | null>(null);
+  let update = $state.raw<Update | null>(null);
+
+  async function checkForUpdates() {
+    if (!updatePrefs) return;
+    updatePrefs = { ...updatePrefs, lastCheck: Date.now() };
+    saveUpdatePrefs(updatePrefs);
+    update = await findUpdate();
+  }
+
+  function setAutoUpdate(auto: boolean) {
+    if (!updatePrefs) return;
+    updatePrefs = { ...updatePrefs, auto };
+    saveUpdatePrefs(updatePrefs);
+  }
 
   // Read aloud with the system voices (#52) ------------------------------------------------------
   const canSpeak = speechAvailable();
@@ -741,6 +770,17 @@
     const onDark = () => (systemDark = darkQuery.matches);
     darkQuery.addEventListener("change", onDark);
 
+    getVersion()
+      .then((v) => (appVersion = v))
+      .catch(() => {});
+    // A while after launch, so it never competes with opening a book. Not in E2E builds.
+    let updateTimer: ReturnType<typeof setTimeout> | undefined;
+    loadUpdatePrefs().then((prefs) => {
+      updatePrefs = prefs;
+      if (import.meta.env.VITE_E2E !== "true" && checkDue(prefs, Date.now()))
+        updateTimer = setTimeout(checkForUpdates, 8000);
+    });
+
     loadPrefs()
       .then((prefs) => {
         themeChoice = prefs.theme;
@@ -854,6 +894,7 @@
       reduced.removeEventListener("change", onReduced);
       document.removeEventListener("visibilitychange", onVisibility);
       clearInterval(tick);
+      clearTimeout(updateTimer);
       darkQuery.removeEventListener("change", onDark);
       closeBook();
     };
@@ -1078,7 +1119,18 @@
         session={comfort.sessionTimer ? sessionMinutes(session, now) : undefined}
       />
     {:else}
-      <span class="hud">Local-first · DRM-free EPUB</span>
+      <span class="hud">Local-first · DRM-free EPUB{appVersion ? ` · v${appVersion}` : ""}</span>
+      {#if updatePrefs}
+        <label class="hud updates" title="Once a day, ChibaReader asks GitHub whether a newer release exists">
+          <input
+            type="checkbox"
+            checked={updatePrefs.auto}
+            onchange={(e) => setAutoUpdate(e.currentTarget.checked)}
+            data-testid="auto-update"
+          />
+          Check for updates
+        </label>
+      {/if}
     {/if}
   </footer>
 </main>
@@ -1094,6 +1146,14 @@
     data-testid="ruler"
     style="left: {ruler.x - 8}px; top: {ruler.y - 3}px; width: {ruler.width + 16}px; height: {ruler.height + 6}px"
   ></div>
+{/if}
+{#if update}
+  <UpdateNotice
+    version={update.version}
+    notes={update.body}
+    oninstall={(onProgress) => installUpdate(update!, onProgress)}
+    onlater={() => (update = null)}
+  />
 {/if}
 {#if playerOpen && info}
   <ReadAloudBar
@@ -1542,6 +1602,17 @@
     background: var(--raised);
     color: var(--ui);
     z-index: 6;
+  }
+  .updates {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    cursor: pointer;
+  }
+  .updates input {
+    accent-color: var(--accent);
+    margin: 0;
   }
   .hud {
     font:
