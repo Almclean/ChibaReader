@@ -117,13 +117,17 @@
     type UpdatePrefs,
   } from "$lib/updates";
   import {
+    listNativeVoices,
     listVoices,
     loadSpeechPrefs,
+    nativeSpeechAvailable,
+    NativeSpeechEngine,
     saveSpeechPrefs,
     speechAvailable,
     voicesFor,
     WebSpeechEngine,
     type SpeechPrefs,
+    type Voice,
   } from "$lib/speech";
 
   let container: HTMLDivElement;
@@ -185,19 +189,28 @@
   }
 
   // Read aloud with the system voices (#52) ------------------------------------------------------
-  const canSpeak = speechAvailable();
+  // Web Speech where the webview has voices; speech-dispatcher on Linux otherwise (#98).
+  let canSpeak = $state(speechAvailable());
+  let nativeSpeech = $state(false);
+  let useNative = false;
   let speech = $state<SpeechPrefs>(loadSpeechPrefs());
   let readAloud = $state<ReadAloudState>("stopped");
   let playerOpen = $state(false);
-  let allVoices = $state.raw<SpeechSynthesisVoice[]>([]);
+  let allVoices = $state.raw<Voice[]>([]);
   const bookVoices = $derived(voicesFor(allVoices, info?.language).map((v) => ({ id: v.voiceURI, name: v.name })));
   let engine: SpeechEngine | null = null;
   /** E2E builds swap in a silent engine (CI machines may have no voices). */
-  let makeEngine = (): SpeechEngine => new WebSpeechEngine(speech, allVoices);
+  let makeEngine = (): SpeechEngine =>
+    useNative
+      ? new NativeSpeechEngine(speech, allVoices)
+      : new WebSpeechEngine(speech, allVoices as SpeechSynthesisVoice[]);
 
   async function openPlayer() {
     playerOpen = true;
-    if (!allVoices.length) allVoices = await listVoices();
+    if (allVoices.length) return;
+    const web = await listVoices();
+    useNative = !web.length && nativeSpeech;
+    allVoices = useNative ? await listNativeVoices() : web;
   }
 
   async function playPause() {
@@ -216,7 +229,7 @@
     speech = { ...speech, ...next };
     saveSpeechPrefs(speech);
     // Takes effect from the next sentence.
-    if (engine instanceof WebSpeechEngine) engine.prefs = speech;
+    if (engine instanceof WebSpeechEngine || engine instanceof NativeSpeechEngine) engine.prefs = speech;
   }
 
   function closePlayer() {
@@ -774,6 +787,10 @@
     const onDark = () => (systemDark = darkQuery.matches);
     darkQuery.addEventListener("change", onDark);
 
+    nativeSpeechAvailable().then((available) => {
+      nativeSpeech = available;
+      if (available) canSpeak = true;
+    });
     getVersion()
       .then((v) => (appVersion = v))
       .catch(() => {});
@@ -966,7 +983,7 @@
       <button
         class="icon glow-hover"
         aria-label="Read aloud"
-        title={canSpeak ? "Read aloud" : "Read aloud isn't available on this system yet"}
+        title={canSpeak ? "Read aloud" : "Read aloud needs system voices (on Linux, install speech-dispatcher)"}
         aria-pressed={playerOpen}
         disabled={!info || !canSpeak}
         onclick={() => (playerOpen ? closePlayer() : playPause())}

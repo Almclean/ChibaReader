@@ -8,6 +8,7 @@ mod lookup;
 mod openlibrary;
 mod search;
 mod shelves;
+mod speech;
 mod store;
 mod tint;
 mod watch;
@@ -47,6 +48,7 @@ pub fn run() {
         .manage(watch::Watchers::default())
         .manage(tint::TintCache::default())
         .manage(dictionary::Dictionary::default())
+        .manage(speech::Speaking::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -95,6 +97,10 @@ pub fn run() {
             annotations::write_export,
             lookup::lookup_define,
             dictionary::dictionary_define,
+            speech::tts_available,
+            speech::tts_voices,
+            speech::tts_speak,
+            speech::tts_stop,
             lookup::lookup_wikipedia,
             tint::cover_tint,
             shelves::shelves_list,
