@@ -23,6 +23,12 @@
     registerBook,
     removeLibraryFolder,
     rescanLibrary,
+    shelfCreate,
+    shelfDelete,
+    shelfRename,
+    shelfSetBook,
+    shelvesList,
+    type ShelfDef,
     type LibraryBook,
     type LibraryFolder,
     type ScanProgress,
@@ -70,6 +76,7 @@
   let library = $state<LibraryBook[]>([]);
   let folders = $state<LibraryFolder[]>([]);
   let scan = $state<ScanProgress | null>(null);
+  let shelves = $state<ShelfDef[]>([]);
   let panel = $state<"none" | "typography" | "theme">("none");
   let tocOpen = $state(false);
   let themeChoice = $state<ThemeChoice>({ ...defaultChoice });
@@ -110,7 +117,11 @@
   );
 
   async function refreshRecent() {
-    [library, folders] = await Promise.all([libraryBooks().catch(() => []), libraryFolders().catch(() => [])]);
+    [library, folders, shelves] = await Promise.all([
+      libraryBooks().catch(() => []),
+      libraryFolders().catch(() => []),
+      shelvesList().catch(() => []),
+    ]);
   }
 
   async function openPath(path: string) {
@@ -164,6 +175,19 @@
       error = friendly(e);
     }
   }
+
+  // Shelves (#36): every change reloads the list, so collections and smart shelves stay exact.
+  const reloadShelves = async () => (shelves = await shelvesList().catch(() => shelves));
+  const shelfAction =
+    <A extends unknown[]>(fn: (...args: A) => Promise<unknown>) =>
+    (...args: A) =>
+      fn(...args)
+        .catch((e) => (error = friendly(e)))
+        .then(reloadShelves);
+  const createShelf = shelfAction(shelfCreate);
+  const renameShelf = shelfAction(shelfRename);
+  const deleteShelf = shelfAction(shelfDelete);
+  const setOnShelf = shelfAction(shelfSetBook);
 
   async function removeFolder(id: number) {
     await removeLibraryFolder(id).catch(() => {});
@@ -452,6 +476,11 @@
               books={library}
               {folders}
               {scan}
+              {shelves}
+              onshelfcreate={createShelf}
+              onshelfrename={renameShelf}
+              onshelfdelete={deleteShelf}
+              onshelfset={setOnShelf}
               onopen={openPath}
               onopenfile={chooseFile}
               onaddfolder={addFolder}

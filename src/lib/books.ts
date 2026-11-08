@@ -107,3 +107,12 @@ export async function pickFolder(): Promise<string | null> {
   const picked = await open({ multiple: false, directory: true });
   return typeof picked === "string" ? picked : null;
 }
+
+// Shelves (#36)
+export type { ShelfDef } from "./library.ts";
+export const shelvesList = () => invoke<import("./library.ts").ShelfDef[]>("shelves_list");
+export const shelfCreate = (name: string, rule: string | null) => invoke<number>("shelf_create", { name, rule });
+export const shelfRename = (id: number, name: string) => invoke("shelf_rename", { id, name });
+export const shelfDelete = (id: number) => invoke("shelf_delete", { id });
+export const shelfSetBook = (id: number, key: string, on: boolean) =>
+  invoke<boolean>("shelf_set_book", { id, key, on });

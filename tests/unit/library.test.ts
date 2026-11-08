@@ -1,7 +1,16 @@
 // Library search, filters, sorting and grid virtualisation (#35, #36): node --test tests/unit/
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { displayTitle, filterCounts, shelve, visibleRows, type ShelfBook } from "../../src/lib/library.ts";
+import {
+  displayTitle,
+  filterCounts,
+  onShelf,
+  parseRule,
+  seriesLabel,
+  shelve,
+  visibleRows,
+  type ShelfBook,
+} from "../../src/lib/library.ts";
 
 const book = (over: Partial<ShelfBook>): ShelfBook => ({
   key: Math.random().toString(16).slice(2),
@@ -80,4 +89,35 @@ test("the virtualised grid renders only rows near the viewport", () => {
   const empty = visibleRows({ count: 0, columns: 8, rowHeight: 300, scrollTop: 0, viewport: 900 });
   assert.equal(empty.rows, 0);
   assert.ok(empty.last < empty.first, "nothing to render");
+});
+
+test("collections hold chosen books; smart shelves evaluate their rule live", () => {
+  const now = 100 * 86_400_000;
+  const recent = book({ title: "Fresh", openedAt: now - 2 * 86_400_000, fraction: 0.5 });
+  const stale = book({ title: "Stale", openedAt: now - 40 * 86_400_000, fraction: 0.5 });
+  const all = [...books, recent, stale];
+  const collection = { id: 1, name: "Earthsea", rule: null, keys: [books[1].key, books[2].key] };
+  assert.deepEqual(titles(onShelf(all, collection)).sort(), ["A Wizard of Earthsea", "The Tombs of Atuan"]);
+  const smart = {
+    id: 2,
+    name: "Unfinished, last 30 days",
+    rule: JSON.stringify({ filter: "reading", query: "", openedWithinDays: 30 }),
+    keys: [],
+  };
+  assert.deepEqual(titles(onShelf(all, smart, now)), ["Fresh"]);
+  // Live: finishing a book moves it off the shelf with no edit to the shelf.
+  recent.fraction = 1;
+  assert.deepEqual(titles(onShelf(all, smart, now)), []);
+});
+
+test("bad shelf rules fall back safely", () => {
+  assert.equal(parseRule(null), null);
+  assert.equal(parseRule("{not json"), null);
+  assert.deepEqual(parseRule(JSON.stringify({ filter: "nope", query: 5 })), { filter: "all", query: "" });
+});
+
+test("series labels", () => {
+  assert.equal(seriesLabel({ series: "Earthsea", seriesIndex: 2 }), "Earthsea · 2");
+  assert.equal(seriesLabel({ series: "Culture", seriesIndex: 1.5 }), "Culture · 1.5");
+  assert.equal(seriesLabel({ series: null, seriesIndex: null }), "");
 });
