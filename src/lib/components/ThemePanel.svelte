@@ -44,10 +44,11 @@
     ["subtle", "Subtle"],
     ["off", "Off"],
   ];
-  const toggles: ["grain" | "grid" | "glow", string][] = [
+  const toggles: ["grain" | "grid" | "glow" | "tint", string][] = [
     ["grain", "Film grain"],
     ["grid", "Grid backdrop"],
     ["glow", "Edge glow and holo cards"],
+    ["tint", "Glow tinted by the book's cover"],
   ];
   const allPages = $derived([...pagePalettes, ...customPages]);
   const ratio = (p: PagePalette) => comfortCheck(p.ink, p.page).ratio.toFixed(1);

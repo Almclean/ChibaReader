@@ -135,3 +135,20 @@ html[data-backdrop="mica"] main .stage,
 html[data-backdrop="mica"] main .empty {
   background-color: color-mix(in srgb, var(--bg) 45%, transparent);
 }
+
+/* Cover tint (#31): the open book's cover colour, already clamped soft by Rust, mixed into the
+   glow around the page. The page itself never changes. */
+html[data-tint="on"] .frame {
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.35),
+    0 0 0 1px color-mix(in srgb, var(--tint) 40%, transparent),
+    0 0 70px color-mix(in srgb, var(--tint) 16%, transparent) !important;
+  transition: box-shadow 0.6s ease;
+}
+html[data-tint="on"] .spine {
+  background: color-mix(in srgb, var(--tint) 45%, var(--accent)) !important;
+  box-shadow: 0 0 16px 1px color-mix(in srgb, var(--tint) 30%, transparent) !important;
+}
+html[data-motion="off"][data-tint="on"] .frame {
+  transition: none;
+}
