@@ -198,6 +198,24 @@ code { font-family: "Courier New", monospace; }`,
 <p id="code-para">Run <code id="code">make fixtures</code> first.</p>`,
   },
   {
+    name: "image-pages",
+    title: "Plates and Markers",
+    lang: "en",
+    dir: "ltr",
+    chapters: 2,
+    paragraphs: 12,
+    seed: 9,
+    // Pages that hold only an image, as in picture books and Kindle page-image runs (#70). Their
+    // visible ranges run from one image to the next with no text between, so they have no client
+    // rects: restoring a position there used to land on the section's first page.
+    extra: `<div id="plates">${[1, 2, 3, 4]
+      .map(
+        (n) =>
+          `<svg xmlns="http://www.w3.org/2000/svg" id="plate_${n}" width="300" height="1200" viewBox="0 0 300 1200" style="display: block; background: #16204a"></svg>`,
+      )
+      .join("")}</div>`,
+  },
+  {
     name: "scripted",
     title: "Do Not Run",
     lang: "en",
