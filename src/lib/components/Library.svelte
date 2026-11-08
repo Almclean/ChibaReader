@@ -42,6 +42,7 @@
     importMode = false,
     onimport = () => {},
     onremovefolder,
+    ondeletebook = () => {},
     onrescan,
     onshelfcreate = () => {},
     onshelfrename = () => {},
@@ -63,6 +64,7 @@
     importMode?: boolean;
     onimport?: () => void;
     onremovefolder: (id: number) => void;
+    ondeletebook?: (key: string) => void;
     onrescan: () => void;
     onshelfcreate?: (name: string, rule: string | null) => void;
     onshelfrename?: (id: number, name: string) => void;
@@ -157,8 +159,11 @@
 
   // Context menu: put a book on collections.
   let menu = $state<{ x: number; y: number; book: LibraryBook } | null>(null);
+  /** The menu is asking whether to delete its book. */
+  let deleting = $state(false);
   function placeMenu(x: number, y: number, book: LibraryBook) {
-    menu = { x: Math.min(x, innerWidth - 240), y: Math.min(y, innerHeight - 220), book };
+    deleting = false;
+    menu = { x: Math.min(x, innerWidth - 240), y: Math.min(y, innerHeight - (importMode ? 280 : 220)), book };
   }
   function openMenu(e: MouseEvent, book: LibraryBook) {
     e.preventDefault();
@@ -183,7 +188,7 @@
   const holdEnd = () => clearTimeout(holdTimer);
   function openCard(book: LibraryBook) {
     if (held) held = false;
-    else onopen(book.path);
+    else if (book.exists) onopen(book.path);
   }
 
   const shelved = $derived(shelve(pool, { filter, query, sort }));
@@ -561,7 +566,7 @@
                   data-index={i}
                   data-testid="book-card"
                   tabindex={i === focusIndex ? 0 : -1}
-                  disabled={!b.exists}
+                  disabled={!b.exists && !importMode}
                   title={b.exists ? b.path : `Missing: ${b.path}`}
                   onfocus={() => (focusIndex = i)}
                   onclick={() => openCard(b)}
@@ -626,31 +631,51 @@
       onkeydown={(e) => e.key === "Escape" && (menu = null)}
     >
       <p class="mtitle">{displayTitle(book)}</p>
-      {#each collections as s (s.id)}
-        {@const on = s.keys.includes(book.key)}
-        <button role="menuitemcheckbox" aria-checked={on} onclick={() => onshelfset(s.id, book.key, !on)}
-          ><span class="check">{on ? "✓" : ""}</span>{s.name}</button
+      {#if deleting}
+        <p class="mconfirm">Delete this book and its highlights and notes from this iPad?</p>
+        <button
+          role="menuitem"
+          class="danger"
+          data-testid="menu-delete-confirm"
+          onclick={() => {
+            ondeletebook(book.key);
+            menu = null;
+          }}><span class="check"></span>Delete</button
         >
+        <button role="menuitem" onclick={() => (deleting = false)}><span class="check"></span>Cancel</button>
       {:else}
-        <p class="muted small">No collections yet.</p>
-      {/each}
-      <button
-        role="menuitem"
-        onclick={() => {
-          menu = null;
-          creating = true;
-        }}><span class="check">+</span>New shelf…</button
-      >
-      <button role="menuitem" onclick={() => (onopen(book.path), (menu = null))}><span class="check"></span>Open</button
-      >
-      <button
-        role="menuitem"
-        data-testid="menu-edit"
-        onclick={() => {
-          editing = book;
-          menu = null;
-        }}><span class="check"></span>Edit details…</button
-      >
+        {#each collections as s (s.id)}
+          {@const on = s.keys.includes(book.key)}
+          <button role="menuitemcheckbox" aria-checked={on} onclick={() => onshelfset(s.id, book.key, !on)}
+            ><span class="check">{on ? "✓" : ""}</span>{s.name}</button
+          >
+        {:else}
+          <p class="muted small">No collections yet.</p>
+        {/each}
+        <button
+          role="menuitem"
+          onclick={() => {
+            menu = null;
+            creating = true;
+          }}><span class="check">+</span>New shelf…</button
+        >
+        <button role="menuitem" onclick={() => (onopen(book.path), (menu = null))}
+          ><span class="check"></span>Open</button
+        >
+        <button
+          role="menuitem"
+          data-testid="menu-edit"
+          onclick={() => {
+            editing = book;
+            menu = null;
+          }}><span class="check"></span>Edit details…</button
+        >
+        {#if importMode}
+          <button role="menuitem" class="danger" data-testid="menu-delete" onclick={() => (deleting = true)}
+            ><span class="check"></span>Delete Book…</button
+          >
+        {/if}
+      {/if}
     </div>
   {/if}
 
@@ -976,6 +1001,15 @@
   .menu button:hover,
   .menu button:focus-visible {
     background: var(--surface);
+  }
+  .menu .danger {
+    color: light-dark(#b3203f, #ff8fa3);
+  }
+  .mconfirm {
+    margin: 0 8px 8px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--ui);
   }
   .check {
     width: 14px;

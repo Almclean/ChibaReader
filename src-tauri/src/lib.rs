@@ -93,6 +93,7 @@ pub fn run() {
             library::library_books,
             import::library_uses_import,
             import::library_import,
+            import::library_delete_book,
             edits::book_edit,
             edits::book_edit_reset,
             edits::book_set_cover,

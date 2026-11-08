@@ -81,6 +81,32 @@ impl Store {
         }
         Ok(moved)
     }
+
+    /// Forget a book: its library row, shelf places and annotations.
+    pub fn delete_book(&self, key: &str) -> rusqlite::Result<()> {
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        for table in ["shelf_books", "annotations", "books"] {
+            tx.execute(&format!("DELETE FROM {table} WHERE key = ?1"), [key])?;
+        }
+        tx.commit()
+    }
+}
+
+/// Book keys are hex content fingerprints, which makes them safe to build file names from.
+fn is_book_key(key: &str) -> bool {
+    !key.is_empty() && key.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Remove the app's own copy of a book and its covers. Files that are already gone are fine.
+fn remove_book_files(import_dir: &Path, covers: &Path, key: &str) {
+    for file in [
+        import_dir.join(format!("{key}.epub")),
+        covers.join(format!("{key}.jpg")),
+        crate::edits::custom_cover(covers, key),
+    ] {
+        let _ = std::fs::remove_file(file);
+    }
 }
 
 /// Whether this platform imports books instead of reading folders in place.
@@ -120,6 +146,34 @@ pub async fn library_import<R: tauri::Runtime>(
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Delete an imported book for good. Only for platforms that import: a desktop library reads the
+/// user's own files, which the app must never remove.
+#[tauri::command]
+pub async fn library_delete_book<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    key: String,
+) -> Result<(), String> {
+    if !cfg!(mobile) {
+        return Err("Books can only be deleted on iPad.".into());
+    }
+    if !is_book_key(&key) {
+        return Err("That book could not be identified.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Store>()
+            .delete_book(&key)
+            .map_err(|e| e.to_string())?;
+        let dir = app.state::<ImportDir>().0.clone();
+        let covers = app.state::<CoverDir>().0.clone();
+        remove_book_files(&dir, &covers, &key);
+        app.state::<crate::search::Search>()
+            .remove_book(&key)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -189,6 +243,68 @@ mod tests {
         assert!(is_inside(&a, &inner));
         assert!(!is_inside(&b, &inner));
         assert!(!is_inside(&inner.join("missing.epub"), &inner));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn only_hex_fingerprints_are_book_keys() {
+        assert!(is_book_key("728e480b3bdefe76"));
+        assert!(!is_book_key(""));
+        assert!(!is_book_key("../../etc/passwd"));
+        assert!(!is_book_key("ab/cd"));
+    }
+
+    #[test]
+    fn delete_removes_only_that_book() {
+        let store = Store::in_memory();
+        store.record_open("aa", "/books/aa.epub", "A", "B").unwrap();
+        store.record_open("bb", "/books/bb.epub", "C", "D").unwrap();
+        {
+            let conn = store.conn();
+            conn.execute_batch(
+                "INSERT INTO shelves (id, name, created_at) VALUES (1, 'S', 0);
+                 INSERT INTO shelf_books (shelf_id, key, added_at) VALUES (1, 'aa', 0), (1, 'bb', 0);
+                 INSERT INTO annotations (id, key, kind, cfi, created_at, updated_at)
+                   VALUES ('1', 'aa', 'bookmark', 'x', 0, 0), ('2', 'bb', 'bookmark', 'y', 0, 0);",
+            )
+            .unwrap();
+        }
+        store.delete_book("aa").unwrap();
+        let conn = store.conn();
+        for table in ["books", "shelf_books", "annotations"] {
+            let keys: Vec<String> = conn
+                .prepare(&format!("SELECT key FROM {table}"))
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(keys, ["bb"], "{table}");
+        }
+    }
+
+    #[test]
+    fn deleting_files_leaves_other_books_alone() {
+        let root = temp_dir("delete");
+        let (books, covers) = (root.join("books"), root.join("covers"));
+        std::fs::create_dir_all(&books).unwrap();
+        std::fs::create_dir_all(&covers).unwrap();
+        for file in [
+            books.join("aa.epub"),
+            books.join("bb.epub"),
+            covers.join("aa.jpg"),
+            covers.join("aa.custom.jpg"),
+            covers.join("bb.jpg"),
+        ] {
+            std::fs::write(file, b"x").unwrap();
+        }
+        remove_book_files(&books, &covers, "aa");
+        remove_book_files(&books, &covers, "aa");
+        assert!(!books.join("aa.epub").exists());
+        assert!(!covers.join("aa.jpg").exists());
+        assert!(!covers.join("aa.custom.jpg").exists());
+        assert!(books.join("bb.epub").exists());
+        assert!(covers.join("bb.jpg").exists());
         std::fs::remove_dir_all(root).ok();
     }
 
