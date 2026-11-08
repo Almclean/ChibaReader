@@ -91,6 +91,39 @@ test("CFI offsets ignore soft hyphens, so positions do not depend on hyphenation
   expect(got.offset).toBe(got.raw);
 });
 
+test("a page that starts mid-word, after a soft hyphen, restores to that page", async ({ page, browserName }) => {
+  test.setTimeout(90000);
+  await open(page, "/books/fixtures/long-chapter.epub", {
+    hyphenationFallback: true,
+    layout: { animated: false, maxColumnCount: 1 },
+  });
+  const r = await page.evaluate(async (shy) => {
+    const reader = window.harness.reader!;
+    const settle = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+    // Find a page whose first visible character follows a soft-hyphen break.
+    for (let i = 0; i < 120; i++) {
+      await reader.next();
+      await settle();
+      const cfi = reader.location!.cfi;
+      const { doc } = reader.contents()[0];
+      const range = reader.view.resolveCFI(cfi).anchor(doc) as Range;
+      const node = range.startContainer as Text;
+      const at = range.startOffset;
+      if (node.nodeType !== 3 || !(node.data[at] === shy || node.data[at - 1] === shy)) continue;
+      const saved = reader.view.renderer.page;
+      await reader.goTo(0);
+      await reader.goTo(cfi);
+      await settle();
+      return { found: true, saved, restored: reader.view.renderer.page };
+    }
+    return { found: false };
+  }, SHY);
+  // WebKit often starts a page after a hyphenation break; Chromium avoids hyphenating the last
+  // line of a column, so it may never produce one.
+  if (browserName === "webkit") expect(r.found, "no page in the fixture starts after a soft hyphen").toBe(true);
+  if (r.found) expect(r.restored).toBe(r.saved);
+});
+
 test("positions restore to the same page with the fallback on", async ({ page }) => {
   await open(page, "/books/fixtures/long-chapter.epub", { hyphenationFallback: true, layout: { animated: false } });
   const r = await page.evaluate(async () => {

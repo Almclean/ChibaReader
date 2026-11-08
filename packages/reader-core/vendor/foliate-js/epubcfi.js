@@ -198,9 +198,12 @@ const visibleOffset = (text, offset) => {
     return n
 }
 const visibleLength = text => visibleOffset(text, text.length)
+// Resolves to just after any soft hyphens at the position: a page can start mid-word after a
+// hyphenation break, and the soft hyphen itself is drawn at the end of the previous page.
 const rawOffset = (text, offset) => {
     let i = 0
     for (let v = 0; i < text.length && v < offset; i++) if (text[i] !== SHY) v++
+    while (i < text.length && text[i] === SHY) i++
     return i
 }
 
