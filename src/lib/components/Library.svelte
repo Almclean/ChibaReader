@@ -531,7 +531,7 @@
               >
               <button class="tool glow-hover" onclick={onopenfile}><Icon name="book" size={18} />Open one EPUB</button>
             </div>
-            <p class="keys">Or drop an EPUB anywhere · Ctrl + O</p>
+            <p class="keys">Or drop an EPUB anywhere · {navigator.platform.startsWith("Mac") ? "⌘O" : "Ctrl + O"}</p>
           {/if}
         {/if}
       </div>
