@@ -396,6 +396,9 @@ class View {
         }
     }
     expand() {
+        // ChibaReader patch (#40): fonts.ready and resize callbacks can arrive after the view's
+        // document is gone (a footnote popover closed quickly); nothing to lay out then.
+        if (!this.document) return
         const { documentElement } = this.document
         if (this.#column) {
             const side = this.#vertical ? 'height' : 'width'
