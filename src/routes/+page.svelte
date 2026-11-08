@@ -151,7 +151,7 @@
   /** Mobile builds are touch-first. Desktop never turns this on, even on a touchscreen. */
   const touch = $derived(importMode);
   /** Space above and below the text on iPad, where the desktop page has a 48px margin. */
-  const TOUCH_PAGE_MARGIN = 26;
+  const TOUCH_PAGE_MARGIN = 40;
   let scan = $state<ScanProgress | null>(null);
   let shelves = $state<ShelfDef[]>([]);
   let textIndex = $state<TextIndexStatus | null>(null);
@@ -1367,23 +1367,49 @@
     position: relative;
     z-index: 20;
   }
+  /* Panels hang from the top, so their title stays put as the content changes height, and they
+     stop short of the bottom edge. Anything taller than the screen scrolls inside the panel. */
   main[data-touch="on"] .popover {
     position: fixed;
-    top: auto;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    top: max(12px, env(safe-area-inset-top));
+    left: 12px;
+    right: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
     z-index: 30;
     display: flex;
     justify-content: center;
+    align-items: flex-start;
+    pointer-events: none;
   }
   main[data-touch="on"] .popover :global(.panel) {
-    width: min(640px, 100vw);
+    width: min(540px, 100%);
     max-width: 100%;
-    max-height: 72dvh;
+    max-height: 100%;
     overflow-y: auto;
-    border-radius: 16px 16px 0 0;
-    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+    border-radius: 16px;
+    padding-top: 0;
+    pointer-events: auto;
+  }
+  /* The title and close button stay in view while the panel scrolls. */
+  main[data-touch="on"] .popover :global(.panel > header) {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    flex: none;
+    margin: 0 -18px;
+    padding: 14px 18px 10px;
+    background: var(--raised);
+  }
+  /* A soft fold between the two pages, in place of the desktop's lit line. */
+  main[data-touch="on"] .spine {
+    top: 0;
+    bottom: 0;
+    width: 48px;
+    transform: translateX(-50%);
+    background: linear-gradient(to right, transparent, color-mix(in srgb, var(--ink) 8%, transparent), transparent);
+    box-shadow: none;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 6%, #000 32%, #000 68%, transparent 94%);
+    mask-image: linear-gradient(to bottom, transparent 6%, #000 32%, #000 68%, transparent 94%);
   }
   .scrim {
     position: fixed;
