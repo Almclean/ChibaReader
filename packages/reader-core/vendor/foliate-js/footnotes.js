@@ -50,6 +50,31 @@ const extractFootnote = (doc, anchor) => {
     return el
 }
 
+// ChibaReader patch (#40): a note reference that points at a bare marker shows the note it
+// marks, not the marker. Markers have no text and no images other than links: an empty anchor
+// span before the note, a callout image, or an aside holding only a back-link callout image
+// with the explanation in the next block (Kindle conversions of code listings). An image that
+// is not a link is a note in its own right and is shown as it is.
+const isBareMarker = el => el && !el.startContainer && el.matches
+    && !el.textContent.trim()
+    && [...(el.matches('img, svg, image') ? [] : el.querySelectorAll('img, svg, image'))]
+        .every(img => img.closest('a'))
+const noteFromMarker = (doc, el) => {
+    const next = el.nextElementSibling
+    if (!el.matches('img, svg, image') && next && !next.matches(isInline) && next.textContent.trim())
+        return next
+    // Climb out of inline wrappers and text-less only children (the marker's own box).
+    let block = el
+    while (block.parentElement && block.parentElement !== doc.body
+        && (block.matches(`${isInline}, img, svg, image`)
+            || (!block.textContent.trim() && block.parentElement.children.length === 1)))
+        block = block.parentElement
+    if (block.textContent.trim()) return block
+    for (let sibling = block.nextElementSibling; sibling; sibling = sibling.nextElementSibling)
+        if (sibling.textContent.trim()) return sibling
+    return block
+}
+
 export class FootnoteHandler extends EventTarget {
     detectFootnotes = true
     #showFragment(book, { index, anchor }, href) {
@@ -90,7 +115,10 @@ export class FootnoteHandler extends EventTarget {
         if (yes) {
             e.preventDefault()
             return Promise.resolve(book.resolveHref(href)).then(target =>
-                this.#showFragment(book, target, href))
+                this.#showFragment(book, { ...target, anchor: doc => {
+                    const el = target.anchor(doc)
+                    return isBareMarker(el) ? noteFromMarker(doc, el) : el
+                } }, href))
         }
         else if (this.detectFootnotes && maybe()) {
             e.preventDefault()
