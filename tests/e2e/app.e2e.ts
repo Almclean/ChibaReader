@@ -6,11 +6,12 @@
 // the E2E-only `__chibaTest.openPath` hook, which uses the same Rust registration and
 // `book://` protocol as the dialog, drag-drop and file-association paths.
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { AppSession, startDriver, waitForDriver } from "./webdriver.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -286,6 +287,39 @@ test("library: add a folder, browse shelves, search, and open a book (#32–#36)
     await app.waitFor(`return !!window.__chibaTest`);
     await app.waitFor(`return ${cards}.length >= 10`);
   });
+});
+
+/** A copy of a fixture with its own title, so its content (the library's identity for a book)
+ *  is unique to this test: the shared fixtures folder holds the originals. */
+function uniqueEpub(name: string, title: string, to: string) {
+  const files = unzipSync(readFileSync(fixture(name)));
+  const opf = Object.keys(files).find((p) => p.endsWith(".opf"))!;
+  files[opf] = strToU8(strFromU8(files[opf]).replace(/<dc:title>[^<]*<\/dc:title>/, `<dc:title>${title}</dc:title>`));
+  writeFileSync(to, zipSync(files));
+}
+
+test("library folders are watched: added and deleted books update the shelves (#33)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chiba-watch-"));
+  uniqueEpub("kindle-tables", "Watched Shelf One", join(dir, "one.epub"));
+  const shelfTitles = `return [...document.querySelectorAll('[data-testid="book-card"]')].map((c) => c.textContent).join("|")`;
+  try {
+    await withApp("watch", async (app) => {
+      await app.waitFor(`return !!window.__chibaTest`);
+      await app.execAsync(
+        `window.__chibaTest.addFolder(arguments[0]).then(() => done(true), (e) => done(String(e)))`,
+        dir,
+      );
+      await app.waitFor(`const t = (() => { ${shelfTitles} })(); return t.includes("Watched Shelf One") && t`, 30_000);
+      // A book copied in while the app runs appears by itself...
+      uniqueEpub("rtl", "Watched Shelf Two", join(dir, "new arrival.epub"));
+      await app.waitFor(`const t = (() => { ${shelfTitles} })(); return t.includes("Watched Shelf Two") && t`, 30_000);
+      // ...and a deleted, never-opened book leaves.
+      rmSync(join(dir, "one.epub"));
+      await app.waitFor(`const t = (() => { ${shelfTitles} })(); return !t.includes("Watched Shelf One") && t`, 30_000);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("contents drawer navigates to a chapter (#17)", async () => {

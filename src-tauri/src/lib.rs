@@ -1,6 +1,8 @@
 mod books;
+mod calibre;
 mod library;
 mod store;
+mod watch;
 mod window;
 
 use tauri::Manager;
@@ -16,6 +18,7 @@ pub fn run() {
         .manage(books::Books::default())
         .manage(books::PendingOpen::default())
         .manage(library::Scans::default())
+        .manage(watch::Watchers::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -23,8 +26,8 @@ pub fn run() {
             let covers = dir.join("covers");
             std::fs::create_dir_all(&covers)?;
             app.manage(library::CoverDir(covers));
-            // Pick up books added or removed while the app was closed (#33).
-            library::rescan_all(app.handle());
+            // Pick up books added or removed while the app was closed, then watch (#33).
+            library::start(app.handle());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol(books::SCHEME, books::handle_protocol)

@@ -30,6 +30,7 @@ zip = { version = "9.4.2", default-features = false, features = ["deflate-flate2
 quick-xml = "0.42.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 walkdir = "2.5.0"
+notify-debouncer-mini = "0.7.0"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
