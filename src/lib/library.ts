@@ -118,3 +118,57 @@ export const visibleRows = (opts: {
   const last = Math.min(rows - 1, Math.ceil((scrollTop + viewport) / rowHeight) + overscan);
   return { rows, first, last: Math.max(first - 1, last), height: rows * rowHeight };
 };
+
+// Shelves (#36) --------------------------------------------------------------------------------
+
+export interface ShelfRule {
+  filter: Filter;
+  query: string;
+  /** Only books opened within this many days (smart "recently read" shelves). */
+  openedWithinDays?: number;
+}
+
+export interface ShelfDef {
+  id: number;
+  name: string;
+  /** JSON rule for smart shelves; null for manual collections. */
+  rule: string | null;
+  keys: string[];
+}
+
+export const parseRule = (json: string | null): ShelfRule | null => {
+  if (!json) return null;
+  try {
+    const r = JSON.parse(json);
+    const filter: Filter = filters.some((f) => f.id === r.filter) ? r.filter : "all";
+    const days = Number(r.openedWithinDays);
+    return {
+      filter,
+      query: typeof r.query === "string" ? r.query : "",
+      ...(days > 0 ? { openedWithinDays: days } : {}),
+    };
+  } catch {
+    return null;
+  }
+};
+
+const DAY = 86_400_000;
+
+/** Books on a shelf: a collection's members, or a smart shelf's rule evaluated now (live). */
+export const onShelf = <T extends ShelfBook>(books: T[], shelf: ShelfDef, now = Date.now()): T[] => {
+  const rule = parseRule(shelf.rule);
+  if (!rule) {
+    const keys = new Set(shelf.keys);
+    return books.filter((b) => keys.has(b.key));
+  }
+  return books.filter(
+    (b) =>
+      matchesFilter(b, rule.filter) &&
+      matchesQuery(b, rule.query) &&
+      (!rule.openedWithinDays || (b.openedAt > 0 && now - b.openedAt <= rule.openedWithinDays * DAY)),
+  );
+};
+
+/** "Earthsea · 2" */
+export const seriesLabel = (b: Pick<ShelfBook, "series" | "seriesIndex">) =>
+  b.series ? `${b.series}${b.seriesIndex != null ? ` · ${Number(b.seriesIndex.toFixed(2))}` : ""}` : "";
