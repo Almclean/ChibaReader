@@ -157,14 +157,33 @@
 
   // Context menu: put a book on collections.
   let menu = $state<{ x: number; y: number; book: LibraryBook } | null>(null);
+  function placeMenu(x: number, y: number, book: LibraryBook) {
+    menu = { x: Math.min(x, innerWidth - 240), y: Math.min(y, innerHeight - 220), book };
+  }
   function openMenu(e: MouseEvent, book: LibraryBook) {
     e.preventDefault();
     const target = e.currentTarget as HTMLElement;
     const r = target.getBoundingClientRect();
     // Keyboard (context menu key / Shift+F10) reports 0,0: anchor to the card instead.
-    const x = e.clientX || r.left + r.width / 2;
-    const y = e.clientY || r.top + 24;
-    menu = { x: Math.min(x, innerWidth - 240), y: Math.min(y, innerHeight - 220), book };
+    placeMenu(e.clientX || r.left + r.width / 2, e.clientY || r.top + 24, book);
+  }
+
+  // iPad has no right click: touching and holding a card opens the same menu.
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let held = false;
+  function holdStart(e: TouchEvent, book: LibraryBook) {
+    if (!importMode) return;
+    held = false;
+    const { clientX, clientY } = e.touches[0];
+    holdTimer = setTimeout(() => {
+      held = true;
+      placeMenu(clientX, clientY, book);
+    }, 500);
+  }
+  const holdEnd = () => clearTimeout(holdTimer);
+  function openCard(book: LibraryBook) {
+    if (held) held = false;
+    else onopen(book.path);
   }
 
   const shelved = $derived(shelve(pool, { filter, query, sort }));
@@ -188,7 +207,9 @@
   let width = $state(800);
   let stripHeight = $state(0);
   const columns = $derived(view === "grid" ? Math.max(1, Math.floor((width - 48 + GAP_X) / (CARD_W + GAP_X))) : 1);
-  const rowHeight = $derived(view === "grid" ? GRID_ROW : LIST_ROW);
+  // iPad: covers grow to fill the row instead of leaving a strip of empty screen.
+  const cardW = $derived(importMode && view === "grid" ? (width - 48 - (columns - 1) * GAP_X) / columns : CARD_W);
+  const rowHeight = $derived(view === "grid" ? GRID_ROW + (cardW - CARD_W) * 1.5 : LIST_ROW);
   const win = $derived(
     visibleRows({
       count: shelved.length,
@@ -286,11 +307,7 @@
         onclick={() => ((view = "list"), remember("view", "list"))}><Icon name="list" size={16} /></button
       >
     </div>
-    {#if importMode}
-      <button class="tool glow-hover" onclick={onimport} data-testid="import-books"
-        ><Icon name="book" size={16} />Import EPUBs…</button
-      >
-    {:else}
+    {#if !importMode}
       <div class="folders-wrap">
         <button
           class="tool glow-hover"
@@ -328,104 +345,111 @@
     {/if}
   </div>
 
-  <div class="shelves" role="radiogroup" aria-label="Shelves" data-testid="shelves">
-    <button role="radio" aria-checked={activeShelfId === null} onclick={() => (activeShelfId = null)}>All books</button>
-    {#each shelves as s (s.id)}
-      <button
-        role="radio"
-        aria-checked={activeShelfId === s.id}
-        title={describeRule(s)}
-        data-testid="shelf-{s.name}"
-        onclick={() => ((activeShelfId = s.id), (renaming = false))}
-        >{#if s.rule}<span class="smart" aria-label="smart shelf">✦</span>{/if}{s.name}</button
+  <div class="filters">
+    <div class="shelves" role="radiogroup" aria-label="Shelves" data-testid="shelves">
+      <button role="radio" aria-checked={activeShelfId === null} onclick={() => (activeShelfId = null)}
+        >All books</button
       >
-    {/each}
-    {#if creating}
-      <form
-        class="newshelf"
-        onsubmit={(e) => {
-          e.preventDefault();
-          createShelf();
-        }}
-      >
-        <!-- svelte-ignore a11y_autofocus -->
-        <input
-          bind:value={newName}
-          placeholder="Shelf name"
-          aria-label="Shelf name"
-          autofocus
-          data-testid="shelf-name"
-        />
-        <label title="Use the current filter and search as a live rule"
-          ><input type="checkbox" bind:checked={newSmart} data-testid="shelf-smart" /> Smart</label
+      {#each shelves as s (s.id)}
+        <button
+          role="radio"
+          aria-checked={activeShelfId === s.id}
+          title={describeRule(s)}
+          data-testid="shelf-{s.name}"
+          onclick={() => ((activeShelfId = s.id), (renaming = false))}
+          >{#if s.rule}<span class="smart" aria-label="smart shelf">✦</span>{/if}{s.name}</button
         >
-        {#if newSmart}
-          <select bind:value={newDays} aria-label="Opened within">
-            <option value={0}>any time</option>
-            <option value={7}>opened in 7 days</option>
-            <option value={30}>opened in 30 days</option>
-            <option value={90}>opened in 90 days</option>
-          </select>
-        {/if}
-        <button class="link" type="submit" disabled={!newName.trim()} data-testid="shelf-create">Create</button>
-        <button class="link" type="button" onclick={() => (creating = false)}>Cancel</button>
-      </form>
-    {:else}
-      <button class="add" onclick={() => (creating = true)} data-testid="new-shelf">+ Shelf</button>
-    {/if}
-    {#if activeShelf}
-      <span class="shelfinfo">{describeRule(activeShelf)}</span>
-      {#if renaming}
+      {/each}
+      {#if creating}
         <form
           class="newshelf"
           onsubmit={(e) => {
             e.preventDefault();
-            if (renameTo.trim()) onshelfrename(activeShelf.id, renameTo.trim());
-            renaming = false;
+            createShelf();
           }}
         >
-          <input bind:value={renameTo} aria-label="New shelf name" />
-          <button class="link" type="submit">Save</button>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            bind:value={newName}
+            placeholder="Shelf name"
+            aria-label="Shelf name"
+            autofocus
+            data-testid="shelf-name"
+          />
+          <label title="Use the current filter and search as a live rule"
+            ><input type="checkbox" bind:checked={newSmart} data-testid="shelf-smart" /> Smart</label
+          >
+          {#if newSmart}
+            <select bind:value={newDays} aria-label="Opened within">
+              <option value={0}>any time</option>
+              <option value={7}>opened in 7 days</option>
+              <option value={30}>opened in 30 days</option>
+              <option value={90}>opened in 90 days</option>
+            </select>
+          {/if}
+          <button class="link" type="submit" disabled={!newName.trim()} data-testid="shelf-create">Create</button>
+          <button class="link" type="button" onclick={() => (creating = false)}>Cancel</button>
         </form>
       {:else}
-        <button class="link" onclick={() => ((renameTo = activeShelf.name), (renaming = true))}>Rename</button>
-        <button
-          class="link"
-          onclick={() => {
-            onshelfdelete(activeShelf.id);
-            activeShelfId = null;
-          }}>Delete shelf</button
-        >
+        <button class="add" onclick={() => (creating = true)} data-testid="new-shelf">+ Shelf</button>
       {/if}
-    {/if}
-  </div>
-
-  <div class="chips" role="radiogroup" aria-label="Show">
-    {#each filters as f (f.id)}
-      {#if f.id !== "missing" || counts.missing}
-        <button role="radio" aria-checked={filter === f.id} data-testid="filter-{f.id}" onclick={() => (filter = f.id)}
-          >{f.label} <span class="n">{counts[f.id]}</span></button
-        >
-      {/if}
-    {/each}
-    {#if scan}
-      <span class="scan" role="status" data-testid="scan-status">
-        {#if scanning}
-          <span class="bar"><span style="width: {scan.total ? (scan.done / scan.total) * 100 : 0}%"></span></span>
-          Indexing {scan.done} / {scan.total}
+      {#if activeShelf}
+        <span class="shelfinfo">{describeRule(activeShelf)}</span>
+        {#if renaming}
+          <form
+            class="newshelf"
+            onsubmit={(e) => {
+              e.preventDefault();
+              if (renameTo.trim()) onshelfrename(activeShelf.id, renameTo.trim());
+              renaming = false;
+            }}
+          >
+            <input bind:value={renameTo} aria-label="New shelf name" />
+            <button class="link" type="submit">Save</button>
+          </form>
         {:else}
-          Indexed {scan.total} {scan.total === 1 ? "book" : "books"}
+          <button class="link" onclick={() => ((renameTo = activeShelf.name), (renaming = true))}>Rename</button>
+          <button
+            class="link"
+            onclick={() => {
+              onshelfdelete(activeShelf.id);
+              activeShelfId = null;
+            }}>Delete shelf</button
+          >
         {/if}
-      </span>
-    {/if}
-    {#if textIndex && textIndex.total && (textIndex.indexed < textIndex.total || textIndex.paused)}
-      <span class="scan" role="status" data-testid="text-index-status">
-        Text search {textIndex.indexed}/{textIndex.total}
-        <button class="link" onclick={() => ontextpause(!textIndex.paused)}
-          >{textIndex.paused ? "Resume" : "Pause"}</button
-        >
-      </span>
-    {/if}
+      {/if}
+    </div>
+
+    <div class="chips" role="radiogroup" aria-label="Show">
+      {#each filters as f (f.id)}
+        {#if f.id !== "missing" || counts.missing}
+          <button
+            role="radio"
+            aria-checked={filter === f.id}
+            data-testid="filter-{f.id}"
+            onclick={() => (filter = f.id)}>{f.label} <span class="n">{counts[f.id]}</span></button
+          >
+        {/if}
+      {/each}
+      {#if scan}
+        <span class="scan" role="status" data-testid="scan-status">
+          {#if scanning}
+            <span class="bar"><span style="width: {scan.total ? (scan.done / scan.total) * 100 : 0}%"></span></span>
+            Indexing {scan.done} / {scan.total}
+          {:else}
+            Indexed {scan.total} {scan.total === 1 ? "book" : "books"}
+          {/if}
+        </span>
+      {/if}
+      {#if textIndex && textIndex.total && (textIndex.indexed < textIndex.total || textIndex.paused)}
+        <span class="scan" role="status" data-testid="text-index-status">
+          Text search {textIndex.indexed}/{textIndex.total}
+          <button class="link" onclick={() => ontextpause(!textIndex.paused)}
+            >{textIndex.paused ? "Resume" : "Pause"}</button
+          >
+        </span>
+      {/if}
+    </div>
   </div>
 
   <div class="scroller" bind:this={scroller} onscroll={() => (scrollTop = scroller.scrollTop)}>
@@ -521,7 +545,7 @@
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div
         class="rows {view}"
-        style="height: {win.height}px"
+        style="height: {win.height}px{importMode ? `; --card-w: ${cardW}px; --card-h: ${cardW * 1.5}px` : ''}"
         role="list"
         aria-label="{shelved.length} books"
         onkeydown={onGridKey}
@@ -540,8 +564,11 @@
                   disabled={!b.exists}
                   title={b.exists ? b.path : `Missing: ${b.path}`}
                   onfocus={() => (focusIndex = i)}
-                  onclick={() => onopen(b.path)}
+                  onclick={() => openCard(b)}
                   oncontextmenu={(e) => openMenu(e, b)}
+                  ontouchstart={(e) => holdStart(e, b)}
+                  ontouchmove={holdEnd}
+                  ontouchend={holdEnd}
                   aria-haspopup="menu"
                 >
                   <span class="cover" class:holo={view === "grid"}>
@@ -654,6 +681,23 @@
     gap: 12px;
     padding: 18px 24px 10px;
     flex-wrap: wrap;
+  }
+  .filters {
+    display: contents;
+  }
+  /* iPad: shelves and filters share a row, and the toolbar sits closer to the top. */
+  :global(html[data-touch="on"]) .toolbar {
+    padding: 10px 24px 8px;
+  }
+  :global(html[data-touch="on"]) .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+    padding: 0 24px 8px;
+  }
+  :global(html[data-touch="on"]) :is(.shelves, .chips) {
+    padding: 0;
   }
   .kicker {
     margin: 0;
@@ -1188,7 +1232,7 @@
     display: flex;
     flex-direction: column;
     gap: 22px;
-    width: 140px;
+    width: var(--card-w, 140px);
     padding: 0;
     border: 0;
     border-radius: 8px;
@@ -1204,8 +1248,8 @@
   }
   .cover {
     position: relative;
-    width: 140px;
-    height: 210px;
+    width: var(--card-w, 140px);
+    height: var(--card-h, 210px);
     border-radius: 4px 6px 6px 4px;
     overflow: hidden;
     background: var(--raised);

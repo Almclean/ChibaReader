@@ -107,12 +107,35 @@ Then install `ChibaReader.app` with `xcrun simctl install`. Without `tauri/custo
 - In the Simulator: importing a duplicate or damaged file, and a moved container. These are covered by unit tests only.
 - Read aloud, online lookup and exports on iOS.
 
-**Known problems for the touch layout milestone:**
+## iPad touch layout (November 2026)
 
-- The lit spine shows down the middle of a single-column page in portrait, because `twoColumns` compares the stage
-  width with one column's width without knowing how many columns foliate actually laid out.
-- The reader chrome stays hidden while reading, and nothing touch-based brings it back on purpose. It reappeared only
-  when the selection toolbar did.
+All of this applies only to mobile builds (`html[data-touch="on"]`), and was verified in the iOS 26.4 Simulator in
+portrait and landscape.
+
+- **Reading space:** the page runs the full height of the screen, with a 26px top and bottom margin instead of 48px. The
+  toolbars float over the page instead of taking space from it, and the system status bar is hidden throughout the app.
+- **Page turns:** the side margins stay as the forward and back controls, along their whole height, and swipes turn
+  pages too. Tapping the page shows or hides the toolbars, which stay until the next tap.
+- **Library:** shelves and filters share one row, the header's "Import…" replaces the Library's own button, the footer is
+  gone, and covers grow to fill each row. Touching and holding a card opens the shelf and edit menu, which is right-click
+  only on desktop.
+- **Sheets:** Typography, Theme, Search and Lookup open as bottom sheets; the contents and notes drawers stay at the
+  side, which suits an iPad.
+- **Selection:** ChibaReader's selection toolbar has 44pt targets and follows the selection handles. A category in
+  `gen/apple/Sources/chibareader/main.mm` removes the system's edit menu, except while the keyboard is up.
+- **Spine:** the lit spine now follows the columns foliate actually lays out, on every platform.
+
+Two things to keep in mind:
+
+- The layout has the same geometry with or without a book open, because foliate measures the page while the book opens.
+  For the same reason, the entrance animation is fade-only on touch: its `scale()` made the first page land between
+  columns. Desktop still uses the scaling animation at full motion, so a restored page could land off by a fraction
+  there. That hasn't been tested.
+- foliate only snaps a swiped page at exactly 1× zoom, so the viewport is fixed at 1× on iPad and the page must never
+  overflow it.
+
+**Not verified:** a physical iPad, Pencil and hardware keyboards, iPad windowed mode (Stage Manager), and whether
+App Review accepts the app without a status bar.
 
 ## Risks
 

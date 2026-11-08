@@ -6,8 +6,6 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import {
     Reader,
-    columnWidth,
-    defaultLayout,
     type BookInfo,
     type ImageDetail,
     type Selection,
@@ -150,6 +148,10 @@
   let folders = $state<LibraryFolder[]>([]);
   /** iPad: books are imported instead of read from folders. */
   let importMode = $state(false);
+  /** Mobile builds are touch-first. Desktop never turns this on, even on a touchscreen. */
+  const touch = $derived(importMode);
+  /** Space above and below the text on iPad, where the desktop page has a 48px margin. */
+  const TOUCH_PAGE_MARGIN = 26;
   let scan = $state<ScanProgress | null>(null);
   let shelves = $state<ShelfDef[]>([]);
   let textIndex = $state<TextIndexStatus | null>(null);
@@ -388,15 +390,15 @@
     selection: theme.page.selection,
     link: theme.page.ink,
   });
-  // Two columns appear when the stage is wider than one column; show the lit spine then.
-  const twoColumns = $derived(
-    !!info &&
-      !info.fixedLayout &&
-      settings.spread &&
-      !settings.scrolled &&
-      stageWidth >
-        columnWidth({ ...typography(settings), measure: settings.measure } as Typography, defaultLayout.maxInlineSize),
-  );
+  // The lit spine follows the columns actually laid out.
+  let columnCount = $state(1);
+  const twoColumns = $derived(!!info && !info.fixedLayout && !settings.scrolled && columnCount === 2);
+  // A resize changes the column count without necessarily moving the reading position.
+  $effect(() => {
+    if (!stageWidth) return;
+    const timer = setTimeout(() => (columnCount = reader?.columnCount ?? 1), 250);
+    return () => clearTimeout(timer);
+  });
 
   async function refreshRecent() {
     [library, folders, shelves] = await Promise.all([
@@ -418,9 +420,14 @@
       settings = settingsForBook(defaults, book.saved?.settings);
       reader = new Reader(
         container,
-        { animated: true, maxColumnCount: settings.spread ? 2 : 1, flow: settings.scrolled ? "scrolled" : "paginated" },
+        {
+          animated: true,
+          maxColumnCount: settings.spread ? 2 : 1,
+          flow: settings.scrolled ? "scrolled" : "paginated",
+          ...(touch ? { margin: TOUCH_PAGE_MARGIN } : {}),
+        },
         typography(settings),
-        { extraCss: fontFaceCss(), footnoteHost: noteHost },
+        { extraCss: fontFaceCss(), footnoteHost: noteHost, touch },
       );
       reader.addEventListener("relocate", (e) => onRelocate((e as CustomEvent<ReaderLocation>).detail));
       reader.addEventListener("footnote", (e) => (footnote = (e as CustomEvent<{ href: string }>).detail.href));
@@ -430,7 +437,8 @@
       );
       reader.addEventListener("image", (e) => (image = (e as CustomEvent<ImageDetail>).detail));
       reader.addEventListener("ruler", (e) => (ruler = (e as CustomEvent<Selection["rect"] | null>).detail));
-      reader.addEventListener("activity", activity);
+      reader.addEventListener("activity", pointerActivity);
+      reader.addEventListener("tap", toggleChrome);
       reader.addEventListener(
         "readaloud",
         (e) => (readAloud = (e as CustomEvent<{ state: ReadAloudState }>).detail.state),
@@ -551,16 +559,43 @@
     activity();
   }
 
+  // Only while simply reading: never over panels, menus or notes.
+  const canHideChrome = () =>
+    info && panel === "none" && !tocOpen && !notesOpen && !selection && !footnote && !lookup && !breakNudge;
+
   /** Something happened: show the interface, and fade it again after the chosen stillness (#48). */
   function activity() {
     chromeHidden = false;
     clearTimeout(idleTimer);
     if (comfort.hideChromeAfter > 0)
       idleTimer = setTimeout(() => {
-        // Only while simply reading: never over panels, menus or notes.
-        if (info && panel === "none" && !tocOpen && !notesOpen && !selection && !footnote && !lookup && !breakNudge)
-          chromeHidden = true;
+        if (canHideChrome()) chromeHidden = true;
       }, comfort.hideChromeAfter * 1000);
+  }
+
+  /** On touch, the pointer events iOS synthesises say nothing: only a tap shows the toolbars. */
+  function pointerActivity() {
+    if (!touch) activity();
+  }
+
+  /** iPad: a tap on the page shows or hides the toolbars, which then stay until the next tap. */
+  function toggleChrome() {
+    if (chromeHidden) {
+      chromeHidden = false;
+      clearTimeout(idleTimer);
+    } else if (canHideChrome()) {
+      clearTimeout(idleTimer);
+      chromeHidden = true;
+    }
+  }
+
+  /** iPad: the side margins turn the page, along their whole height. */
+  function onStageTap(event: MouseEvent) {
+    if (!touch || !info || (event.target as Element).closest("button, a, input, .note")) return;
+    const frame = container.parentElement!.getBoundingClientRect();
+    if (event.clientX < frame.left) reader?.left();
+    else if (event.clientX > frame.right) reader?.right();
+    else toggleChrome();
   }
 
   async function toggleFullscreen() {
@@ -606,6 +641,7 @@
     sampleSpeed(location, loc);
     onPageTurn();
     location = loc;
+    columnCount = reader?.columnCount ?? 1;
     const key = bookKey;
     clearTimeout(saveTimer);
     if (key) saveTimer = setTimeout(() => saveProgress(key, loc.cfi, loc.fraction).catch(() => {}), 400);
@@ -771,7 +807,10 @@
     const unlistenOpen = listen<string>("open-file", (event) => openPath(event.payload));
     const unlistenScan = onScanProgress(onScan);
     const unlistenText = onFulltextProgress((s) => (textIndex = s));
-    usesImport().then((v) => (importMode = v));
+    usesImport().then((v) => {
+      importMode = v;
+      if (v) document.documentElement.dataset.touch = "on";
+    });
     fulltextStatus()
       .then((s) => (textIndex = s))
       .catch(() => {});
@@ -946,9 +985,15 @@
   });
 </script>
 
-<svelte:window onkeydown={onKey} onmousemove={activity} onwheel={activity} />
+<svelte:window onkeydown={onKey} onmousemove={pointerActivity} onwheel={activity} />
 
-<main data-dragging={dragging} data-chrome={chromeHidden ? "hidden" : "shown"} data-testid="main">
+<main
+  data-dragging={dragging}
+  data-chrome={chromeHidden ? "hidden" : "shown"}
+  data-touch={touch ? "on" : undefined}
+  data-reading={info ? "true" : "false"}
+  data-testid="main"
+>
   <header class="chrome-grain">
     <div class="left">
       <button class="icon glow-hover" aria-label="Library" title="Library" onclick={backToLibrary} disabled={!info}>
@@ -1017,17 +1062,18 @@
         data-testid="theme-button"><Icon name="theme" size={18} />{theme.chrome.name}</button
       >
       <button class="open glow-hover" onclick={chooseFile} data-testid="open-button"
-        ><Icon name="folder" size={18} />Open EPUB…</button
+        ><Icon name="folder" size={18} />{touch ? "Import…" : "Open EPUB…"}</button
       >
     </div>
   </header>
 
-  <div class="body">
+  <div class="body" class:sheet={touch && panel !== "none"}>
     {#if tocOpen && info}
       <TocDrawer toc={info.toc} current={location?.tocLabel} onselect={goToHref} onclose={() => (tocOpen = false)} />
     {/if}
 
-    <div class="stage chrome-grid chrome-grain">
+    <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+    <div class="stage chrome-grid chrome-grain" onclick={onStageTap}>
       <div class="frame" class:hidden={!info} class:retrieving onanimationend={() => (retrieving = false)}>
         <span class="corner tl" aria-hidden="true"></span>
         <span class="corner tr" aria-hidden="true"></span>
@@ -1101,6 +1147,9 @@
       {/if}
 
       {#if panel !== "none"}
+        {#if touch}
+          <button class="scrim" aria-label="Close panel" onclick={() => (panel = "none")}></button>
+        {/if}
         <div class="popover">
           {#if panel === "search" && reader}
             <SearchPanel {reader} path={bookPath} onclose={() => (panel = "none")} />
@@ -1251,6 +1300,99 @@
 {/if}
 
 <style>
+  /* iPad: the page runs the full height of the screen and the toolbars float over it. */
+  :global(html[data-touch="on"]) {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation;
+    overscroll-behavior: none;
+    /* foliate only snaps a swiped page at exactly 1× zoom, and iOS zooms out to fit any overflow. */
+    overflow: hidden;
+    width: 100%;
+  }
+  :global(html[data-touch="on"] body) {
+    overflow: hidden;
+    width: 100%;
+    margin: 0;
+  }
+  :global(html[data-touch="on"] :is(input, textarea)) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  /* The same geometry with or without a book: a resize just after opening would misplace the page. */
+  main[data-touch="on"] {
+    height: 100dvh;
+    grid-template-rows: 1fr;
+  }
+  main[data-touch="on"] > header,
+  main[data-touch="on"] > footer {
+    position: fixed;
+    left: 0;
+    right: 0;
+    z-index: 10;
+  }
+  main[data-touch="on"] > header {
+    top: 0;
+    height: 52px;
+  }
+  main[data-touch="on"] > footer {
+    bottom: 0;
+    height: calc(52px + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  main[data-touch="on"][data-reading="false"] > footer {
+    display: none;
+  }
+  main[data-touch="on"] .stage {
+    padding: 0 64px;
+  }
+  main[data-touch="on"] .empty {
+    inset: 52px 0 0 0;
+  }
+  main[data-touch="on"][data-reading="true"] .frame {
+    border-radius: 0;
+  }
+  main[data-touch="on"] .corner {
+    display: none;
+  }
+  /* The side margins are the page-turn controls, so their arrows stay while reading. */
+  main[data-touch="on"][data-chrome="hidden"] .turn {
+    opacity: 0.45;
+    pointer-events: auto;
+  }
+  /* While a sheet is open, it and its scrim sit above the floating toolbars. */
+  .body.sheet {
+    position: relative;
+    z-index: 20;
+  }
+  main[data-touch="on"] .popover {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    display: flex;
+    justify-content: center;
+  }
+  main[data-touch="on"] .popover :global(.panel) {
+    width: min(640px, 100vw);
+    max-width: 100%;
+    max-height: 72dvh;
+    overflow-y: auto;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 29;
+    border: 0;
+    background: rgba(0, 0, 0, 0.35);
+  }
+
   /* Zero-chrome (#48): fade, never collapse, so nothing reflows. */
   main > header,
   main > footer,
