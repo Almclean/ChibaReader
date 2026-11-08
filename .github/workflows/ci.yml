@@ -122,6 +122,11 @@ jobs:
       - run: cargo install tauri-driver --locked
       - run: npm ci
       - run: npm run test:e2e:build
+      # #73: whether WebView2 starts and exposes DevTools on the runner, before any driver is involved.
+      - name: WebView2 diagnostics (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: node tests/e2e/diagnose-webview2.ts
       - name: E2E (Windows, WebView2)
         if: runner.os == 'Windows'
         # Non-blocking until #73 is fixed: msedgedriver cannot attach to WebView2 on GitHub
