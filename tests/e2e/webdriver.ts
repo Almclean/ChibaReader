@@ -25,11 +25,16 @@ export function startDriver(): ChildProcess {
   return spawn("tauri-driver", args, { stdio: ["ignore", log, log] });
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+// On Linux CI an app that dies at startup leaves POST /session hanging forever; a healthy launch
+// takes ~26 s there. Windows is left alone: msedgedriver answers with its own error at 60 s.
+const SESSION_TIMEOUT_MS = process.platform === "linux" ? 45_000 : undefined;
+
+async function call<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
   const res = await fetch(DRIVER_URL + path, {
     method,
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs),
   });
   const json = (await res.json()) as { value: T & { error?: string; message?: string } };
   if (!res.ok || json.value?.error) throw new Error(`${method} ${path}: ${json.value?.message ?? res.status}`);
@@ -62,9 +67,18 @@ export class AppSession {
   /** Launch the real app with the given command-line arguments. */
   static async launch(args: string[] = []) {
     if (sessionsBroken) throw new Error(`not launched: an earlier session failed (${sessionsBroken})`);
+    const create = () =>
+      call<{ sessionId: string }>(
+        "POST",
+        "/session",
+        { capabilities: { alwaysMatch: { "tauri:options": { application: appBinary, args } } } },
+        SESSION_TIMEOUT_MS,
+      );
     try {
-      const { sessionId } = await call<{ sessionId: string }>("POST", "/session", {
-        capabilities: { alwaysMatch: { "tauri:options": { application: appBinary, args } } },
+      const { sessionId } = await create().catch((e: Error) => {
+        if (e.name !== "TimeoutError") throw e;
+        console.log("app launch hung; retrying once");
+        return create();
       });
       return new AppSession(sessionId);
     } catch (e) {
