@@ -1,6 +1,8 @@
 // Read aloud with the system voices (#52), through the Web Speech API: WebView2 speaks with the
 // Windows voices, WKWebView with the macOS ones. WebKitGTK usually has none, so on Linux the
-// button stays off until a native engine lands. Neural voices are a Pro feature (PRD §6.1).
+// app speaks through speech-dispatcher instead (NativeSpeechEngine, #98). Neural voices are a Pro
+// feature (PRD §6.1).
+import { invoke } from "@tauri-apps/api/core";
 import type { SpeechEngine } from "@chibareader/reader-core";
 
 export interface SpeechPrefs {
@@ -54,19 +56,27 @@ export async function listVoices(): Promise<SpeechSynthesisVoice[]> {
 
 const primary = (lang: string | undefined) => (lang ?? "").toLowerCase().split(/[-_]/)[0];
 
+/** What the voice list needs from a voice, Web Speech or native (#98). */
+export interface Voice {
+  voiceURI: string;
+  name: string;
+  lang: string;
+  default: boolean;
+}
+
 /** Voices for a language, the system default first. */
-export function voicesFor(all: SpeechSynthesisVoice[], lang: string | undefined): SpeechSynthesisVoice[] {
+export function voicesFor<V extends Voice>(all: V[], lang: string | undefined): V[] {
   const want = primary(lang);
   const match = want ? all.filter((v) => primary(v.lang) === want) : all;
   return [...match].sort((a, b) => Number(b.default) - Number(a.default) || a.name.localeCompare(b.name));
 }
 
 /** The chosen voice if it is installed, else the best one for the language. */
-export function pickVoice(
-  all: SpeechSynthesisVoice[],
+export function pickVoice<V extends Voice>(
+  all: V[],
   lang: string | undefined,
   preferred: string | null,
-): SpeechSynthesisVoice | undefined {
+): V | undefined {
   return all.find((v) => v.voiceURI === preferred) ?? voicesFor(all, lang)[0];
 }
 
@@ -75,10 +85,13 @@ export class WebSpeechEngine implements SpeechEngine {
   #current: SpeechSynthesisUtterance | null = null;
   #finish: (() => void) | null = null;
 
-  constructor(
-    public prefs: SpeechPrefs,
-    private voices: SpeechSynthesisVoice[],
-  ) {}
+  prefs: SpeechPrefs;
+  private voices: SpeechSynthesisVoice[];
+
+  constructor(prefs: SpeechPrefs, voices: SpeechSynthesisVoice[]) {
+    this.prefs = prefs;
+    this.voices = voices;
+  }
 
   speak(text: string, lang?: string): Promise<void> {
     return new Promise((resolve) => {
@@ -107,5 +120,39 @@ export class WebSpeechEngine implements SpeechEngine {
     speechSynthesis.cancel();
     // Not every engine reports a cancelled utterance; settle it here either way.
     finish?.();
+  }
+}
+
+// Native speech (#98): speech-dispatcher on Linux, where WebKitGTK has no Web Speech voices.
+
+/** Whether the system speech service is there (Linux with speech-dispatcher). */
+export const nativeSpeechAvailable = () => invoke<boolean>("tts_available").catch(() => false);
+
+export async function listNativeVoices(): Promise<Voice[]> {
+  const voices = await invoke<{ id: string; name: string; lang: string }[]>("tts_voices").catch(() => []);
+  return voices.map((v) => ({ voiceURI: v.id, name: v.name, lang: v.lang, default: false }));
+}
+
+export class NativeSpeechEngine implements SpeechEngine {
+  prefs: SpeechPrefs;
+  private voices: Voice[];
+
+  constructor(prefs: SpeechPrefs, voices: Voice[]) {
+    this.prefs = prefs;
+    this.voices = voices;
+  }
+
+  async speak(text: string, lang?: string): Promise<void> {
+    const voice = pickVoice(this.voices, lang, this.prefs.voice);
+    await invoke("tts_speak", {
+      text,
+      lang: voice?.lang ?? lang ?? null,
+      rate: this.prefs.rate,
+      voice: voice?.voiceURI ?? null,
+    }).catch(() => {});
+  }
+
+  stop(): void {
+    invoke("tts_stop").catch(() => {});
   }
 }
