@@ -375,6 +375,7 @@
     !!info &&
       !info.fixedLayout &&
       settings.spread &&
+      !settings.scrolled &&
       stageWidth >
         columnWidth({ ...typography(settings), measure: settings.measure } as Typography, defaultLayout.maxInlineSize),
   );
@@ -399,7 +400,7 @@
       settings = settingsForBook(defaults, book.saved?.settings);
       reader = new Reader(
         container,
-        { animated: true, maxColumnCount: settings.spread ? 2 : 1 },
+        { animated: true, maxColumnCount: settings.spread ? 2 : 1, flow: settings.scrolled ? "scrolled" : "paginated" },
         typography(settings),
         { extraCss: fontFaceCss(), footnoteHost: noteHost },
       );
@@ -611,6 +612,7 @@
     defaults = { ...settings };
     reader?.setTypography(typography(settings));
     if ("spread" in patch) reader?.setLayout({ maxColumnCount: settings.spread ? 2 : 1 });
+    if ("scrolled" in patch) reader?.setLayout({ flow: settings.scrolled ? "scrolled" : "paginated" });
     saveSettings(settings, bookKey).catch(() => {});
   }
 
@@ -712,7 +714,8 @@
   // Mouse wheel and touchpad: one page per gesture, ignoring the scroll momentum tail.
   let wheelLock = 0;
   function onWheel(event: WheelEvent) {
-    if (!reader) return;
+    // Continuous scroll (#15): the wheel scrolls natively.
+    if (!reader || settings.scrolled) return;
     const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
     if (Math.abs(delta) < 4 || performance.now() < wheelLock) return;
     wheelLock = performance.now() + 350;
@@ -885,6 +888,7 @@
           },
           spoken: () => spokenLog,
           readAloudState: () => readAloud,
+          bookFlow: () => reader?.view.renderer?.getAttribute("flow") ?? null,
         },
       });
 
@@ -1020,12 +1024,14 @@
       </div>
 
       {#if info}
-        <button class="turn prev glow-hover" aria-label="Previous page" onclick={() => reader?.left()}
-          ><Icon name="prev" size={28} /></button
-        >
-        <button class="turn next glow-hover" aria-label="Next page" onclick={() => reader?.right()}
-          ><Icon name="next" size={28} /></button
-        >
+        {#if !settings.scrolled}
+          <button class="turn prev glow-hover" aria-label="Previous page" onclick={() => reader?.left()}
+            ><Icon name="prev" size={28} /></button
+          >
+          <button class="turn next glow-hover" aria-label="Next page" onclick={() => reader?.right()}
+            ><Icon name="next" size={28} /></button
+          >
+        {/if}
       {:else}
         <div class="empty chrome-grid chrome-grain">
           {#if loading}

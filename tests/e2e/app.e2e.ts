@@ -761,6 +761,35 @@ test("update checks can be turned off, and stay off (#61)", async () => {
   });
 });
 
+test("continuous scroll replaces page turns and is remembered (#15)", async () => {
+  const flow = `return window.__chibaTest.bookFlow()`;
+  const turnButtons = `return document.querySelectorAll("button.turn").length`;
+  await withApp("scrolled-1", async (app) => {
+    await openBook(app, "long-chapter");
+    await app.waitFor<string>(title);
+    assert.equal(await app.exec<string>(flow), "paginated");
+    assert.equal(await app.exec<number>(turnButtons), 2);
+    await click(app, '[data-testid="typography-button"]');
+    await click(app, '[data-testid="toggle-scrolled"]');
+    await app.waitFor(`return window.__chibaTest.bookFlow() === "scrolled"`);
+    assert.equal(await app.exec<number>(turnButtons), 0, "no page-turn buttons while scrolling");
+    assert.equal(
+      await app.exec<boolean>(`return document.querySelector('[data-testid="toggle-spread"]').disabled`),
+      true,
+      "two-page spread doesn't apply",
+    );
+  });
+  await withApp("scrolled-2", async (app) => {
+    await openBook(app, "long-chapter");
+    await app.waitFor<string>(title);
+    await app.waitFor(`return window.__chibaTest.bookFlow() === "scrolled"`);
+    // Back to pages, so later tests start from the default.
+    await click(app, '[data-testid="typography-button"]');
+    await click(app, '[data-testid="toggle-scrolled"]');
+    await app.waitFor(`return window.__chibaTest.bookFlow() === "paginated"`);
+  });
+});
+
 test("recently opened books are listed on the start screen", async () => {
   await withApp("recent", async (app) => {
     await openBook(app, "epub2-ncx");

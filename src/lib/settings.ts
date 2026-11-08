@@ -20,6 +20,8 @@ export interface ReadingSettings {
   hyphenate: boolean;
   publisherStyles: boolean;
   spread: boolean;
+  /** Continuous vertical scrolling instead of pages (#15). */
+  scrolled: boolean;
 }
 
 export const defaultSettings: ReadingSettings = {
@@ -31,6 +33,7 @@ export const defaultSettings: ReadingSettings = {
   hyphenate: true,
   publisherStyles: true,
   spread: true,
+  scrolled: false,
 };
 
 export const limits = {
