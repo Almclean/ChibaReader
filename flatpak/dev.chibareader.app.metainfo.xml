@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata for the Flatpak (#62): what software centres show. -->
+<component type="desktop-application">
+  <id>dev.chibareader.app</id>
+  <name>ChibaReader</name>
+  <summary>A calm EPUB reader with a Neon Archive look</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="dev.chibareader">
+    <name>Alistair McLean</name>
+  </developer>
+  <description>
+    <p>
+      ChibaReader is a local-first reader for DRM-free EPUB books, built for long reading sessions:
+      calm, beautifully typeset pages inside a futuristic interface.
+    </p>
+    <ul>
+      <li>A library that watches your folders, with shelves, smart shelves and full-text search</li>
+      <li>Typography that fits you: fonts, size, line length, spacing and hyphenation</li>
+      <li>Eight themes, warmth and day/night schedules</li>
+      <li>Highlights, notes, bookmarks, and Markdown or Readwise export</li>
+      <li>Focus dimming, a reading ruler and break reminders</li>
+    </ul>
+    <p>No account, no tracking. Your books never leave your computer.</p>
+  </description>
+  <launchable type="desktop-id">dev.chibareader.app.desktop</launchable>
+  <provides>
+    <binary>chibareader</binary>
+    <mediatype>application/epub+zip</mediatype>
+  </provides>
+  <url type="homepage">https://github.com/Almclean/ChibaReader</url>
+  <url type="bugtracker">https://github.com/Almclean/ChibaReader/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Reading in the Archivist theme</caption>
+      <image>https://raw.githubusercontent.com/Almclean/ChibaReader/main/docs/screenshots/themes/archivist.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The Vellum light theme</caption>
+      <image>https://raw.githubusercontent.com/Almclean/ChibaReader/main/docs/screenshots/themes/vellum.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1" />
+  <categories>
+    <category>Office</category>
+    <category>Viewer</category>
+  </categories>
+  <releases>
+    <release version="0.1.0" date="2026-11-08" />
+  </releases>
+</component>
