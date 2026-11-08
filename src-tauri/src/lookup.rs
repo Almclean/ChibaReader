@@ -3,7 +3,7 @@
 //! from Wiktionary, summaries from Wikipedia, in the book's language where available. Requests
 //! run here so the webview's content security policy stays closed to the network.
 //!
-//! An offline dictionary needs bundled or downloaded data (a decision tracked on #45).
+//! English definitions also work offline, from the bundled dictionary (dictionary.rs).
 
 use std::time::Duration;
 

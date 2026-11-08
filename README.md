@@ -93,6 +93,7 @@ npm run test:visual      # screenshot baselines per engine and OS (add -- --upda
 npm run lint             # prettier + eslint
 npm run check            # svelte-check / TypeScript
 npm run lint:rust        # rustfmt + clippy
+npm run dictionary       # rebuild the bundled offline dictionary (cargo needs it; the scripts above build it)
 ```
 
 Real-app E2E (Windows and Linux; needs `cargo install tauri-driver`):
