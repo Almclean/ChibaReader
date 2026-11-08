@@ -12,6 +12,9 @@
     next: "M9 5l7 7-7 7",
     close: "M6 6l12 12M18 6L6 18",
     library: "M4 4h4v16H4z M10 4h4v16h-4z M16 5l3.6-1 2.4 15.5-3.6 1z",
+    search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14z M16.2 16.2L21 21",
+    grid: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
+    list: "M4 6h16M4 12h16M4 18h16",
   };
 </script>
 

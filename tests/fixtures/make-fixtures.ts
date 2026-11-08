@@ -2,7 +2,7 @@
 // so fixtures are copyright-free and deterministic. Run with `npm run fixtures`.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { strToU8, zipSync, type Zippable } from "fflate";
+import { strToU8, zipSync, zlibSync, type Zippable } from "fflate";
 
 const outDir = fileURLToPath(new URL("./generated/", import.meta.url));
 
@@ -42,6 +42,45 @@ ${body}
 </body>
 </html>`;
 
+// Minimal PNG encoder (RGB, 8-bit) so fixtures can carry a real cover image (#34).
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (buf: Uint8Array) => {
+  let c = 0xffffffff;
+  for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+const pngChunk = (type: string, data: Uint8Array) => {
+  const out = new Uint8Array(12 + data.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, data.length);
+  out.set(strToU8(type), 4);
+  out.set(data, 8);
+  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
+  return out;
+};
+const png = (w: number, h: number, pixel: (x: number, y: number) => [number, number, number]) => {
+  const raw = new Uint8Array(h * (1 + w * 3));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set(pixel(x, y), y * (1 + w * 3) + 1 + x * 3);
+  const ihdr = new Uint8Array(13);
+  const v = new DataView(ihdr.buffer);
+  v.setUint32(0, w);
+  v.setUint32(4, h);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  const parts = [
+    new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", zlibSync(raw)),
+    pngChunk("IEND", new Uint8Array()),
+  ];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  parts.reduce((o, p) => (out.set(p, o), o + p.length), 0);
+  return out;
+};
+
 interface FixtureSpec {
   name: string;
   title: string;
@@ -58,6 +97,8 @@ interface FixtureSpec {
   css?: string;
   /** Wrap each chapter title's text in a span (as Calibre conversions do). */
   titleSpan?: boolean;
+  /** Include a cover image (EPUB 3 cover-image property). */
+  cover?: boolean;
 }
 
 const makeEpub = (spec: FixtureSpec): Uint8Array => {
@@ -113,6 +154,7 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
   <manifest>
     ${navItem}
     ${chapters.map((c) => `<item id="${c.id}" href="${c.href}" media-type="application/xhtml+xml"${svgProp}/>`).join("\n    ")}
+    ${spec.cover ? `<item id="cover" href="images/cover.png" media-type="image/png" properties="cover-image"/>` : ""}
   </manifest>
   <spine page-progression-direction="${spec.dir}"${spec.epub2 ? ` toc="ncx"` : ""}>
     ${chapters.map((c) => `<itemref idref="${c.id}"/>`).join("\n    ")}
@@ -129,13 +171,24 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
   };
   if (spec.epub2) files["OEBPS/toc.ncx"] = strToU8(ncx);
   else files["OEBPS/text/nav.xhtml"] = strToU8(xhtml("Contents", nav, spec.lang, spec.dir));
+  // Navy-to-cyan gradient: recognisably a cover, and deterministic.
+  if (spec.cover) files["OEBPS/images/cover.png"] = png(240, 360, (x, y) => [11 + y / 8, 16 + y / 2.5, 32 + x / 1.5]);
   for (const c of chapters) files[`OEBPS/${c.href}`] = strToU8(xhtml(c.title, c.body, spec.lang, spec.dir, spec.css));
   // Fixed mtime keeps output byte-identical between runs.
   return zipSync(files, { mtime: new Date("2026-01-01T00:00:00Z") });
 };
 
 export const fixtures: FixtureSpec[] = [
-  { name: "basic", title: "The Quiet Archive", lang: "en", dir: "ltr", chapters: 3, paragraphs: 40, seed: 1 },
+  {
+    name: "basic",
+    title: "The Quiet Archive",
+    lang: "en",
+    dir: "ltr",
+    chapters: 3,
+    paragraphs: 40,
+    seed: 1,
+    cover: true,
+  },
   { name: "long-chapter", title: "One Long Corridor", lang: "en", dir: "ltr", chapters: 1, paragraphs: 600, seed: 2 },
   {
     name: "epub2-ncx",
