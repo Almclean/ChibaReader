@@ -113,6 +113,8 @@ export interface ImportResult {
 /** iPad: books are imported into app storage, because there are no folders to read in place. */
 export const usesImport = () => invoke<boolean>("library_uses_import").catch(() => false);
 export const importBooks = (paths: string[]) => invoke<ImportResult>("library_import", { paths });
+/** iPad: delete an imported book and everything kept for it. */
+export const deleteBook = (key: string) => invoke("library_delete_book", { key });
 
 /** Cached cover thumbnail, served by the `book://` protocol. */
 /** `version` changes when a cover is edited, so the webview does not show a cached image. */

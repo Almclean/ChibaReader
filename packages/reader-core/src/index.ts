@@ -201,6 +201,7 @@ export class Reader extends EventTarget {
       });
       // Selections (#42): report when one is made or cleared.
       const reportSelection = () => {
+        if (this.#isReadAloudSelection(doc)) return;
         const s = readSelection(doc);
         const detail: Selection | null = s
           ? { cfi: this.view.getCFI(index, s.range), text: s.text, rect: s.rect }
@@ -416,6 +417,8 @@ export class Reader extends EventTarget {
   #speechRun = 0;
   #speechState: ReadAloudState = "stopped";
   #ttsCfi: string | null = null;
+  /** The sentence being read, which foliate marks with a real text selection. */
+  #ttsRange: Range | null = null;
   /** Colour for the sentence being read. */
   readAloudColor = "#5cb8ff";
 
@@ -433,6 +436,7 @@ export class Reader extends EventTarget {
     const index = this.contents().find(({ doc }) => doc === range.startContainer.ownerDocument)?.sectionIndex;
     // The reader went somewhere else (the contents, a link): stop rather than read off-screen.
     if (index === undefined) return this.stopReading();
+    this.#ttsRange = range;
     void this.view.renderer.scrollToAnchor(range, true);
     if (this.#ttsCfi) this.view.deleteAnnotation({ value: this.#ttsCfi });
     this.#ttsCfi = this.view.getCFI(index, range);
@@ -485,6 +489,17 @@ export class Reader extends EventTarget {
     if (this.#ttsCfi) this.view.deleteAnnotation({ value: this.#ttsCfi });
     this.#ttsCfi = null;
     if (this.#speechState !== "stopped") this.#setSpeechState("stopped");
+    if (this.#touch && this.#ttsRange) this.clearSelection();
+    this.#ttsRange = null;
+  }
+
+  /** On touch every selection change is reported, including read aloud marking its sentence. */
+  #isReadAloudSelection(doc: Document): boolean {
+    if (!this.#touch || !this.#ttsRange) return false;
+    const selection = doc.getSelection();
+    // A selection reports its rendered text and a range its source text: they differ in spacing.
+    const text = (t: string) => t.replace(/[\s\u00ad]+/g, "");
+    return !!selection && !selection.isCollapsed && text(selection.toString()) === text(this.#ttsRange.toString());
   }
 
   async #speakFrom(ssml: string | undefined): Promise<void> {

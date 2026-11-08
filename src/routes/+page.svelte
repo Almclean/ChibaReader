@@ -19,6 +19,7 @@
     pickBookPath,
     pickBooksToImport,
     importBooks,
+    deleteBook,
     usesImport,
     addLibraryFolder,
     libraryBooks,
@@ -282,6 +283,10 @@
     reader?.clearSelection();
     selection = null;
   }
+  // iPad: the selection toolbar floats above everything, so a panel opening dismisses it.
+  $effect(() => {
+    if (touch && (panel !== "none" || tocOpen || notesOpen)) untrack(() => selection && endSelection());
+  });
 
   async function highlight(color: number) {
     if (!selection || !bookKey) return;
@@ -523,6 +528,15 @@
 
   async function removeFolder(id: number) {
     await removeLibraryFolder(id).catch(() => {});
+    await refreshRecent();
+  }
+
+  async function removeBook(key: string) {
+    try {
+      await deleteBook(key);
+    } catch (e) {
+      error = friendly(e);
+    }
     await refreshRecent();
   }
 
@@ -811,7 +825,17 @@
     const unlistenText = onFulltextProgress((s) => (textIndex = s));
     usesImport().then((v) => {
       importMode = v;
-      if (v) document.documentElement.dataset.touch = "on";
+      if (!v) return;
+      document.documentElement.dataset.touch = "on";
+      // Panels stop above the on-screen keyboard, which covers the page without resizing it.
+      const viewport = window.visualViewport;
+      const fitKeyboard = () => {
+        if (!viewport) return;
+        const covered = document.documentElement.clientHeight - viewport.height - viewport.offsetTop;
+        document.documentElement.style.setProperty("--keyboard", `${Math.max(0, Math.round(covered))}px`);
+      };
+      viewport?.addEventListener("resize", fitKeyboard);
+      viewport?.addEventListener("scroll", fitKeyboard);
     });
     fulltextStatus()
       .then((s) => (textIndex = s))
@@ -1142,6 +1166,7 @@
               {importMode}
               onimport={importFiles}
               onremovefolder={removeFolder}
+              ondeletebook={removeBook}
               onrescan={() => rescanLibrary()}
             />
           {/if}
@@ -1350,6 +1375,11 @@
   main[data-touch="on"] .stage {
     padding: 0 64px;
   }
+  /* The drawers start and end clear of the floating toolbars. */
+  main[data-touch="on"] .body > :global(aside.drawer) {
+    padding-top: 52px;
+    padding-bottom: calc(52px + env(safe-area-inset-bottom));
+  }
   main[data-touch="on"] .empty {
     inset: 52px 0 0 0;
   }
@@ -1376,7 +1406,7 @@
     top: max(12px, env(safe-area-inset-top));
     left: 12px;
     right: 12px;
-    bottom: max(12px, env(safe-area-inset-bottom));
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--keyboard, 0px));
     z-index: 30;
     display: flex;
     justify-content: center;
