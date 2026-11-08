@@ -76,6 +76,10 @@ html[data-motion="full"] .retrieving {
 html[data-motion="subtle"] .retrieving {
   animation: retrieve-subtle 180ms ease-out;
 }
+/* Touch: fade only. foliate measures the page while it opens, and a scaled frame misplaces it. */
+html[data-touch="on"][data-motion="full"] .retrieving {
+  animation: retrieve-subtle 180ms ease-out;
+}
 
 /* Holographic shimmer on cover cards (start screen now, The Stacks in M3). */
 html[data-glow="on"] .holo {

@@ -34,8 +34,11 @@
   // svelte-ignore state_referenced_locally
   let draft = $state(note);
   let editing = $state(false);
-  const top = $derived(rect.y > 120 ? rect.y - 54 : rect.y + rect.height + 10);
-  const left = $derived(Math.min(Math.max(12, rect.x + rect.width / 2 - 150), innerWidth - 312));
+  const touch = document.documentElement.dataset.touch === "on";
+  const top = $derived(rect.y > 120 ? rect.y - (touch ? 66 : 54) : rect.y + rect.height + 10);
+  const left = $derived(
+    Math.min(Math.max(12, rect.x + rect.width / 2 - (touch ? 190 : 150)), innerWidth - (touch ? 392 : 312)),
+  );
 </script>
 
 <div
@@ -138,6 +141,16 @@
   }
   .tool:hover {
     background: var(--surface);
+  }
+  /* iPad: comfortable touch targets. */
+  :global(html[data-touch="on"]) .swatch {
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+  }
+  :global(html[data-touch="on"]) .tool {
+    width: 44px;
+    height: 44px;
   }
   form {
     display: flex;

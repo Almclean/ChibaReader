@@ -45,6 +45,8 @@ targets:
       path: chibareader_iOS/Info.plist
       properties:
         LSRequiresIPhoneOS: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:

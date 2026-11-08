@@ -144,6 +144,7 @@ export class Reader extends EventTarget {
   #location: ReaderLocation | null = null;
   #info: BookInfo | null = null;
   #extraCss: string;
+  #touch: boolean;
   #forceHyphenationFallback: boolean;
   #rangeFile: RangeFile | null = null;
 
@@ -157,12 +158,19 @@ export class Reader extends EventTarget {
     container: HTMLElement,
     layout: Partial<LayoutOptions> = {},
     typography: Partial<Typography> = {},
-    options: { extraCss?: string; forceHyphenationFallback?: boolean; footnoteHost?: HTMLElement } = {},
+    options: {
+      extraCss?: string;
+      forceHyphenationFallback?: boolean;
+      footnoteHost?: HTMLElement;
+      /** Touch devices (iPad): report taps, and selections as their handles move. */
+      touch?: boolean;
+    } = {},
   ) {
     super();
     this.#layout = { ...defaultLayout, ...layout };
     this.#typography = { ...defaultTypography, ...typography };
     this.#extraCss = options.extraCss ?? "";
+    this.#touch = options.touch ?? false;
     this.#forceHyphenationFallback = options.forceHyphenationFallback ?? false;
     // A footnote's view must be in the DOM to render: the app's popover, or an off-screen box.
     this.footnoteHost =
@@ -200,6 +208,7 @@ export class Reader extends EventTarget {
         this.dispatchEvent(new CustomEvent("selection", { detail }));
       };
       doc.addEventListener("pointerup", () => setTimeout(reportSelection, 0));
+      if (this.#touch) this.#watchTouch(doc, reportSelection);
       // Focus (#49): new chapters pick up dimming; the focus follows the mouse.
       doc.documentElement.classList.toggle(DIM_CLASS, this.#focus.dim);
       let lastMove = 0;
@@ -570,6 +579,11 @@ export class Reader extends EventTarget {
     return this.#info;
   }
 
+  /** Columns foliate actually laid out (1 in scrolled flow, or when the view is too narrow). */
+  get columnCount(): number {
+    return (this.view.renderer as unknown as { heads?: unknown[] | null } | undefined)?.heads?.length ?? 1;
+  }
+
   get layout(): LayoutOptions {
     return { ...this.#layout };
   }
@@ -711,6 +725,47 @@ export class Reader extends EventTarget {
   /** Documents of the currently rendered section(s); used by tests and annotations. */
   contents(): { sectionIndex: number; doc: Document }[] {
     return this.view.renderer?.getContents().map(({ index, doc }) => ({ sectionIndex: index, doc })) ?? [];
+  }
+
+  /** iOS sends no click for a tap on plain text, so taps are read from the touches themselves. */
+  #watchTouch(doc: Document, reportSelection: () => void): void {
+    // The app's selection toolbar replaces the system's menu over book text.
+    doc.documentElement.style.setProperty("-webkit-touch-callout", "none");
+    let start: { x: number; y: number; time: number } | null = null;
+    doc.addEventListener(
+      "touchstart",
+      (e) => {
+        const t = e.touches[0];
+        // A tap that clears a selection is not a tap on the page.
+        start =
+          e.touches.length === 1 && doc.getSelection()?.isCollapsed !== false
+            ? { x: t.clientX, y: t.clientY, time: e.timeStamp }
+            : null;
+      },
+      { passive: true },
+    );
+    doc.addEventListener(
+      "touchmove",
+      (e) => {
+        const t = e.touches[0];
+        if (start && Math.hypot(t.clientX - start.x, t.clientY - start.y) > 10) start = null;
+      },
+      { passive: true },
+    );
+    doc.addEventListener("touchend", (e) => {
+      const begun = start;
+      start = null;
+      if (!begun || e.timeStamp - begun.time > 400) return;
+      const target = e.target as Element | null;
+      if (target?.closest?.("a[href], audio, video, button, input, select, textarea")) return;
+      const image = imageFromClick(e);
+      this.dispatchEvent(image ? new CustomEvent("image", { detail: image }) : new CustomEvent("tap"));
+    });
+    let selectionTimer: ReturnType<typeof setTimeout> | undefined;
+    doc.addEventListener("selectionchange", () => {
+      clearTimeout(selectionTimer);
+      selectionTimer = setTimeout(reportSelection, 200);
+    });
   }
 
   #applyLayout(): void {
