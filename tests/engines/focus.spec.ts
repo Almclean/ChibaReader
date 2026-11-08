@@ -13,7 +13,6 @@ test("focus dimming fades all but the current paragraph without changing paginat
   await open(page, "/books/fixtures/long-chapter.epub", { layout: { animated: false } });
   const r = await page.evaluate(async () => {
     const reader = window.harness.reader!;
-    const frames = () => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
     const pagesBefore = reader.view.renderer.pages;
     reader.setFocusMode({ dim: true, ruler: false });
     // Dimming fades over 0.2 s.
