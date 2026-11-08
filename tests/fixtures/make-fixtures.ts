@@ -178,6 +178,9 @@ const makeEpub = (spec: FixtureSpec): Uint8Array => {
   return zipSync(files, { mtime: new Date("2026-01-01T00:00:00Z") });
 };
 
+// Zero-width space, small square bullet, zero-width space (#81).
+const BULLET_CELL = [0x200b, 0x25aa, 0x200b].map((c) => String.fromCharCode(c)).join("");
+
 export const fixtures: FixtureSpec[] = [
   {
     name: "basic",
@@ -284,6 +287,26 @@ code { font-family: "Courier New", monospace; }`,
     titleSpan: true,
     css: `body { margin: 0; } section { margin: 0; padding: 0; }
 h1 { margin: 0; font-size: 36px; line-height: 1; }`,
+  },
+  {
+    name: "split-table",
+    title: "Ledger Rows",
+    lang: "en",
+    dir: "ltr",
+    chapters: 1,
+    paragraphs: 12,
+    seed: 11,
+    // #81: bulleted lists laid out as tables (a narrow cell holding zero-width space, bullet,
+    // zero-width space, as some converters emit), with rows breaking across columns. A page can
+    // start on the trailing zero-width space of a bullet cell whose row began a column earlier.
+    extra: `<table style="border-collapse: collapse">${Array.from(
+      { length: 80 },
+      (_, r) =>
+        `<tr><td style="width: 1px; padding: 0; vertical-align: top"><p style="margin: 0">${BULLET_CELL}</p></td><td><p style="margin: 0">${Array.from(
+          { length: 1 + (r % 4) },
+          (_, i) => `Item ${r + 1}.${i + 1}: lanterns, ledgers and maps kept in the quiet archive.`,
+        ).join(" ")}</p></td></tr>`,
+    ).join("")}</table>`,
   },
   {
     name: "scripted",
