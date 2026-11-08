@@ -71,6 +71,26 @@ const makeRange = (doc, node, start, end = start) => {
     return range
 }
 
+// ChibaReader patch (#81): where a range's start really is. A range's own rects can begin in an
+// earlier column than its start (WebKit fragments a table row across columns, and the row's
+// boxes come first), so use the first visible character at the start; failing that, the start
+// character's own (possibly zero-width, e.g. U+200B) rect, which still sits in the right column.
+const SOFT_HYPHEN = String.fromCharCode(0xad)
+const startCharRect = range => {
+    const node = range?.startContainer
+    if (node?.nodeType !== 3) return
+    const text = node.nodeValue
+    let fallback
+    for (let i = range.startOffset; i < Math.min(text.length, range.startOffset + 16); i++) {
+        if (/\s/.test(text[i]) || text[i] === SOFT_HYPHEN) continue
+        const rects = Array.from(makeRange(node.ownerDocument, node, i, i + 1).getClientRects())
+        const visible = rects.find(r => r.width > 0 && r.height > 0)
+        if (visible) return visible
+        fallback ??= rects.find(r => r.height > 0)
+    }
+    return fallback
+}
+
 // use binary search to find an offset value in a text node
 const bisectNode = (doc, node, cb, start = 0, end = node.nodeValue.length) => {
     if (end - start === 1) {
@@ -948,8 +968,8 @@ export class Paginator extends HTMLElement {
         if (rects) {
             // when the start of the range is immediately after a hyphen in the
             // previous column, there is an extra zero width rect in that column
-            const rect = Array.from(rects)
-                .find(r => r.width > 0 && r.height > 0) || rects[0]
+            const rect = startCharRect(anchor)
+                || Array.from(rects).find(r => r.width > 0 && r.height > 0) || rects[0]
                 || rangeStartRect(anchor)
             if (!rect) return
             await this.#scrollToRect(rect, reason)
