@@ -220,6 +220,8 @@ pub fn handle_protocol<R: tauri::Runtime>(
         // convertFileSrc encodes the slash, so match on the decoded path.
         if let Some(key) = percent_decode(&path).strip_prefix("/cover/") {
             let dir = app.state::<crate::library::CoverDir>().0.clone();
+            // "?v=n" busts the webview's image cache after a cover changes (#39).
+            let key = key.split('?').next().unwrap_or(key);
             let response = match crate::library::cover_bytes(&dir, key) {
                 Some(bytes) => respond(StatusCode::OK, bytes, "image/jpeg"),
                 None => not_found(),

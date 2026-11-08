@@ -19,6 +19,7 @@
     type ShelfDef,
     type Sort,
   } from "$lib/library";
+  import EditBook from "./EditBook.svelte";
   import Icon from "./Icon.svelte";
 
   let {
@@ -35,6 +36,7 @@
     onshelfrename = () => {},
     onshelfdelete = () => {},
     onshelfset = () => {},
+    onedited = () => {},
   }: {
     books: LibraryBook[];
     folders: LibraryFolder[];
@@ -49,6 +51,7 @@
     onshelfrename?: (id: number, name: string) => void;
     onshelfdelete?: (id: number) => void;
     onshelfset?: (id: number, key: string, on: boolean) => void;
+    onedited?: () => void;
   } = $props();
 
   // View preferences are per-device conveniences.
@@ -105,6 +108,10 @@
     if (r.openedWithinDays) parts.push(`opened in the last ${r.openedWithinDays} days`);
     return `Smart shelf: ${parts.join(", ")}`;
   }
+
+  // Editing details (#39); cover versions bust the image cache after a cover changes.
+  let editing = $state<LibraryBook | null>(null);
+  const coverVersions = $state<Record<string, number>>({});
 
   // Context menu: put a book on collections.
   let menu = $state<{ x: number; y: number; book: LibraryBook } | null>(null);
@@ -372,9 +379,12 @@
             {#each continueReading as b (b.key)}
               <button class="mini glow-hover" onclick={() => onopen(b.path)} title={displayTitle(b)}>
                 <span class="mcover holo">
-                  {#if b.hasCover}<img src={coverUrl(b.key)} alt="" loading="lazy" decoding="async" />{:else}<span
-                      class="ph small">{displayTitle(b)}</span
-                    >{/if}
+                  {#if b.hasCover}<img
+                      src={coverUrl(b.key, coverVersions[b.key] ?? 0)}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                    />{:else}<span class="ph small">{displayTitle(b)}</span>{/if}
                 </span>
                 <span class="mmeta">
                   <span class="t">{displayTitle(b)}</span>
@@ -436,7 +446,7 @@
                 >
                   <span class="cover" class:holo={view === "grid"}>
                     {#if b.hasCover}
-                      <img src={coverUrl(b.key)} alt="" loading="lazy" decoding="async" />
+                      <img src={coverUrl(b.key, coverVersions[b.key] ?? 0)} alt="" loading="lazy" decoding="async" />
                     {:else}
                       <span class="ph"
                         ><span class="pht">{displayTitle(b)}</span><span class="pha">{b.author ?? ""}</span></span
@@ -506,7 +516,27 @@
       >
       <button role="menuitem" onclick={() => (onopen(book.path), (menu = null))}><span class="check"></span>Open</button
       >
+      <button
+        role="menuitem"
+        data-testid="menu-edit"
+        onclick={() => {
+          editing = book;
+          menu = null;
+        }}><span class="check"></span>Edit details…</button
+      >
     </div>
+  {/if}
+
+  {#if editing}
+    <EditBook
+      book={editing}
+      coverVersion={coverVersions[editing.key] ?? 0}
+      onclose={() => (editing = null)}
+      onchanged={(coverChanged) => {
+        if (coverChanged && editing) coverVersions[editing.key] = (coverVersions[editing.key] ?? 0) + 1;
+        onedited();
+      }}
+    />
   {/if}
 </section>
 

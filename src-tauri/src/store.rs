@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 pub struct Store(Mutex<Connection>);
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -97,6 +97,11 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
                 PRIMARY KEY (shelf_id, key)
              );",
         )?;
+    }
+    if version < 5 {
+        // Metadata edits (#39): the user's changes, kept apart from indexed metadata so scans
+        // and Calibre never overwrite them and they can be reset. JSON owned by library.rs.
+        conn.execute_batch("ALTER TABLE books ADD COLUMN overrides TEXT;")?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)
 }
