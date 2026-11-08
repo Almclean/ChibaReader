@@ -376,6 +376,7 @@
             softHyphens: !!reader?.contents()[0]?.doc.body.textContent?.includes("­"),
           }),
           setTheme: (choice: ThemeChoice) => pickTheme(choice),
+          streamStats: () => reader?.streamStats ?? null,
           // The folder dialog can't be driven by WebDriver; same command the dialog path uses.
           addFolder: async (path: string) => {
             folders = [...folders, await addLibraryFolder(path)];
