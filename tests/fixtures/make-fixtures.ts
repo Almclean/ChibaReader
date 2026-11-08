@@ -365,6 +365,24 @@ td { white-space: nowrap; }`,
     ).join("")}</ol></div>`,
   },
   {
+    name: "marker-notes",
+    title: "Marked Notes",
+    lang: "en",
+    dir: "ltr",
+    chapters: 1,
+    paragraphs: 6,
+    seed: 15,
+    cover: true,
+    // #40: note references that point at a bare marker rather than the note: an empty anchor
+    // span before the note's paragraph, one at the start of it, and a callout image whose
+    // explanation sits beside it (as in code listings).
+    extra: `<p id="refs">See the notes<a epub:type="noteref" id="r1" href="#m1">1</a>, <a epub:type="noteref" id="r2" href="#m2">2</a> and the callout <a epub:type="noteref" id="r3" href="#m3"><img src="../images/cover.png" alt="" style="width: 1em"/></a>, <a epub:type="noteref" id="r4" href="#m4"><img src="../images/cover.png" alt="" style="width: 1em"/></a>.</p>
+<div class="endnotes"><span id="m1"></span><p>Note one: kept after an empty anchor.</p>
+<p><span id="m2"></span>Note two: anchored at its start.</p>
+<dl><dt><img id="m3" src="../images/cover.png" alt="" style="width: 1em"/></dt><dd>Callout three: explained beside its marker.</dd></dl>
+<div><aside epub:type="footnote" id="m4"><a href="#r4"><img src="../images/cover.png" alt="" style="width: 1em"/></a></aside></div><div><p>Callout four: explained in the next block.</p></div></div>`,
+  },
+  {
     name: "many-images",
     title: "Inline Marks",
     lang: "en",

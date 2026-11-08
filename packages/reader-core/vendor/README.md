@@ -28,6 +28,10 @@
   - `epub.js` `Loader`: a section's `[src]` resources load 8 at a time instead of one by one, and parallel
     loads of the same file share one load (so blob URLs and reference counts stay right). Chapters with
     hundreds of small inline images took 10–16 s in WebKit and now take about 2 s (#71).
+  - `footnotes.js` `handle()`: a note reference that points at a bare marker (an empty anchor span, or a callout
+    image) shows the note it marks (the next block, or the marker's block) instead of the empty marker (#40).
+  - `paginator.js` `View.expand()`: return when the view's document is already gone. Late `fonts.ready`
+    and resize callbacks hit it when a footnote popover closed quickly, an uncaught error in WebKit (#40).
   - `paginator.js` scroll handler: after an anchored move, skip the next scroll report only if the view is
     still where the anchor put it. Upstream skipped it unconditionally, so when anchoring caused no scroll
     (opening at the top), the reader's first scroll in continuous mode was never reported or saved (#15).
