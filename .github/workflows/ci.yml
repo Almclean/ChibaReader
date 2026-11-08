@@ -13,6 +13,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # No debug info in CI builds: much less to compile, link and cache (tests inherit it).
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
   lint:
     name: Lint & type-check
@@ -42,6 +46,11 @@ jobs:
           node-version: 26
           cache: npm
       - run: npm ci
+      # Browser downloads took over 4 minutes on Windows; cached per Playwright version.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:engines
       # Visual baselines (#11): compared where this OS has baselines, skipped (with how to
@@ -81,9 +90,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      # One Rust cache per OS, shared with the E2E job and saved only from main: per-job and
+      # per-branch caches (several GB each) evicted one another, so builds kept starting cold.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: app
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - run: npm run build
       - run: npm run lint:rust
@@ -99,7 +112,8 @@ jobs:
   e2e:
     name: E2E real app (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # A cold debug build takes ~14 min, and on Linux each WebDriver session takes ~28 s to start.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -110,7 +124,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf webkitgtk-webdriver xvfb
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf webkitgtk-webdriver xvfb dbus
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -119,6 +133,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: app
+          save-if: false
       - run: cargo install tauri-driver --locked
       - run: npm ci
       - run: npm run test:e2e:build
@@ -132,12 +148,19 @@ jobs:
         # Non-blocking until #73 is fixed: msedgedriver cannot attach to WebView2 on GitHub
         # runners (passes locally). Still runs and reports.
         continue-on-error: true
+        timeout-minutes: 10
         run: npm run test:e2e
       - name: E2E (Linux, WebKitGTK)
         if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum npm run test:e2e
+        # Each WebDriver session takes ~26 s here, which looks like a 25 s D-Bus timeout. Turning off
+        # the accessibility bridge alone didn't change it, so the tests also get their own bus.
+        env:
+          NO_AT_BRIDGE: 1
+          GTK_A11Y: none
+        run: dbus-run-session -- xvfb-run --auto-servernum npm run test:e2e
+      # Always, so the tauri-driver log arrives even when a step times out.
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: always()
         with:
           name: e2e-screenshots-${{ matrix.os }}
           path: test-results/e2e/

@@ -889,6 +889,7 @@
           },
           // Read aloud (#52) with a silent engine that records what it would say.
           silentSpeech: () => {
+            canSpeak = true; // The silent engine needs no voices (CI machines have none).
             let cancel: (() => void) | null = null;
             makeEngine = () => ({
               speak: (text: string) =>
