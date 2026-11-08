@@ -182,6 +182,31 @@ test("text is hyphenated even where the WebView has no dictionaries (#20)", asyn
   });
 });
 
+test("mixing an interface palette with a page palette applies and persists (#24, #27)", async () => {
+  // Sepia page (#f1e5cc / #3d2f20) under the Neon Noir interface.
+  const sepia = `const c = window.__chibaTest.bookColors(); return c && c.background === "rgb(241, 229, 204)" && c`;
+  await withApp("theme-1", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    await click(app, '[data-testid="theme-button"]');
+    await click(app, '[data-testid="theme-tab-mix"]');
+    await click(app, '[data-testid="chrome-noir"]');
+    await click(app, '[data-testid="page-sepia"]');
+    const c = await app.waitFor<{ ink: string }>(sepia);
+    assert.equal(c.ink, "rgb(61, 47, 32)");
+    assert.equal(
+      await app.exec(`return getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()`),
+      "#00f0ff",
+    );
+  });
+  await withApp("theme-2", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor<string>(title);
+    await app.waitFor(sepia);
+    assert.equal(await app.exec(`return document.documentElement.dataset.theme`), "noir/sepia");
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");

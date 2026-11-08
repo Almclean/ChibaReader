@@ -15,6 +15,10 @@ export interface Typography {
   overridePublisher: boolean;
   ink: string;
   page: string;
+  /** Selected-text background (theme page palette). */
+  selection: string;
+  /** Link colour. The browser's default blue is unreadable on dark pages. */
+  link: string;
 }
 
 export const defaultTypography: Typography = {
@@ -27,6 +31,8 @@ export const defaultTypography: Typography = {
   overridePublisher: false,
   ink: "#1a1a1a",
   page: "#fbf8f1",
+  selection: "rgba(0,0,0,0.14)",
+  link: "#1a1a1a",
 };
 
 /** Average Latin character width in em for book serifs; good enough to size columns by ch. */
@@ -58,6 +64,8 @@ html {
 body {
   line-height: ${t.lineHeight}${important};
 }
+::selection { background: ${t.selection}; }
+a:any-link { color: ${t.link}${important}; text-decoration-thickness: 0.06em; text-underline-offset: 0.15em; }
 ${fontRule(t.fontFamily)}
 p, li, blockquote, dd {
   text-align: ${t.justify ? "justify" : "start"}${important};
