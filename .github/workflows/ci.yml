@@ -95,7 +95,8 @@ jobs:
   e2e:
     name: E2E real app (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # A cold debug build takes ~14 min, and on Linux each WebDriver session takes ~28 s to start.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -128,12 +129,14 @@ jobs:
         # Non-blocking until #73 is fixed: msedgedriver cannot attach to WebView2 on GitHub
         # runners (passes locally). Still runs and reports.
         continue-on-error: true
+        timeout-minutes: 10
         run: npm run test:e2e
       - name: E2E (Linux, WebKitGTK)
         if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum npm run test:e2e
+      # Always, so the tauri-driver log arrives even when a step times out.
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: always()
         with:
           name: e2e-screenshots-${{ matrix.os }}
           path: test-results/e2e/

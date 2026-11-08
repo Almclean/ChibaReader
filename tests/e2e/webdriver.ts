@@ -49,6 +49,9 @@ export async function waitForDriver(timeoutMs = 20_000) {
   throw new Error("tauri-driver did not start");
 }
 
+/** Set once the driver can't create a session at all (#73), so the rest fail at once. */
+let sessionsBroken: string | undefined;
+
 export class AppSession {
   private id: string;
 
@@ -58,10 +61,18 @@ export class AppSession {
 
   /** Launch the real app with the given command-line arguments. */
   static async launch(args: string[] = []) {
-    const { sessionId } = await call<{ sessionId: string }>("POST", "/session", {
-      capabilities: { alwaysMatch: { "tauri:options": { application: appBinary, args } } },
-    });
-    return new AppSession(sessionId);
+    if (sessionsBroken) throw new Error(`not launched: an earlier session failed (${sessionsBroken})`);
+    try {
+      const { sessionId } = await call<{ sessionId: string }>("POST", "/session", {
+        capabilities: { alwaysMatch: { "tauri:options": { application: appBinary, args } } },
+      });
+      return new AppSession(sessionId);
+    } catch (e) {
+      // "session not created" means the driver can't reach the WebView at all; every later
+      // launch would wait out the same timeout.
+      if (/session not created/i.test(String(e))) sessionsBroken = String(e);
+      throw e;
+    }
   }
 
   /** Run a synchronous script in the main window and return its result. */

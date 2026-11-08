@@ -86,12 +86,17 @@ test("opening an EPUB while the app runs hands it to the open window (#60)", asy
 });
 
 test("cold start and warm open stay within budget (#21)", async () => {
-  // Launch to an interactive start screen. This includes starting the WebDriver session, so it
-  // is an upper bound on what a reader sees.
+  // Launch to an interactive start screen, timed inside the app from navigation start (polled, so
+  // up to one poll late). Starting the WebDriver session isn't counted: on Linux CI,
+  // WebKitWebDriver alone takes ~28 s to create one, which is the driver, not the app.
   const t = performance.now();
   await withApp("perf", async (app) => {
-    await app.waitFor(`return !!window.__chibaTest && !!document.querySelector('[data-testid="open-button"]')`);
-    const cold = checkBudget("coldStartMs", performance.now() - t);
+    const sessionMs = Math.round(performance.now() - t);
+    const ready = await app.waitFor<number>(
+      `return !!window.__chibaTest && !!document.querySelector('[data-testid="open-button"]') && performance.now()`,
+    );
+    const cold = checkBudget("coldStartMs", ready);
+    console.log(`app perf: WebDriver session ready after ${sessionMs} ms (not counted)`);
     // Opening a book in the running app, timed inside it: the second open is the warm one.
     await openBook(app, "epub2-ncx");
     await app.waitFor<string>(title);
