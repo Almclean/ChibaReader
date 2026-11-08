@@ -21,6 +21,11 @@ for (const name of ["basic", "long-chapter", "epub2-ncx", "rtl"]) {
   });
 }
 
+test("fixed-width tables from Kindle conversions fit the column (#68)", async ({ page }) => {
+  const report = await inspect(page, "/books/fixtures/kindle-tables.epub");
+  expect(report.sections.flatMap((s) => s.samples)).toEqual([]);
+});
+
 test("EPUB 2 NCX navigation is read", async ({ page }) => {
   const info = await page.evaluate(() => window.harness.open("/books/fixtures/epub2-ncx.epub"));
   expect(info.toc.map((t) => t.label)).toEqual(["Chapter 1", "Chapter 2", "Chapter 3"]);

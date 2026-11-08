@@ -148,8 +148,29 @@ export const fixtures: FixtureSpec[] = [
     seed: 5,
     // Must trip the layout invariants: a table wider than any column (both engines) and an
     // overflow:hidden box taller than any page (clipped in Chromium; WebKit fragments it instead).
+    // The wide box is an inline-block: reader styles fix wide tables (#68), not arbitrary boxes.
     extra: `<div style="overflow: hidden; height: 4000px; border-left: 4px solid #ff2e88">tall block</div>
-<table style="width: 3000px; table-layout: fixed"><tr><td>wide</td><td>table</td></tr></table>`,
+<div style="display: inline-block; width: 3000px; border-top: 4px solid #5ce1e6">wide box</div>`,
+  },
+  {
+    name: "kindle-tables",
+    title: "Fixed-Width Tables",
+    lang: "en",
+    dir: "ltr",
+    chapters: 1,
+    paragraphs: 12,
+    seed: 7,
+    // Patterns from Kindle conversions in the corpus (#68). All must fit the column once the
+    // reader styles apply: tables pinned to 6in/576px or wider, width attributes, fixed
+    // column and cell widths, captions, long unbreakable cell text and fixed-width rules.
+    extra: `<table style="width: 576px"><caption><p>Table 1. Pinned to six inches</p></caption>
+<thead><tr><th>Name</th><th>Value</th><th>Notes</th></tr></thead>
+<tbody><tr><td>alpha</td><td>1</td><td>short</td></tr><tr><td>beta</td><td>2</td><td>short</td></tr></tbody></table>
+<table width="720"><colgroup><col width="360"/><col width="360"/></colgroup>
+<tr><td>left cell</td><td>right cell</td></tr></table>
+<table><tr><td style="width: 684px">a cell with a fixed width far wider than the column</td></tr></table>
+<table><tr><td>https://example.com/a/very/long/unbroken/path/segment-without-spaces-0123456789abcdefghijklmnopqrstuvwxyz</td></tr></table>
+<hr style="width: 600px"/>`,
   },
   {
     name: "scripted",

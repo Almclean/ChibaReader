@@ -6,7 +6,9 @@
 //     --workers N                        pages per engine (default 3)
 //     --sample N                         deterministic sample of N books
 //     --grep TEXT                        only books whose path contains TEXT
+//     --keys FILE                        only books listed in FILE (one corpus key per line)
 //     --retry-failed                     re-run books that did not complete last time
+//     --force                            re-run selected books even if already inspected
 //     --fresh                            ignore previous results
 //
 // Results never leave the machine: test-results/corpus/<corpus>/ (git-ignored).
@@ -37,7 +39,9 @@ const { values: args } = parseArgs({
     workers: { type: "string", default: "3" },
     sample: { type: "string" },
     grep: { type: "string" },
+    keys: { type: "string" },
     "retry-failed": { type: "boolean", default: false },
+    force: { type: "boolean", default: false },
     fresh: { type: "boolean", default: false },
   },
 });
@@ -85,6 +89,11 @@ let books: Book[] = walk(resolve(corpusDir)).map((file) => {
   };
 });
 if (args.grep) books = books.filter((b) => b.key.toLowerCase().includes(args.grep!.toLowerCase()));
+if (args.keys) {
+  // A file of corpus keys (one per line), e.g. the books affected by one issue.
+  const wanted = new Set(readFileSync(args.keys, "utf8").split(/\r?\n/).filter(Boolean));
+  books = books.filter((b) => wanted.has(b.key));
+}
 if (args.sample) {
   const hash = (s: string) => createHash("sha1").update(s).digest("hex");
   books = books.sort((a, b) => hash(a.key).localeCompare(hash(b.key))).slice(0, Number(args.sample));
@@ -126,6 +135,7 @@ const total = { value: 0 };
 async function runEngine(name: string) {
   const previous = loadResults(name);
   const queue = books.filter((b) => {
+    if (args.force) return true;
     const prev = previous.get(b.key);
     if (!prev || prev.sig !== b.sig) return true;
     return args["retry-failed"] && prev.status !== "ok";
@@ -150,7 +160,9 @@ async function runEngine(name: string) {
         const context = await (await getBrowser()).newContext({ viewport: { width: 1280, height: 800 } });
         page = await context.newPage();
         page.on("pageerror", (e) => {
-          if (!/ResizeObserver loop/.test(e.message)) pageErrors.push(e.message);
+          // Keep the top of the stack: enough to locate the failing code without a full trace.
+          if (!/ResizeObserver loop/.test(e.message))
+            pageErrors.push([e.message, ...(e.stack ?? "").split("\n").slice(1, 4)].join(" | "));
         });
         await page.goto(baseUrl);
         await page.waitForFunction(() => !!window.harness);
