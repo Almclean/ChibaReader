@@ -599,6 +599,42 @@ test("time left appears in the HUD (#43)", async () => {
   });
 });
 
+test("zero-chrome, focus ruler and session timer (#48, #49, #51)", async () => {
+  await withApp("comfort", async (app) => {
+    await openBook(app, "long-chapter");
+    await app.waitFor<string>(title);
+    await click(app, '[data-testid="typography-button"]');
+    await app.exec(
+      `const s = document.querySelector('[data-testid="hide-chrome"]'); s.value = "2"; s.dispatchEvent(new Event("change", { bubbles: true }))`,
+    );
+    await click(app, '[data-testid="focus-ruler"]');
+    await app.exec(
+      `[...document.querySelectorAll('[data-testid="typography-panel"] .toggle')].find((b) => b.textContent.includes("Session timer")).click()`,
+    );
+    await app.exec(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`);
+    // The ruler sits on a line and moves down with the arrow key.
+    const y0 = await app.waitFor<number>(
+      `const r = document.querySelector('[data-testid="ruler"]'); return r && r.getBoundingClientRect().top`,
+    );
+    const stage = await app.exec<number>(`return document.querySelector(".frame").getBoundingClientRect().height`);
+    await app.exec(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }))`);
+    await app.waitFor(`return document.querySelector('[data-testid="ruler"]').getBoundingClientRect().top > ${y0}`);
+    // Two seconds of stillness: the interface fades, without the page changing size.
+    await app.waitFor(`return document.querySelector('[data-testid="main"]').dataset.chrome === "hidden"`, 8000);
+    assert.equal(
+      await app.exec<number>(`return document.querySelector(".frame").getBoundingClientRect().height`),
+      stage,
+    );
+    await app.exec(`window.dispatchEvent(new MouseEvent("mousemove"))`);
+    await app.waitFor(`return document.querySelector('[data-testid="main"]').dataset.chrome === "shown"`);
+    // Session timer readout.
+    assert.match(
+      await app.waitFor<string>(`return document.querySelector('[data-testid="session"]')?.textContent`),
+      /\d+ min read/,
+    );
+  });
+});
+
 test("contents drawer navigates to a chapter (#17)", async () => {
   await withApp("toc", async (app) => {
     await openBook(app, "basic");
