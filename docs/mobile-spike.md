@@ -145,6 +145,8 @@ real iPad (arm64, debug) links and carries the privacy manifest.
 
 - `ExportOptions.plist` uses `app-store-connect`, which TestFlight needs. Export doesn't upload by itself.
 - `bundle.iOS.bundleVersion` in `tauri.conf.json` is the build number, and must increase with every upload.
+- `ITSAppUsesNonExemptEncryption` is false, so TestFlight doesn't stop at the export compliance question. The app only
+  uses standard HTTPS and hashing. Revisit this if the app ever adds its own encryption.
 - `chibareader_iOS/PrivacyInfo.xcprivacy` declares the required-reason APIs seen in the built app's symbols: file
   timestamps, disk space, system boot time and user defaults. The app declares no tracking or data collection. The binary
   also references `activeInputModes` (the keyboard category), which isn't declared because the app doesn't use it for
