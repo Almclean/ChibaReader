@@ -320,6 +320,10 @@ test("library: add a folder, browse shelves, search, and open a book (#32–#36)
     // Opening from the shelf.
     await app.exec(`${cards}[0].click()`);
     assert.equal(await app.waitFor<string>(title), "Mirror Stacks");
+    // Progress saves 400 ms after the book settles, and the shelves test below needs this book
+    // to count as being read. Closing sooner loses the save on slower machines.
+    await app.waitFor(progress());
+    await new Promise((r) => setTimeout(r, 1000));
   });
   // Folders persist, and a relaunch rescans without losing the shelves.
   await withApp("library-2", async (app) => {
