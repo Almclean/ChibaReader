@@ -63,6 +63,10 @@
     "macOS": {
       "signingIdentity": "-"
     },
+    "iOS": {
+      "developmentTeam": "4A9SDGY88J",
+      "bundleVersion": "1"
+    },
     "resources": ["resources/dictionary-en.tsv.gz"]
   },
   "plugins": {

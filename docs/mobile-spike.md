@@ -137,6 +137,25 @@ Two things to keep in mind:
 **Not verified:** a physical iPad, Pencil and hardware keyboards, iPad windowed mode (Stage Manager), and whether
 App Review accepts the app without a status bar.
 
+## TestFlight readiness (November 2026)
+
+The project is set up for team `4A9SDGY88J` as an iPad-only app (`TARGETED_DEVICE_FAMILY = 2`). Apple doesn't allow
+removing iPhone support once it has shipped, so iPhone stays off until a phone layout exists. An unsigned build for a
+real iPad (arm64, debug) links and carries the privacy manifest.
+
+- `ExportOptions.plist` uses `app-store-connect`, which TestFlight needs. Export doesn't upload by itself.
+- `bundle.iOS.bundleVersion` in `tauri.conf.json` is the build number, and must increase with every upload.
+- `chibareader_iOS/PrivacyInfo.xcprivacy` declares the required-reason APIs seen in the built app's symbols: file
+  timestamps, disk space, system boot time and user defaults. The app declares no tracking or data collection. The binary
+  also references `activeInputModes` (the keyboard category), which isn't declared because the app doesn't use it for
+  anything. If Apple's upload checks flag it, add the reason then.
+- `xcodegen` strips the `.epub` file association from `Info.plist` until the Tauri CLI runs, so run a Tauri build after
+  regenerating the project and before committing.
+- `tauri ios build` passes `-allowProvisioningUpdates`, so with a team set it can create certificates and profiles.
+  Treat the first signed build as a change to the Apple account.
+
+Still to do in the Apple account: register the App ID, create the app record, upload a build and add a tester.
+
 ## Risks
 
 - Large books on low-memory phones. Range streaming (#76) already avoids loading whole files, which helps.
