@@ -223,5 +223,7 @@ export interface WikiSummary {
 }
 export const lookupDefine = (word: string, language?: string) =>
   invoke<Sense[]>("lookup_define", { word, language: language ?? null });
+/** Offline English definitions (#45): the bundled dictionary, no network. */
+export const dictionaryDefine = (word: string) => invoke<Sense[]>("dictionary_define", { word });
 export const lookupWikipedia = (term: string, language?: string) =>
   invoke<WikiSummary | null>("lookup_wikipedia", { term, language: language ?? null });
