@@ -45,6 +45,20 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "publisher": "Alistair McLean",
+    "copyright": "© 2026 Alistair McLean",
+    "category": "Productivity",
+    "shortDescription": "A cross-platform EPUB reader with a Neon Archive look",
+    "longDescription": "ChibaReader is a local-first EPUB reader for Windows, macOS and Linux, built for long reading sessions: calm, beautifully typeset pages inside a futuristic Neon Archive interface.",
+    "fileAssociations": [
+      {
+        "ext": ["epub"],
+        "name": "EPUB book",
+        "description": "EPUB e-book",
+        "mimeType": "application/epub+zip",
+        "role": "Viewer"
+      }
+    ]
   }
 }

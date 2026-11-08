@@ -6,6 +6,8 @@ export interface Typography {
   /** Root font size in px. */
   fontSize: number;
   lineHeight: number;
+  /** Target line length in characters (55–75 is comfortable). 0 = use the layout's max width. */
+  measure: number;
   justify: boolean;
   hyphenate: boolean;
   /** Override publisher font/colour choices. */
@@ -18,12 +20,20 @@ export const defaultTypography: Typography = {
   fontFamily: "Georgia, 'Times New Roman', serif",
   fontSize: 18,
   lineHeight: 1.5,
+  measure: 0,
   justify: true,
   hyphenate: true,
   overridePublisher: false,
   ink: "#1a1a1a",
   page: "#fbf8f1",
 };
+
+/** Average Latin character width in em for book serifs; good enough to size columns by ch. */
+const CHAR_EM = 0.5;
+
+/** Column width in px for the typography's measure, or the fallback when no measure is set. */
+export const columnWidth = (t: Typography, fallback: number): number =>
+  t.measure > 0 ? Math.round(t.measure * t.fontSize * CHAR_EM) : fallback;
 
 export const buildBookCss = (t: Typography): string => {
   const important = t.overridePublisher ? " !important" : "";

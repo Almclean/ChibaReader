@@ -1,0 +1,28 @@
+<script lang="ts">
+  // Stroke icons used across the app chrome. Decorative: the button carries the label.
+  let { name, size = 20 }: { name: keyof typeof paths; size?: number } = $props();
+
+  const paths = {
+    book: "M3 5c3-1 6-1 9 1 3-2 6-2 9-1v14c-3-1-6-1-9 1-3-2-6-2-9-1z M12 6v14",
+    contents: "M9 6h11M9 12h11M9 18h11 M4 6h.01M4 12h.01M4 18h.01",
+    theme: "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z M12 4v16",
+    folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+    spread: "M3 5h18v14H3z M12 5v14",
+    prev: "M15 5l-7 7 7 7",
+    next: "M9 5l7 7-7 7",
+    close: "M6 6l12 12M18 6L6 18",
+    library: "M4 4h4v16H4z M10 4h4v16h-4z M16 5l3.6-1 2.4 15.5-3.6 1z",
+  };
+</script>
+
+<svg
+  aria-hidden="true"
+  width={size}
+  height={size}
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="1.6"
+  stroke-linecap="round"
+  stroke-linejoin="round"><path d={paths[name]} /></svg
+>
