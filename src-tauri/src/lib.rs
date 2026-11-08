@@ -57,10 +57,12 @@ pub fn run() {
             let covers = dir.join("covers");
             std::fs::create_dir_all(&covers)?;
             app.manage(library::CoverDir(covers));
-            app.manage(
-                search::Search::open(&dir.join("search-index"))
-                    .map_err(|e| format!("search index: {e}"))?,
-            );
+            let search = search::Search::open_or_recover(
+                &dir.join("search-index"),
+                &app.state::<store::Store>(),
+            )
+            .map_err(|e| format!("search index: {e}"))?;
+            app.manage(search);
             // Pick up books added or removed while the app was closed, then watch (#33).
             library::start(app.handle());
             // Index the text of anything new or changed (#38).

@@ -19,7 +19,7 @@ use tantivy::collector::TopDocs;
 use tantivy::directory::MmapDirectory;
 use tantivy::query::QueryParser;
 use tantivy::schema::{Field, STORED, STRING, Schema, TEXT, Value};
-use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument, Term, doc};
+use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument, TantivyError, Term, doc};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::store::Store;
@@ -312,26 +312,116 @@ pub struct Search {
     fields: Fields,
     running: AtomicBool,
     paused: AtomicBool,
+    /// False when the index on disk can't be used this session (see `open_or_recover`): queries
+    /// find nothing and the indexer stays off, so no book gets marked as indexed.
+    enabled: bool,
+}
+
+/// The index schema: one document per chapter, text indexed but not stored.
+fn schema() -> (Schema, Fields) {
+    let mut sb = Schema::builder();
+    let key = sb.add_text_field("key", STRING | STORED);
+    let section = sb.add_u64_field("section", STORED);
+    let text = sb.add_text_field("text", TEXT);
+    (sb.build(), Fields { key, section, text })
+}
+
+/// Record a recovery on stderr and beside the index. Windows release builds have no console,
+/// and these failures are rare enough that the note is the only evidence of what happened.
+fn log_recovery(dir: &Path, message: &str) {
+    use std::io::Write;
+    eprintln!("search index: {message}");
+    let line = format!("{} {message}\n", crate::store::now());
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.with_extension("log"))
+        .and_then(|mut f| f.write_all(line.as_bytes()));
 }
 
 impl Search {
     pub fn open(dir: &Path) -> tantivy::Result<Self> {
         std::fs::create_dir_all(dir)?;
-        let mut sb = Schema::builder();
-        let key = sb.add_text_field("key", STRING | STORED);
-        let section = sb.add_u64_field("section", STORED);
-        let text = sb.add_text_field("text", TEXT);
-        let index = Index::open_or_create(MmapDirectory::open(dir)?, sb.build())?;
+        let (schema, fields) = schema();
+        let index = Index::open_or_create(MmapDirectory::open(dir)?, schema)?;
+        Self::from_index(index, fields, true)
+    }
+
+    /// Open, giving a previous run that is still exiting a moment to release the writer lock.
+    fn open_waiting_for_lock(dir: &Path) -> tantivy::Result<Self> {
+        let mut attempts = 0;
+        loop {
+            match Self::open(dir) {
+                Err(TantivyError::LockFailure(..)) if attempts < 10 => {
+                    attempts += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                result => return result,
+            }
+        }
+    }
+
+    fn from_index(index: Index, fields: Fields, enabled: bool) -> tantivy::Result<Self> {
         let writer = index.writer(40_000_000)?;
         let reader = index.reader()?;
         Ok(Self {
             index,
             reader,
             writer: Mutex::new(writer),
-            fields: Fields { key, section, text },
+            fields,
             running: AtomicBool::new(false),
             paused: AtomicBool::new(false),
+            enabled,
         })
+    }
+
+    /// An empty in-memory stand-in, so the app runs without full-text search this session.
+    fn disabled() -> tantivy::Result<Self> {
+        let (schema, fields) = schema();
+        Self::from_index(Index::create_in_ram(schema), fields, false)
+    }
+
+    /// Open the index at `dir`, rebuilding it if it is unusable. The index is derived from the
+    /// books, so losing it must only ever cost a re-index, never the app. Errors only if not
+    /// even an in-memory index can be created.
+    pub fn open_or_recover(dir: &Path, store: &Store) -> tantivy::Result<Self> {
+        // No meta.json means a first run or a folder deleted by hand. Either way the index will
+        // be empty, so no book can count as indexed.
+        if !dir.join("meta.json").is_file()
+            && let Err(e) = store.fts_reset()
+        {
+            log_recovery(dir, &format!("could not reset indexing progress: {e}"));
+        }
+        let failure = match Self::open_waiting_for_lock(dir) {
+            Ok(search) => return Ok(search),
+            Err(e) => e,
+        };
+        // Another writer holds the index, so it isn't damaged: leave it for the next launch.
+        if matches!(failure, TantivyError::LockFailure(..)) {
+            log_recovery(
+                dir,
+                &format!("in use, search is off this session: {failure}"),
+            );
+            return Self::disabled();
+        }
+        log_recovery(dir, &format!("could not open, rebuilding: {failure}"));
+        // Progress goes first. A crash after it only repeats this recovery, while the other
+        // order could leave an empty index that every book claims to be in.
+        let rebuilt = store
+            .fts_reset()
+            .map_err(|e| e.to_string())
+            .and_then(|()| std::fs::remove_dir_all(dir).map_err(|e| e.to_string()))
+            .and_then(|()| Self::open(dir).map_err(|e| e.to_string()));
+        match rebuilt {
+            Ok(search) => Ok(search),
+            Err(e) => {
+                log_recovery(
+                    dir,
+                    &format!("rebuild failed, search is off this session: {e}"),
+                );
+                Self::disabled()
+            }
+        }
     }
 
     fn add_book(&self, writer: &IndexWriter, key: &str, texts: &[String]) -> tantivy::Result<()> {
@@ -405,6 +495,13 @@ impl Store {
         Ok(())
     }
 
+    /// Forget what has been indexed, so every book is indexed again.
+    pub fn fts_reset(&self) -> rusqlite::Result<()> {
+        self.conn()
+            .execute("UPDATE books SET fts_mtime = NULL", [])?;
+        Ok(())
+    }
+
     pub fn fts_counts(&self) -> rusqlite::Result<(i64, i64)> {
         self.conn().query_row(
             "SELECT COUNT(*) FILTER (WHERE fts_mtime IS NOT NULL AND fts_mtime = mtime),
@@ -471,7 +568,10 @@ pub fn index_batch(search: &Search, store: &Store) -> tantivy::Result<usize> {
 /// Start the background indexer if it isn't running (after scans and at startup).
 pub fn kick<R: tauri::Runtime>(app: &AppHandle<R>) {
     let search = app.state::<Search>();
-    if search.paused.load(Ordering::Relaxed) || search.running.swap(true, Ordering::AcqRel) {
+    if !search.enabled
+        || search.paused.load(Ordering::Relaxed)
+        || search.running.swap(true, Ordering::AcqRel)
+    {
         return;
     }
     let app = app.clone();
@@ -673,6 +773,151 @@ mod tests {
             .execute("UPDATE books SET fts_mtime = NULL", [])
             .unwrap();
         assert_eq!(index_batch(&search, &store).unwrap(), 0, "paused");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A store with two indexed books (nothing in full-text search yet), in a fresh folder.
+    fn two_books(test: &str) -> (PathBuf, Store) {
+        let dir = std::env::temp_dir().join(format!(
+            "chiba-fts-{test}-{}-{}",
+            std::process::id(),
+            crate::store::now()
+        ));
+        let covers = dir.join("covers");
+        std::fs::create_dir_all(&covers).unwrap();
+        let store = Store::in_memory();
+        for (name, body) in [
+            ("a", "the albatross circled the ship"),
+            ("b", "a quiet archive of maps"),
+        ] {
+            let p = dir.join(format!("{name}.epub"));
+            write_epub(&p, name, None);
+            add_chapter(&p, body);
+            assert!(index_file(&store, &covers, None, &p));
+        }
+        (dir, store)
+    }
+
+    /// The first file in the index folder with this extension.
+    fn segment_file(index: &Path, extension: &str) -> PathBuf {
+        std::fs::read_dir(index)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|x| x == extension))
+            .unwrap()
+    }
+
+    #[test]
+    fn rebuilds_an_index_whose_meta_references_a_missing_segment() {
+        let (dir, store) = two_books("missing-segment");
+        let index = dir.join("index");
+        let search = Search::open(&index).unwrap();
+        assert_eq!(index_batch(&search, &store).unwrap(), 2);
+        assert_eq!(store.fts_counts().unwrap(), (2, 2));
+        drop(search);
+
+        std::fs::remove_file(segment_file(&index, "term")).unwrap();
+        assert!(Search::open(&index).is_err(), "the damage must be real");
+
+        let search = Search::open_or_recover(&index, &store).unwrap();
+        assert!(search.enabled);
+        assert_eq!(
+            store.fts_counts().unwrap(),
+            (0, 2),
+            "every book must be indexed again, or the new index stays empty"
+        );
+        assert_eq!(index_batch(&search, &store).unwrap(), 2);
+        assert_eq!(
+            search_library(&search, &store, "albatross").unwrap().len(),
+            1,
+            "the rebuilt index finds the old books"
+        );
+        drop(search);
+        assert!(
+            std::fs::read_to_string(index.with_extension("log"))
+                .unwrap()
+                .contains("rebuilding"),
+            "recovery leaves a note"
+        );
+        assert!(
+            Search::open(&index).is_ok(),
+            "the rebuilt index opens normally on the next launch"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn reindexes_after_the_index_folder_is_deleted_by_hand() {
+        let (dir, store) = two_books("deleted-folder");
+        let index = dir.join("index");
+        let search = Search::open(&index).unwrap();
+        index_batch(&search, &store).unwrap();
+        drop(search);
+
+        std::fs::remove_dir_all(&index).unwrap();
+        let search = Search::open_or_recover(&index, &store).unwrap();
+        assert_eq!(index_batch(&search, &store).unwrap(), 2);
+        assert_eq!(
+            search_library(&search, &store, "albatross").unwrap().len(),
+            1
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_healthy_index_keeps_its_progress() {
+        let (dir, store) = two_books("healthy");
+        let index = dir.join("index");
+        let search = Search::open(&index).unwrap();
+        index_batch(&search, &store).unwrap();
+        drop(search);
+
+        let search = Search::open_or_recover(&index, &store).unwrap();
+        assert!(search.enabled);
+        assert_eq!(store.fts_counts().unwrap(), (2, 2));
+        assert_eq!(index_batch(&search, &store).unwrap(), 0);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn leaves_an_index_held_by_another_writer_alone() {
+        let (dir, store) = two_books("locked");
+        let index = dir.join("index");
+        let holder = Search::open(&index).unwrap();
+        index_batch(&holder, &store).unwrap();
+
+        let search = Search::open_or_recover(&index, &store).unwrap();
+        assert!(!search.enabled, "search is off rather than rebuilt");
+        assert_eq!(store.fts_counts().unwrap(), (2, 2), "progress is kept");
+        assert!(
+            search_library(&search, &store, "albatross")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            search_library(&holder, &store, "albatross").unwrap().len(),
+            1,
+            "the holder's index is intact"
+        );
+        drop(holder);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn starts_without_search_if_the_index_cannot_be_replaced() {
+        let (dir, store) = two_books("unreplaceable");
+        // A file where the folder should be: open fails, and so does removing a directory.
+        let index = dir.join("index");
+        std::fs::write(&index, b"not a folder").unwrap();
+
+        let search = Search::open_or_recover(&index, &store).unwrap();
+        assert!(!search.enabled);
+        assert!(
+            search_library(&search, &store, "albatross")
+                .unwrap()
+                .is_empty()
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 
