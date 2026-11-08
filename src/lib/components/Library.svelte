@@ -293,9 +293,12 @@
         data-testid="library-search"
       />
     </label>
-    <select bind:value={sort} onchange={() => remember("sort", sort)} aria-label="Sort by" data-testid="library-sort">
-      {#each sorts as s (s.id)}<option value={s.id}>{s.label}</option>{/each}
-    </select>
+    <span class="sort">
+      <span class="sorticon"><Icon name="sort" size={20} /></span>
+      <select bind:value={sort} onchange={() => remember("sort", sort)} aria-label="Sort by" data-testid="library-sort">
+        {#each sorts as s (s.id)}<option value={s.id}>{s.label}</option>{/each}
+      </select>
+    </span>
     <div class="views" role="radiogroup" aria-label="View">
       <button
         role="radio"
@@ -733,6 +736,99 @@
   }
   :global(html[data-touch="on"]) :is(.shelves, .chips) {
     padding: 0;
+  }
+  .sort {
+    display: contents;
+  }
+  .sorticon {
+    display: none;
+  }
+  /* Phones: one row of tools and one sideways row of filters, so the books come sooner. The wordmark
+     above already says where you are, so the heading is for screen readers only. */
+  :global(html[data-compact]) h1.kicker {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  :global(html[data-compact]) .toolbar {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 10px 16px 0;
+  }
+  :global(html[data-compact]) .search {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    height: 44px;
+    box-sizing: border-box;
+  }
+  :global(html[data-compact]) .search input {
+    font-size: 15px;
+    text-overflow: ellipsis;
+  }
+  :global(html[data-compact]) .sort {
+    position: relative;
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    box-sizing: border-box;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--muted);
+  }
+  :global(html[data-compact]) .sorticon {
+    display: grid;
+  }
+  /* The native list still opens: the control is only invisible, over its icon. */
+  :global(html[data-compact]) .sort select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+  }
+  :global(html[data-compact]) .views {
+    flex: none;
+    box-sizing: border-box;
+    height: 44px;
+  }
+  :global(html[data-compact]) .views button {
+    width: 40px;
+    height: 100%;
+  }
+  :global(html[data-compact]) .filters {
+    flex-wrap: nowrap;
+    gap: 12px;
+    padding: 8px 16px;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+  :global(html[data-compact]) .filters::-webkit-scrollbar {
+    display: none;
+  }
+  /* Naming a new shelf needs the room, so the row wraps while that form is open. */
+  :global(html[data-compact]) .filters:has(.newshelf) {
+    flex-wrap: wrap;
+  }
+  :global(html[data-compact]) :is(.shelves, .chips) {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+  :global(html[data-compact]) .filters:has(.newshelf) .shelves {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+  :global(html[data-compact]) :is(.shelves > button, .chips button) {
+    flex: none;
+    white-space: nowrap;
+  }
+  :global(html[data-compact]) .scroller {
+    padding: 0 16px 24px;
   }
   .kicker {
     margin: 0;
