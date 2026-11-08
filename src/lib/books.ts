@@ -73,6 +73,8 @@ export interface LibraryBook {
   addedAt: number;
   size: number | null;
   exists: boolean;
+  /** The user edited this book's details. */
+  edited: boolean;
 }
 
 export interface LibraryFolder {
@@ -97,7 +99,9 @@ export const removeLibraryFolder = (id: number) => invoke("library_remove_folder
 export const rescanLibrary = () => invoke("library_rescan");
 
 /** Cached cover thumbnail, served by the `book://` protocol. */
-export const coverUrl = (key: string) => convertFileSrc(`cover/${key}`, "book");
+/** `version` changes when a cover is edited, so the webview does not show a cached image. */
+export const coverUrl = (key: string, version = 0) =>
+  convertFileSrc(version ? `cover/${key}?v=${version}` : `cover/${key}`, "book");
 
 export const onScanProgress = (cb: (p: ScanProgress) => void) =>
   listen<ScanProgress>("library-progress", (e) => cb(e.payload));
@@ -116,3 +120,45 @@ export const shelfRename = (id: number, name: string) => invoke("shelf_rename", 
 export const shelfDelete = (id: number) => invoke("shelf_delete", { id });
 export const shelfSetBook = (id: number, key: string, on: boolean) =>
   invoke<boolean>("shelf_set_book", { id, key, on });
+
+// Metadata editing and Open Library lookup (#39) -----------------------------------------------
+
+export interface EditFields {
+  /** Blank means "use the book's own value". */
+  title: string;
+  author: string;
+  /** Blank removes the series. */
+  series: string;
+  seriesIndex: number | null;
+}
+
+export interface LookupResult {
+  title: string;
+  author: string | null;
+  year: number | null;
+  series: string | null;
+  coverId: number | null;
+  /** Small cover as a data: URL. */
+  preview: string | null;
+}
+
+export const editBook = (key: string, fields: EditFields) => invoke("book_edit", { key, fields });
+export const resetBook = (key: string) => invoke("book_edit_reset", { key });
+
+export async function chooseCover(key: string): Promise<boolean> {
+  const path = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "gif"] }],
+  });
+  if (typeof path !== "string") return false;
+  const bytes = await invoke<number[]>("read_image_file", { path });
+  await invoke("book_set_cover", { key, bytes });
+  return true;
+}
+
+/** Only called when the user clicks "Look up": sends the title and author to Open Library. */
+export const lookupOpenLibrary = (title: string, author: string) =>
+  invoke<LookupResult[]>("openlibrary_search", { title, author: author || null });
+
+export const useOpenLibraryCover = (key: string, coverId: number) => invoke("openlibrary_use_cover", { key, coverId });
