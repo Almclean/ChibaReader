@@ -1,0 +1,173 @@
+<script lang="ts">
+  // The toolbar over selected text or a clicked highlight (#42): highlight colours from the page
+  // palette, a note, copy, and a quote card (#47).
+  import Icon from "./Icon.svelte";
+
+  let {
+    rect,
+    colors,
+    current = null,
+    note = "",
+    onhighlight,
+    onnote,
+    oncopy,
+    oncard,
+    ondelete,
+    onclose,
+  }: {
+    rect: { x: number; y: number; width: number; height: number };
+    /** The page palette's four highlight colours. */
+    colors: string[];
+    /** The colour of the highlight being edited, or null for a fresh selection. */
+    current?: number | null;
+    note?: string;
+    onhighlight: (color: number) => void;
+    onnote: (note: string) => void;
+    oncopy: () => void;
+    oncard: () => void;
+    ondelete?: () => void;
+    onclose: () => void;
+  } = $props();
+
+  // svelte-ignore state_referenced_locally
+  let draft = $state(note);
+  let editing = $state(false);
+  const top = $derived(rect.y > 120 ? rect.y - 54 : rect.y + rect.height + 10);
+  const left = $derived(Math.min(Math.max(12, rect.x + rect.width / 2 - 150), innerWidth - 312));
+</script>
+
+<div
+  class="toolbar"
+  role="toolbar"
+  aria-label="Selection"
+  tabindex="-1"
+  style="top: {top}px; left: {left}px"
+  data-testid="selection-toolbar"
+  onkeydown={(e) => e.key === "Escape" && onclose()}
+>
+  {#if editing}
+    <form
+      onsubmit={(e) => {
+        e.preventDefault();
+        onnote(draft);
+        editing = false;
+      }}
+    >
+      <!-- svelte-ignore a11y_autofocus -->
+      <textarea bind:value={draft} rows="3" placeholder="Note" autofocus aria-label="Note" data-testid="note-input"
+      ></textarea>
+      <div class="row">
+        <button type="button" class="link" onclick={() => (editing = false)}>Cancel</button>
+        <button type="submit" class="link strong" data-testid="note-save">Save note</button>
+      </div>
+    </form>
+  {:else}
+    {#each colors as c, i (i)}
+      <button
+        class="swatch"
+        class:on={current === i}
+        style="background: {c}"
+        aria-label="Highlight colour {i + 1}"
+        aria-pressed={current === i}
+        data-testid="highlight-{i}"
+        onclick={() => onhighlight(i)}
+      ></button>
+    {/each}
+    <span class="sep"></span>
+    <button class="tool" onclick={() => (editing = true)} title="Note" data-testid="add-note"
+      ><Icon name="note" size={16} /></button
+    >
+    <button class="tool" onclick={oncopy} title="Copy"><Icon name="copy" size={16} /></button>
+    <button class="tool" onclick={oncard} title="Quote card" data-testid="quote-card"
+      ><Icon name="card" size={16} /></button
+    >
+    {#if ondelete}
+      <button class="tool" onclick={ondelete} title="Remove highlight" data-testid="remove-highlight"
+        ><Icon name="trash" size={16} /></button
+      >
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .toolbar {
+    position: fixed;
+    z-index: 25;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--raised);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.4);
+  }
+  .swatch {
+    width: 22px;
+    height: 22px;
+    border-radius: 11px;
+    border: 2px solid transparent;
+    cursor: pointer;
+  }
+  .swatch.on {
+    border-color: var(--accent);
+  }
+  .sep {
+    width: 1px;
+    height: 20px;
+    background: var(--line);
+    margin: 0 2px;
+  }
+  .tool {
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ui);
+    cursor: pointer;
+  }
+  .tool:hover {
+    background: var(--surface);
+  }
+  form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 280px;
+  }
+  textarea {
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--ui);
+    font: inherit;
+    font-size: 13px;
+    resize: vertical;
+  }
+  .row {
+    display: flex;
+    justify-content: flex-end;
+    gap: 14px;
+  }
+  .link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .strong {
+    color: var(--accent);
+  }
+  button:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+</style>

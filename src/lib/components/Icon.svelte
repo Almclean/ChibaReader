@@ -15,6 +15,12 @@
     search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14z M16.2 16.2L21 21",
     grid: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
     list: "M4 6h16M4 12h16M4 18h16",
+    note: "M5 4h10l4 4v12H5z M15 4v4h4 M8 12h8M8 16h5",
+    copy: "M8 8h11v12H8z M5 16V4h11",
+    card: "M3 5h18v14H3z M7 9h6M7 13h10",
+    trash: "M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13",
+    bookmark: "M6 3h12v18l-6-5-6 5z",
+    highlights: "M4 20h6 M14.5 4.5l5 5-9 9H5.5v-5z",
   };
 </script>
 
