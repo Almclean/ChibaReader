@@ -103,7 +103,7 @@ fn non_empty(s: String) -> Option<String> {
 }
 
 /// Resolve an OPF-relative href to a zip path ("OEBPS/content.opf" + "../images/c.jpg").
-fn resolve_href(opf_path: &str, href: &str) -> String {
+pub(crate) fn resolve_href(opf_path: &str, href: &str) -> String {
     let href = crate::books::percent_decode(href.split('#').next().unwrap_or(href));
     let mut parts: Vec<&str> = opf_path.split('/').collect();
     parts.pop();
@@ -707,6 +707,8 @@ pub fn scan_folder<R: tauri::Runtime>(app: &AppHandle<R>, folder: Folder) {
         .remove(&folder.id)
         .unwrap_or(false);
     emit(true);
+    // New or changed books get their text indexed for full-text search (#38).
+    crate::search::kick(app);
     if again {
         scan_folder(app, folder);
     }

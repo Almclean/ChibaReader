@@ -55,6 +55,20 @@ export declare class View extends HTMLElement {
   init(opts: { lastLocation?: string | number; showTextStart?: boolean }): Promise<void>;
   goTo(target: string | number): Promise<unknown>;
   getCFI(index: number, range: Range): string;
+  /** Search a section (`index`) or the whole book; matches are outlined until clearSearch(). */
+  search(opts: {
+    query: string;
+    index?: number;
+    matchCase?: boolean;
+    matchDiacritics?: boolean;
+    matchWholeWords?: boolean;
+  }): AsyncGenerator<
+    | "done"
+    | { progress: number }
+    | { cfi: string; excerpt: unknown }
+    | { label: string; subitems: { cfi: string; excerpt: unknown }[] }
+  >;
+  clearSearch(): void;
   resolveCFI(cfi: string): { index: number; anchor: (doc: Document) => Range | Element };
   getSectionFractions(): number[];
   goToFraction(fraction: number): Promise<void>;

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   displayTitle,
   filterCounts,
+  highlight,
   onShelf,
   parseRule,
   seriesLabel,
@@ -120,4 +121,14 @@ test("series labels", () => {
   assert.equal(seriesLabel({ series: "Earthsea", seriesIndex: 2 }), "Earthsea · 2");
   assert.equal(seriesLabel({ series: "Culture", seriesIndex: 1.5 }), "Culture · 1.5");
   assert.equal(seriesLabel({ series: null, seriesIndex: null }), "");
+});
+
+test("snippet highlighting marks query words as text, never HTML", () => {
+  const parts = highlight("The <b>white</b> Whale & the sea", "whale SEA");
+  assert.deepEqual(
+    parts.filter((p) => p.match).map((p) => p.text),
+    ["Whale", "sea"],
+  );
+  assert.equal(parts.map((p) => p.text).join(""), "The <b>white</b> Whale & the sea");
+  assert.deepEqual(highlight("plain", ""), [{ text: "plain", match: false }]);
 });
