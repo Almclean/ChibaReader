@@ -124,8 +124,8 @@ portrait and landscape.
   bottom sheet, and the contents and notes drawers stay at the side, which suits an iPad.
 - **Selection:** ChibaReader's selection toolbar has 44pt targets and follows the selection handles. A category in
   `gen/apple/Sources/chibareader/main.mm` removes the system's edit menu, except while the keyboard is up.
-- **Spine:** the lit spine now follows the columns foliate actually lays out, on every platform. On iPad it is a soft
-  shaded fold that fades out towards the top and bottom of the page, instead of a line.
+- **Spine:** the lit spine now follows the columns foliate actually lays out. iPad has no divider at all: two text
+  blocks with the gap between them are enough.
 
 Two things to keep in mind:
 
