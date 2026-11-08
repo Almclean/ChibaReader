@@ -12,7 +12,8 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
-import { AppSession, startDriver, waitForDriver } from "./webdriver.ts";
+import { spawn } from "node:child_process";
+import { AppSession, appBinary, startDriver, waitForDriver } from "./webdriver.ts";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const fixture = (name: string) => join(root, "tests/fixtures/generated", `${name}.epub`);
@@ -69,6 +70,17 @@ test("starts empty, then opens a book and turns pages", async () => {
     await app.exec(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`);
     const { f: next } = await app.waitFor<{ f: number }>(progress(start));
     assert.ok(next > start, `progress should advance (${start} → ${next})`);
+  });
+});
+
+test("opening an EPUB while the app runs hands it to the open window (#60)", async () => {
+  await withApp("single-instance", async (app) => {
+    await app.waitFor(`return !!window.__chibaTest`);
+    // What the OS does on a double-click: start the app again with the book.
+    const second = spawn(appBinary, [fixture("epub2-ncx")], { cwd: root, stdio: "ignore" });
+    const code = await new Promise<number | null>((resolve) => second.on("exit", resolve));
+    assert.equal(code, 0, "the second launch exits");
+    assert.equal(await app.waitFor<string>(title), "Old Map Room");
   });
 });
 
