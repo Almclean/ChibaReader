@@ -1,0 +1,283 @@
+//! Local library store (#16): reading positions, per-book settings, recent books and global
+//! preferences, in SQLite under the app data directory. Books are identified by a content
+//! fingerprint, so moving or renaming a file keeps its progress.
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+pub struct Store(Mutex<Connection>);
+
+const SCHEMA_VERSION: i64 = 1;
+
+impl Store {
+    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        let conn = Connection::open(path)?;
+        migrate(&conn)?;
+        Ok(Self(Mutex::new(conn)))
+    }
+
+    #[cfg(test)]
+    fn in_memory() -> Self {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        Self(Mutex::new(conn))
+    }
+
+    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.0.lock().unwrap()
+    }
+}
+
+fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < 1 {
+        conn.execute_batch(
+            "CREATE TABLE books (
+                key TEXT PRIMARY KEY,
+                path TEXT NOT NULL,
+                title TEXT,
+                author TEXT,
+                cfi TEXT,
+                fraction REAL NOT NULL DEFAULT 0,
+                settings TEXT,
+                added_at INTEGER NOT NULL,
+                opened_at INTEGER NOT NULL
+             );
+             CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        )?;
+    }
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Content fingerprint: size plus the first and last 64 KiB. Cheap for 100 MB+ books and
+/// stable across moves and renames.
+pub fn fingerprint(path: &Path) -> std::io::Result<String> {
+    const CHUNK: u64 = 64 * 1024;
+    let mut file = File::open(path)?;
+    let size = file.metadata()?.len();
+    let mut hasher = Sha256::new();
+    hasher.update(size.to_le_bytes());
+    let mut buf = vec![0u8; CHUNK.min(size) as usize];
+    file.read_exact(&mut buf)?;
+    hasher.update(&buf);
+    if size > CHUNK {
+        let tail = CHUNK.min(size - CHUNK);
+        file.seek(SeekFrom::End(-(tail as i64)))?;
+        let mut buf = vec![0u8; tail as usize];
+        file.read_exact(&mut buf)?;
+        hasher.update(&buf);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedBook {
+    pub cfi: Option<String>,
+    pub fraction: f64,
+    /// Per-book settings as a JSON string owned by the frontend.
+    pub settings: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentBook {
+    pub key: String,
+    pub path: String,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub fraction: f64,
+    pub opened_at: i64,
+    pub exists: bool,
+}
+
+impl Store {
+    /// What was saved for a book in earlier sessions, if anything. Read-only: a book only
+    /// joins the library once it has actually opened (`record_open`).
+    pub fn saved(&self, key: &str) -> rusqlite::Result<Option<SavedBook>> {
+        self.conn()
+            .query_row(
+                "SELECT cfi, fraction, settings FROM books WHERE key = ?1",
+                [key],
+                |r| {
+                    Ok(SavedBook {
+                        cfi: r.get(0)?,
+                        fraction: r.get(1)?,
+                        settings: r.get(2)?,
+                    })
+                },
+            )
+            .optional()
+            .map(|saved| saved.filter(|s| s.cfi.is_some() || s.settings.is_some()))
+    }
+
+    pub fn save_progress(&self, key: &str, cfi: &str, fraction: f64) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "UPDATE books SET cfi = ?2, fraction = ?3 WHERE key = ?1",
+            params![key, cfi, fraction.clamp(0.0, 1.0)],
+        )?;
+        Ok(())
+    }
+
+    /// Record a successful open: adds the book or updates its path (it may have moved),
+    /// metadata and last-opened time.
+    pub fn record_open(
+        &self,
+        key: &str,
+        path: &str,
+        title: &str,
+        author: &str,
+    ) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "INSERT INTO books (key, path, title, author, added_at, opened_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT(key) DO UPDATE SET path = excluded.path, title = excluded.title,
+               author = excluded.author, opened_at = excluded.opened_at",
+            params![key, path, title, author, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_settings(&self, key: &str, settings: &str) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "UPDATE books SET settings = ?2 WHERE key = ?1",
+            params![key, settings],
+        )?;
+        Ok(())
+    }
+
+    pub fn recent(&self, limit: u32) -> rusqlite::Result<Vec<RecentBook>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT key, path, title, author, fraction, opened_at FROM books
+             ORDER BY opened_at DESC LIMIT ?1",
+        )?;
+        stmt.query_map([limit], |r| {
+            let path: String = r.get(1)?;
+            Ok(RecentBook {
+                key: r.get(0)?,
+                exists: Path::new(&path).is_file(),
+                path,
+                title: r.get(2)?,
+                author: r.get(3)?,
+                fraction: r.get(4)?,
+                opened_at: r.get(5)?,
+            })
+        })?
+        .collect()
+    }
+
+    pub fn pref(&self, key: &str) -> rusqlite::Result<Option<String>> {
+        self.conn()
+            .query_row("SELECT value FROM prefs WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+    }
+
+    pub fn set_pref(&self, key: &str, value: &str) -> rusqlite::Result<()> {
+        self.conn().execute(
+            "INSERT INTO prefs (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn progress_survives_a_move() {
+        let store = Store::in_memory();
+        assert_eq!(store.saved("k1").unwrap(), None);
+        store
+            .record_open("k1", "C:/a/book.epub", "Moby-Dick", "Herman Melville")
+            .unwrap();
+        store
+            .save_progress("k1", "epubcfi(/6/4!/4/2)", 0.42)
+            .unwrap();
+        let saved = store.saved("k1").unwrap().unwrap();
+        assert_eq!(saved.cfi.as_deref(), Some("epubcfi(/6/4!/4/2)"));
+        assert!((saved.fraction - 0.42).abs() < 1e-9);
+        store
+            .record_open(
+                "k1",
+                "D:/moved/renamed.epub",
+                "Moby-Dick",
+                "Herman Melville",
+            )
+            .unwrap();
+        let recent = store.recent(10).unwrap();
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].path, "D:/moved/renamed.epub");
+        assert_eq!(recent[0].title.as_deref(), Some("Moby-Dick"));
+    }
+
+    #[test]
+    fn unopened_books_are_not_listed() {
+        let store = Store::in_memory();
+        assert_eq!(store.saved("never-opened").unwrap(), None);
+        store.save_progress("never-opened", "x", 0.5).unwrap();
+        assert!(store.recent(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn prefs_and_settings_round_trip() {
+        let store = Store::in_memory();
+        assert_eq!(store.pref("theme").unwrap(), None);
+        store.set_pref("theme", "\"vellum\"").unwrap();
+        store.set_pref("theme", "\"archivist\"").unwrap();
+        assert_eq!(
+            store.pref("theme").unwrap().as_deref(),
+            Some("\"archivist\"")
+        );
+        store.record_open("k2", "x.epub", "X", "").unwrap();
+        store.save_settings("k2", "{\"fontSize\":20}").unwrap();
+        let saved = store.saved("k2").unwrap().unwrap();
+        assert_eq!(saved.settings.as_deref(), Some("{\"fontSize\":20}"));
+    }
+
+    #[test]
+    fn fingerprint_ignores_name_and_detects_content() {
+        let dir = std::env::temp_dir().join(format!("chiba-fp-{}", now()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let p = dir.join(name);
+            File::create(&p).unwrap().write_all(bytes).unwrap();
+            p
+        };
+        let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let a = fingerprint(&write("a.epub", &big)).unwrap();
+        let b = fingerprint(&write("renamed.epub", &big)).unwrap();
+        let mut changed = big.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        let c = fingerprint(&write("c.epub", &changed)).unwrap();
+        let small = fingerprint(&write("small.epub", b"PK\x03\x04tiny")).unwrap();
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_eq!(small.len(), 64);
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

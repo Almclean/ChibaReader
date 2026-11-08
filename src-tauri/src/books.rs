@@ -12,6 +12,8 @@ use serde::Serialize;
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Manager, State, UriSchemeContext, UriSchemeResponder};
 
+use crate::store::{RecentBook, SavedBook, Store, fingerprint};
+
 pub const SCHEME: &str = "book";
 
 /// Books registered in this session, by id.
@@ -29,6 +31,10 @@ pub struct OpenedBook {
     pub size: u64,
     /// Path to request on the `book://` protocol (`<id>/<file name>`).
     pub protocol_path: String,
+    /// Content fingerprint used as the book's identity in the store (#16).
+    pub key: String,
+    /// Reading position and settings saved from an earlier session, if any.
+    pub saved: Option<SavedBook>,
 }
 
 const ZIP_MAGIC: [u8; 4] = *b"PK\x03\x04";
@@ -41,7 +47,11 @@ fn looks_like_zip(path: &PathBuf) -> std::io::Result<bool> {
 
 /// Register a book file chosen by the user (dialog, drop or command line).
 #[tauri::command]
-pub fn open_book(path: String, books: State<'_, Books>) -> Result<OpenedBook, String> {
+pub fn open_book(
+    path: String,
+    books: State<'_, Books>,
+    store: State<'_, Store>,
+) -> Result<OpenedBook, String> {
     let path = PathBuf::from(path);
     let name = path
         .file_name()
@@ -60,6 +70,10 @@ pub fn open_book(path: String, books: State<'_, Books>) -> Result<OpenedBook, St
         }
         Err(e) => return Err(format!("Could not read “{name}”: {e}")),
     }
+    let key = fingerprint(&path).map_err(|e| format!("Could not read “{name}”: {e}"))?;
+    let saved = store
+        .saved(&key)
+        .map_err(|e| format!("Could not read the library: {e}"))?;
     let id = books.next_id.fetch_add(1, Ordering::Relaxed).to_string();
     books.paths.lock().unwrap().insert(id.clone(), path);
     Ok(OpenedBook {
@@ -67,13 +81,78 @@ pub fn open_book(path: String, books: State<'_, Books>) -> Result<OpenedBook, St
         id,
         name,
         size: meta.len(),
+        key,
+        saved,
     })
 }
 
-/// The first `.epub` argument the app was launched with (file association, CLI, E2E tests).
+fn db_err(e: rusqlite::Error) -> String {
+    format!("Library store error: {e}")
+}
+
 #[tauri::command]
-pub fn initial_book() -> Option<String> {
-    first_epub_arg(std::env::args().skip(1))
+pub fn save_progress(
+    key: String,
+    cfi: String,
+    fraction: f64,
+    store: State<'_, Store>,
+) -> Result<(), String> {
+    store.save_progress(&key, &cfi, fraction).map_err(db_err)
+}
+
+/// Called once a book has actually opened: it then joins (or is refreshed in) the library.
+#[tauri::command]
+pub fn book_opened(
+    key: String,
+    path: String,
+    title: String,
+    author: String,
+    store: State<'_, Store>,
+) -> Result<(), String> {
+    store
+        .record_open(&key, &path, &title, &author)
+        .map_err(db_err)
+}
+
+#[tauri::command]
+pub fn save_book_settings(
+    key: String,
+    settings: String,
+    store: State<'_, Store>,
+) -> Result<(), String> {
+    store.save_settings(&key, &settings).map_err(db_err)
+}
+
+#[tauri::command]
+pub fn recent_books(limit: u32, store: State<'_, Store>) -> Result<Vec<RecentBook>, String> {
+    store.recent(limit).map_err(db_err)
+}
+
+#[tauri::command]
+pub fn get_pref(key: String, store: State<'_, Store>) -> Result<Option<String>, String> {
+    store.pref(&key).map_err(db_err)
+}
+
+#[tauri::command]
+pub fn set_pref(key: String, value: String, store: State<'_, Store>) -> Result<(), String> {
+    store.set_pref(&key, &value).map_err(db_err)
+}
+
+/// A book handed to the app by the OS before the window was ready to receive it (macOS
+/// delivers file-association opens as an `Opened` event, not a launch argument).
+#[derive(Default)]
+pub struct PendingOpen(pub Mutex<Option<String>>);
+
+/// The book the app was asked to open at launch: a pending OS open (macOS) or the first
+/// `.epub` launch argument (Windows/Linux file association, CLI).
+#[tauri::command]
+pub fn initial_book(pending: State<'_, PendingOpen>) -> Option<String> {
+    pending
+        .0
+        .lock()
+        .unwrap()
+        .take()
+        .or_else(|| first_epub_arg(std::env::args().skip(1)))
 }
 
 fn first_epub_arg(args: impl IntoIterator<Item = String>) -> Option<String> {
