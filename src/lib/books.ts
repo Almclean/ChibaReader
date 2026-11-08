@@ -42,6 +42,12 @@ export async function pickBookPath(): Promise<string | null> {
   return typeof picked === "string" ? picked : null;
 }
 
+/** Ask the user for EPUBs to import (iPad). Resolves to an empty list when cancelled. */
+export async function pickBooksToImport(): Promise<string[]> {
+  const picked = await open({ multiple: true, directory: false, filters: [{ name: "EPUB", extensions: ["epub"] }] });
+  return picked ?? [];
+}
+
 /** EPUB passed on the command line (file association, tests). */
 export const initialBookPath = () => invoke<string | null>("initial_book");
 
@@ -97,6 +103,16 @@ export const libraryFolders = () => invoke<LibraryFolder[]>("library_folders");
 export const addLibraryFolder = (path: string) => invoke<LibraryFolder>("library_add_folder", { path });
 export const removeLibraryFolder = (id: number) => invoke("library_remove_folder", { id });
 export const rescanLibrary = () => invoke("library_rescan");
+
+export interface ImportResult {
+  /** The app's own copy of each imported book. */
+  paths: string[];
+  errors: string[];
+}
+
+/** iPad: books are imported into app storage, because there are no folders to read in place. */
+export const usesImport = () => invoke<boolean>("library_uses_import").catch(() => false);
+export const importBooks = (paths: string[]) => invoke<ImportResult>("library_import", { paths });
 
 /** Cached cover thumbnail, served by the `book://` protocol. */
 /** `version` changes when a cover is edited, so the webview does not show a cached image. */

@@ -39,6 +39,8 @@
     onopen,
     onopenfile,
     onaddfolder,
+    importMode = false,
+    onimport = () => {},
     onremovefolder,
     onrescan,
     onshelfcreate = () => {},
@@ -57,6 +59,9 @@
     onopen: (path: string) => void;
     onopenfile: () => void;
     onaddfolder: () => void;
+    /** iPad: books are imported, so folders and drag and drop are not offered. */
+    importMode?: boolean;
+    onimport?: () => void;
     onremovefolder: (id: number) => void;
     onrescan: () => void;
     onshelfcreate?: (name: string, rule: string | null) => void;
@@ -281,38 +286,46 @@
         onclick={() => ((view = "list"), remember("view", "list"))}><Icon name="list" size={16} /></button
       >
     </div>
-    <div class="folders-wrap">
-      <button
-        class="tool glow-hover"
-        aria-expanded={showFolders}
-        onclick={() => (showFolders = !showFolders)}
-        data-testid="folders-button"><Icon name="folder" size={16} />Folders</button
+    {#if importMode}
+      <button class="tool glow-hover" onclick={onimport} data-testid="import-books"
+        ><Icon name="book" size={16} />Import EPUBs…</button
       >
-      {#if showFolders}
-        <div class="folders" role="dialog" aria-label="Library folders">
-          {#if folders.length}
-            <ul>
-              {#each folders as f (f.id)}
-                <li>
-                  <span class="fpath" title={f.path}>{f.path}</span>
-                  {#if f.calibre}<span class="badge" title="Calibre library: its metadata and covers are used"
-                      >Calibre</span
-                    >{/if}
-                  <button class="link" aria-label="Remove {f.path}" onclick={() => onremovefolder(f.id)}>Remove</button>
-                </li>
-              {/each}
-            </ul>
-          {:else}
-            <p class="muted">No folders yet.</p>
-          {/if}
-          <div class="factions">
-            <button class="link" onclick={onaddfolder}>Add folder…</button>
-            {#if folders.length}<button class="link" onclick={onrescan} disabled={scanning}>Rescan</button>{/if}
+    {:else}
+      <div class="folders-wrap">
+        <button
+          class="tool glow-hover"
+          aria-expanded={showFolders}
+          onclick={() => (showFolders = !showFolders)}
+          data-testid="folders-button"><Icon name="folder" size={16} />Folders</button
+        >
+        {#if showFolders}
+          <div class="folders" role="dialog" aria-label="Library folders">
+            {#if folders.length}
+              <ul>
+                {#each folders as f (f.id)}
+                  <li>
+                    <span class="fpath" title={f.path}>{f.path}</span>
+                    {#if f.calibre}<span class="badge" title="Calibre library: its metadata and covers are used"
+                        >Calibre</span
+                      >{/if}
+                    <button class="link" aria-label="Remove {f.path}" onclick={() => onremovefolder(f.id)}
+                      >Remove</button
+                    >
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="muted">No folders yet.</p>
+            {/if}
+            <div class="factions">
+              <button class="link" onclick={onaddfolder}>Add folder…</button>
+              {#if folders.length}<button class="link" onclick={onrescan} disabled={scanning}>Rescan</button>{/if}
+            </div>
+            <p class="muted small">Removing a folder keeps reading progress; only unopened books leave.</p>
           </div>
-          <p class="muted small">Removing a folder keeps reading progress; only unopened books leave.</p>
-        </div>
-      {/if}
-    </div>
+        {/if}
+      </div>
+    {/if}
   </div>
 
   <div class="shelves" role="radiogroup" aria-label="Shelves" data-testid="shelves">
@@ -481,14 +494,25 @@
           <p class="muted">Retrieving your library from the archive…</p>
         {:else}
           <p class="kicker">BUILD YOUR LIBRARY</p>
-          <p class="muted">Add a folder of DRM-free EPUBs. ChibaReader indexes it and keeps watching for new books.</p>
-          <div class="cta">
-            <button class="open glow-hover" onclick={onaddfolder} data-testid="add-folder"
-              ><Icon name="library" />Add a folder…</button
-            >
-            <button class="tool glow-hover" onclick={onopenfile}><Icon name="book" size={18} />Open one EPUB</button>
-          </div>
-          <p class="keys">Or drop an EPUB anywhere · Ctrl + O</p>
+          {#if importMode}
+            <p class="muted">Import DRM-free EPUBs. ChibaReader keeps its own copy of each book.</p>
+            <div class="cta">
+              <button class="open glow-hover" onclick={onimport} data-testid="import-first"
+                ><Icon name="library" />Import EPUBs…</button
+              >
+            </div>
+          {:else}
+            <p class="muted">
+              Add a folder of DRM-free EPUBs. ChibaReader indexes it and keeps watching for new books.
+            </p>
+            <div class="cta">
+              <button class="open glow-hover" onclick={onaddfolder} data-testid="add-folder"
+                ><Icon name="library" />Add a folder…</button
+              >
+              <button class="tool glow-hover" onclick={onopenfile}><Icon name="book" size={18} />Open one EPUB</button>
+            </div>
+            <p class="keys">Or drop an EPUB anywhere · Ctrl + O</p>
+          {/if}
         {/if}
       </div>
     {:else if !shelved.length}
