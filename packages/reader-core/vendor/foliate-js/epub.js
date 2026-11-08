@@ -705,6 +705,8 @@ class Resources {
 
 class Loader {
     #cache = new Map()
+    // ChibaReader patch (#71): loads under way, so parallel loads of one resource share them
+    #pending = new Map()
     #children = new Map()
     #refCount = new Map()
     eventTarget = new EventTarget()
@@ -773,15 +775,26 @@ class Loader {
 
         const parent = parents.at(-1)
         if (this.#cache.has(href)) return this.ref(href, parent)
+        // ChibaReader patch (#71): already loading (resources load in parallel): wait for that
+        // load, then reference it like a cached one. If it failed, try again below.
+        if (this.#pending.has(href)) {
+            await this.#pending.get(href).catch(() => {})
+            if (this.#cache.has(href)) return this.ref(href, parent)
+        }
 
         const shouldReplace =
             (isScript || [MIME.XHTML, MIME.HTML, MIME.CSS, MIME.SVG].includes(mediaType))
             // prevent circular references
             && parents.every(p => p !== href)
-        if (shouldReplace) return this.loadReplaced(item, parents)
-        // NOTE: this can be replaced with `Promise.try()`
-        const tryLoadBlob = Promise.resolve().then(() => this.loadBlob(href))
-        return this.createURL(href, tryLoadBlob, mediaType, parent)
+        const loading = shouldReplace ? this.loadReplaced(item, parents)
+            // NOTE: this can be replaced with `Promise.try()`
+            : this.createURL(href, Promise.resolve().then(() => this.loadBlob(href)), mediaType, parent)
+        this.#pending.set(href, loading)
+        try {
+            return await loading
+        } finally {
+            this.#pending.delete(href)
+        }
     }
     async loadHref(href, base, parents = []) {
         if (isExternal(href)) return href
@@ -840,7 +853,15 @@ class Loader {
             const replace = async (el, attr) => el.setAttribute(attr,
                 await this.loadHref(el.getAttribute(attr), href, parents))
             for (const el of doc.querySelectorAll('link[href]')) await replace(el, 'href')
-            for (const el of doc.querySelectorAll('[src]')) await replace(el, 'src')
+            // ChibaReader patch (#71): load images and other [src] resources 8 at a time, not one
+            // by one. A section with hundreds of small images (inline glyphs, icons) took 10-15 s
+            // in WebKit, one zip read after another.
+            const sources = [...doc.querySelectorAll('[src]')]
+            let next = 0
+            const worker = async () => {
+                while (next < sources.length) await replace(sources[next++], 'src')
+            }
+            await Promise.all(Array.from({ length: Math.min(8, sources.length) }, worker))
             for (const el of doc.querySelectorAll('[poster]')) await replace(el, 'poster')
             for (const el of doc.querySelectorAll('object[data]')) await replace(el, 'data')
             for (const el of doc.querySelectorAll('[*|href]:not([href])'))
