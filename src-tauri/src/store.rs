@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 pub struct Store(Mutex<Connection>);
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -75,6 +75,10 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
                 added_at INTEGER NOT NULL
              );",
         )?;
+    }
+    if version < 3 {
+        // Calibre import (#37): tags, comma-separated, for filters and smart shelves.
+        conn.execute_batch("ALTER TABLE books ADD COLUMN tags TEXT;")?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)
 }

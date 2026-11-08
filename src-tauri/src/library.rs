@@ -3,7 +3,7 @@
 //! stored on the same row as its reading progress (keyed by content fingerprint, so moves and
 //! renames keep progress). Rescans skip files whose size and modified time are unchanged.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -361,6 +361,8 @@ pub fn write_thumbnail(bytes: &[u8], out: &Path) -> bool {
 pub struct Folder {
     pub id: i64,
     pub path: String,
+    /// A Calibre library (metadata.db at its root, #37).
+    pub calibre: bool,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -373,6 +375,8 @@ pub struct LibraryBook {
     pub series: Option<String>,
     pub series_index: Option<f64>,
     pub language: Option<String>,
+    /// Comma-separated (from Calibre, #37).
+    pub tags: Option<String>,
     pub has_cover: bool,
     pub fraction: f64,
     pub opened_at: i64,
@@ -406,6 +410,7 @@ impl Store {
         Ok(Folder {
             id,
             path: path.to_owned(),
+            calibre: crate::calibre::is_calibre_library(Path::new(path)),
         })
     }
 
@@ -413,9 +418,11 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT id, path FROM folders ORDER BY path")?;
         stmt.query_map([], |r| {
+            let path: String = r.get(1)?;
             Ok(Folder {
                 id: r.get(0)?,
-                path: r.get(1)?,
+                calibre: crate::calibre::is_calibre_library(Path::new(&path)),
+                path,
             })
         })?
         .collect()
@@ -517,7 +524,7 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT key, path, title, author, series, series_index, language, has_cover, fraction,
-                opened_at, added_at, size FROM books",
+                opened_at, added_at, size, tags FROM books",
         )?;
         stmt.query_map([], |r| {
             let path: String = r.get(1)?;
@@ -535,6 +542,7 @@ impl Store {
                 opened_at: r.get(9)?,
                 added_at: r.get(10)?,
                 size: r.get(11)?,
+                tags: r.get(12)?,
             })
         })?
         .collect()
@@ -544,9 +552,10 @@ impl Store {
 // ---------------------------------------------------------------------------------------------
 // Scanning
 
-/// Folders being scanned right now (a rescan of a folder already in progress is ignored).
+/// Folders being scanned right now, and whether another scan was requested meanwhile (a file
+/// changed mid-scan): that folder is scanned once more when the current scan ends.
 #[derive(Default)]
-pub struct Scans(pub Mutex<HashSet<i64>>);
+pub struct Scans(pub Mutex<HashMap<i64, bool>>);
 
 /// Thumbnails live in `<app data>/covers/<key>.jpg`.
 pub struct CoverDir(pub PathBuf);
@@ -621,8 +630,14 @@ pub fn index_file(store: &Store, covers: &Path, folder_id: Option<i64>, path: &P
 
 /// Scan a folder on worker threads, reporting progress to the window.
 pub fn scan_folder<R: tauri::Runtime>(app: &AppHandle<R>, folder: Folder) {
-    if !app.state::<Scans>().0.lock().unwrap().insert(folder.id) {
-        return;
+    {
+        let state = app.state::<Scans>();
+        let mut scans = state.0.lock().unwrap();
+        if let Some(pending) = scans.get_mut(&folder.id) {
+            *pending = true;
+            return;
+        }
+        scans.insert(folder.id, false);
     }
     let files = epubs_in(Path::new(&folder.path));
     let total = files.len();
@@ -673,8 +688,21 @@ pub fn scan_folder<R: tauri::Runtime>(app: &AppHandle<R>, folder: Folder) {
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     let _ = store.prune_folder(folder.id, &seen);
-    app.state::<Scans>().0.lock().unwrap().remove(&folder.id);
+    let root = Path::new(&folder.path);
+    if crate::calibre::is_calibre_library(root) {
+        let _ = crate::calibre::apply(&store, &covers, root);
+    }
+    let again = app
+        .state::<Scans>()
+        .0
+        .lock()
+        .unwrap()
+        .remove(&folder.id)
+        .unwrap_or(false);
     emit(true);
+    if again {
+        scan_folder(app, folder);
+    }
 }
 
 /// Index a book that was opened directly (not from a library folder), so it gets its cover and
@@ -687,7 +715,7 @@ pub fn index_opened<R: tauri::Runtime>(app: &AppHandle<R>, path: String) {
     });
 }
 
-fn spawn_scan<R: tauri::Runtime>(app: &AppHandle<R>, folder: Folder) {
+pub(crate) fn spawn_scan<R: tauri::Runtime>(app: &AppHandle<R>, folder: Folder) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || scan_folder(&app, folder));
 }
@@ -696,6 +724,16 @@ fn spawn_scan<R: tauri::Runtime>(app: &AppHandle<R>, folder: Folder) {
 pub fn rescan_all<R: tauri::Runtime>(app: &AppHandle<R>) {
     if let Ok(folders) = app.state::<Store>().folders() {
         for f in folders {
+            spawn_scan(app, f);
+        }
+    }
+}
+
+/// At startup: rescan every folder and start watching it for changes (#33).
+pub fn start<R: tauri::Runtime>(app: &AppHandle<R>) {
+    if let Ok(folders) = app.state::<Store>().folders() {
+        for f in folders {
+            crate::watch::watch(app, &f);
             spawn_scan(app, f);
         }
     }
@@ -722,6 +760,7 @@ pub fn library_add_folder<R: tauri::Runtime>(
         .state::<Store>()
         .add_folder(&canonical)
         .map_err(db_err)?;
+    crate::watch::watch(&app, &folder);
     spawn_scan(&app, folder.clone());
     Ok(folder)
 }
@@ -739,7 +778,12 @@ pub fn library_folders(store: State<'_, Store>) -> Result<Vec<Folder>, String> {
 }
 
 #[tauri::command]
-pub fn library_remove_folder(id: i64, store: State<'_, Store>) -> Result<(), String> {
+pub fn library_remove_folder<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    id: i64,
+    store: State<'_, Store>,
+) -> Result<(), String> {
+    crate::watch::unwatch(&app, id);
     store.remove_folder(id).map_err(db_err)
 }
 
@@ -762,7 +806,7 @@ pub fn cover_bytes(dir: &Path, key: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
     use zip::write::SimpleFileOptions;
@@ -835,7 +879,7 @@ mod tests {
         d
     }
 
-    fn write_epub(path: &Path, title: &str, cover: Option<&[u8]>) {
+    pub(crate) fn write_epub(path: &Path, title: &str, cover: Option<&[u8]>) {
         let mut zip = zip::ZipWriter::new(File::create(path).unwrap());
         let o = SimpleFileOptions::default();
         zip.start_file("mimetype", o).unwrap();

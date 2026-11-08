@@ -8,6 +8,7 @@ export interface ShelfBook {
   author: string | null;
   series: string | null;
   seriesIndex: number | null;
+  tags?: string | null;
   fraction: number;
   openedAt: number;
   addedAt: number;
@@ -69,11 +70,11 @@ export const matchesFilter = (b: ShelfBook, f: Filter): boolean => {
   }
 };
 
-/** Every word of the query must appear in the title, author or series (accents ignored). */
+/** Every word of the query must appear in the title, author, series or tags (accents ignored). */
 export const matchesQuery = (b: ShelfBook, query: string): boolean => {
   const words = fold(query).split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const hay = fold(`${displayTitle(b)} ${b.author ?? ""} ${b.series ?? ""}`);
+  const hay = fold(`${displayTitle(b)} ${b.author ?? ""} ${b.series ?? ""} ${b.tags ?? ""}`);
   return words.every((w) => hay.includes(w));
 };
 

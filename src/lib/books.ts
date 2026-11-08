@@ -64,6 +64,8 @@ export interface LibraryBook {
   series: string | null;
   seriesIndex: number | null;
   language: string | null;
+  /** Comma-separated, from Calibre. */
+  tags: string | null;
   hasCover: boolean;
   fraction: number;
   /** 0 when the book has never been opened. */
@@ -76,6 +78,8 @@ export interface LibraryBook {
 export interface LibraryFolder {
   id: number;
   path: string;
+  /** A Calibre library: its metadata is used (#37). */
+  calibre: boolean;
 }
 
 export interface ScanProgress {
