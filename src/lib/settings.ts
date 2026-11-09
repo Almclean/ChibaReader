@@ -96,6 +96,16 @@ export async function saveSettings(settings: ReadingSettings, bookKey?: string) 
   if (bookKey) await invoke("save_book_settings", { key: bookKey, settings: value });
 }
 
+/** Online lookup (#45) is opt-in: nothing is sent until this is on. */
+export const loadOnlineLookup = () =>
+  invoke<string | null>("get_pref", { key: "onlineLookup" }).then(
+    (v) => v === "true",
+    () => false,
+  );
+
+export const saveOnlineLookup = (on: boolean) =>
+  invoke("set_pref", { key: "onlineLookup", value: String(on) }).catch(() => {});
+
 const CHROME_VARS = ["bg", "surface", "raised", "line", "ui", "muted", "accent", "accentB", "glow"] as const;
 
 /** Apply a theme as CSS custom properties on the app root. Instant: no reload. */

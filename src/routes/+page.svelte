@@ -1,7 +1,7 @@
 <script lang="ts">
   // MVP reading shell (#13, #14, #16, #17, #18): open, paginate, resume, navigate and style
   // books. Layout and look follow the approved mockups (#22); The Stacks (#35) comes later.
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import {
@@ -102,13 +102,13 @@
     wordsPerMinute,
     type Speed,
   } from "$lib/reading-speed";
+  import SettingsScreen from "$lib/components/SettingsScreen.svelte";
   import ThemePanel from "$lib/components/ThemePanel.svelte";
   import TocDrawer from "$lib/components/TocDrawer.svelte";
   import TypographyPanel from "$lib/components/TypographyPanel.svelte";
   import SearchPanel from "$lib/components/SearchPanel.svelte";
   import Lightbox from "$lib/components/Lightbox.svelte";
   import SelectionToolbar from "$lib/components/SelectionToolbar.svelte";
-  import SettingsPanel from "$lib/components/SettingsPanel.svelte";
   import AnnotationsPanel from "$lib/components/AnnotationsPanel.svelte";
   import QuoteCard from "$lib/components/QuoteCard.svelte";
   import LookupPopover from "$lib/components/LookupPopover.svelte";
@@ -180,7 +180,21 @@
     await openPath(path);
     await reader?.goToMatch(section, query).catch(() => null);
   }
-  let panel = $state<"none" | "typography" | "theme" | "search" | "settings">("none");
+  let panel = $state<"none" | "typography" | "theme" | "search">("none");
+  // The full-window settings screen (#119). The page behind it is inert while it's open.
+  let settingsOpen = $state(false);
+  let settingsButton: HTMLButtonElement;
+
+  function openSettings() {
+    panel = "none";
+    settingsOpen = true;
+  }
+
+  async function closeSettings() {
+    settingsOpen = false;
+    await tick();
+    settingsButton.focus();
+  }
   // Reader interactions (#40, #44): an open footnote (its href), link history, a lightbox image.
   let footnote = $state<string | null>(null);
   let canGoBack = $state(false);
@@ -303,7 +317,7 @@
   }
   // iPad: the selection toolbar floats above everything, so a panel opening dismisses it.
   $effect(() => {
-    if (touch && (panel !== "none" || tocOpen || notesOpen)) untrack(() => selection && endSelection());
+    if (touch && (settingsOpen || panel !== "none" || tocOpen || notesOpen)) untrack(() => selection && endSelection());
   });
 
   async function highlight(color: number) {
@@ -449,6 +463,7 @@
     error = null;
     loading = true;
     panel = "none";
+    settingsOpen = false;
     try {
       const { book, url } = await registerBook(path);
       closeBook();
@@ -574,7 +589,7 @@
     const commands: Record<string, () => unknown> = {
       open: chooseFile,
       library: () => info && backToLibrary(),
-      settings: () => toggle("settings"),
+      settings: () => (settingsOpen ? closeSettings() : openSettings()),
       typography: () => toggle("typography"),
       theme: () => toggle("theme"),
       search: () => info && toggle("search"),
@@ -658,7 +673,15 @@
 
   // Only while simply reading: never over panels, menus or notes.
   const canHideChrome = () =>
-    info && panel === "none" && !tocOpen && !notesOpen && !selection && !footnote && !lookup && !breakNudge;
+    info &&
+    !settingsOpen &&
+    panel === "none" &&
+    !tocOpen &&
+    !notesOpen &&
+    !selection &&
+    !footnote &&
+    !lookup &&
+    !breakNudge;
 
   /** Something happened: show the interface, and fade it again after the chosen stillness (#48). */
   function activity() {
@@ -846,6 +869,17 @@
       toggleFullscreen();
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && event.key === ",") {
+      event.preventDefault();
+      if (settingsOpen) closeSettings();
+      else openSettings();
+      return;
+    }
+    // The settings screen owns the keyboard: nothing reaches the book behind it.
+    if (settingsOpen) {
+      if (event.key === "Escape") closeSettings();
+      return;
+    }
     const target = event.target as HTMLElement | null;
     if (target?.closest?.("input, textarea, [role='slider']")) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
@@ -869,7 +903,6 @@
           fontSize: Math.min(limits.fontSize.max, Math.max(limits.fontSize.min, settings.fontSize + d)),
         });
       const shortcuts: Record<string, () => unknown> = {
-        ",": () => (panel = "settings"),
         "=": () => size(1),
         "+": () => size(1),
         "-": () => size(-1),
@@ -1162,6 +1195,7 @@
 <svelte:window onkeydown={onKey} onmousemove={pointerActivity} onwheel={activity} onpointerdown={touchActivity} />
 
 <main
+  inert={settingsOpen}
   data-dragging={dragging}
   data-chrome={chromeHidden ? "hidden" : "shown"}
   data-touch={touch ? "on" : undefined}
@@ -1255,8 +1289,8 @@
         class="icon glow-hover"
         aria-label="Settings"
         title="Settings ({modifier}{comma})"
-        aria-pressed={panel === "settings"}
-        onclick={() => (panel = panel === "settings" ? "none" : "settings")}
+        bind:this={settingsButton}
+        onclick={openSettings}
         data-testid="settings-button"><Icon name="settings" size={18} /></button
       >
       <button class="open glow-hover" hidden={touch && !!info} onclick={chooseFile} data-testid="open-button"
@@ -1371,21 +1405,6 @@
                 </div>
               {/if}
             </TypographyPanel>
-          {:else if panel === "settings"}
-            <SettingsPanel
-              {comfort}
-              oncomfort={changeComfort}
-              {effects}
-              oneffects={changeEffects}
-              {micaSupported}
-              {period}
-              autoUpdate={updatePrefs?.auto}
-              onautoupdate={updatePrefs ? setAutoUpdate : undefined}
-              {textIndex}
-              ontextpause={(p) => fulltextPause(p).then((s) => (textIndex = s))}
-              onfullscreen={touch ? undefined : toggleFullscreen}
-              onclose={() => (panel = "none")}
-            />
           {:else}
             <ThemePanel
               choice={themeChoice}
@@ -1442,6 +1461,40 @@
   </footer>
 </main>
 
+{#if settingsOpen}
+  <SettingsScreen
+    backLabel={info ? "Back to reading" : "Back to library"}
+    {settings}
+    onsettings={changeSettings}
+    {effects}
+    oneffects={changeEffects}
+    {micaSupported}
+    {comfort}
+    oncomfort={changeComfort}
+    {period}
+    rate={speech.rate}
+    onrate={(rate) => setSpeech({ rate })}
+    {canSpeak}
+    {folders}
+    scanning={!!scan && !scan.finished}
+    {error}
+    onaddfolder={addFolder}
+    onremovefolder={removeFolder}
+    onrescan={() => rescanLibrary()}
+    autoUpdate={updatePrefs?.auto ?? null}
+    onautoupdate={setAutoUpdate}
+    {importMode}
+    {textIndex}
+    ontextpause={(p) => fulltextPause(p).then((s) => (textIndex = s))}
+    onfullscreen={touch ? undefined : toggleFullscreen}
+    version={appVersion}
+    onopentheme={() => {
+      settingsOpen = false;
+      panel = "theme";
+    }}
+    onclose={closeSettings}
+  />
+{/if}
 {#if image}
   <Lightbox {image} onclose={() => (image = null)} />
 {/if}
@@ -2231,13 +2284,26 @@
     color: var(--muted);
     text-transform: uppercase;
   }
+  /* Icons only once the labels would push the toolbar past the window (an iPad in portrait). */
+  @media (max-width: 900px) {
+    .tool,
+    .open {
+      font-size: 0;
+      gap: 0;
+    }
+  }
+  @media (max-width: 520px) {
+    .left,
+    .right {
+      gap: 0;
+    }
+    .open {
+      margin-left: 0;
+    }
+  }
   @media (max-width: 720px) {
     .stage {
       padding: 12px 44px;
-    }
-    .tool {
-      font-size: 0;
-      gap: 0;
     }
     .brand {
       display: none;
