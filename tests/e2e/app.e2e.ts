@@ -147,6 +147,20 @@ test("a file that is not an EPUB is rejected by Rust", async () => {
 const click = (app: AppSession, selector: string) =>
   app.exec(`document.querySelector(arguments[0]).click(); return true`, selector);
 
+const openSettingsSection = async (app: AppSession, id: string) => {
+  await click(app, '[data-testid="settings-button"]');
+  await app.waitFor(`return !!document.querySelector('[data-testid="settings-screen"]')`);
+  await click(app, `[data-testid="settings-nav-${id}"]`);
+};
+
+/** Picks one option from a row of buttons on the settings screen. */
+const pickOption = (app: AppSession, id: string, label: string) =>
+  app.exec(
+    `[...document.querySelectorAll('[data-testid="setting-' + arguments[0] + '"] button')].find((b) => b.textContent.trim() === arguments[1]).click(); return true`,
+    id,
+    label,
+  );
+
 test("resumes at the saved position after a relaunch (#16)", async () => {
   let saved = 0;
   await withApp("resume-1", async (app) => {
@@ -238,6 +252,15 @@ test("mixing an interface palette with a page palette applies and persists (#24,
       await app.exec(`return getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()`),
       "#00f0ff",
     );
+    // The save goes out as the page repaints. Closing before it lands loses it on slower machines.
+    const saved = () =>
+      app.execAsync<string | null>(
+        `window.__TAURI_INTERNALS__.invoke("get_pref", { key: "theme" }).then(done, () => done(null))`,
+      );
+    for (let i = 0; i < 50 && !(await saved())?.includes('"sepia"'); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.match((await saved()) ?? "", /"sepia"/, "the sepia page was saved");
   });
   await withApp("theme-2", async (app) => {
     await openBook(app, "basic");
@@ -260,17 +283,17 @@ test("effects can be turned off, persist, and never touch the reading page (#28,
     );
     assert.equal(frame.image, "none");
     assert.ok(frame.before === "none" || frame.before === "normal", frame.before);
-    await click(app, '[data-testid="settings-button"]');
-    await click(app, '[data-testid="effect-grain"]');
-    await click(app, '[data-testid="motion-off"]');
+    await openSettingsSection(app, "appearance");
+    await click(app, '[data-testid="setting-grain"]');
+    await pickOption(app, "motion", "Off");
     const off = await app.waitFor<Record<string, string>>(
       `const d = document.documentElement.dataset; return d.grain === "off" && d.motion === "off" && d`,
     );
     assert.equal(off.grid, "on");
     // Mica: offered only where Rust reports support (Windows 11), and active when switched on.
-    const micaOffered = await app.exec<boolean>(`return !!document.querySelector('[data-testid="effect-mica"]')`);
+    const micaOffered = await app.exec<boolean>(`return !!document.querySelector('[data-testid="setting-mica"]')`);
     if (micaOffered) {
-      await click(app, '[data-testid="effect-mica"]');
+      await click(app, '[data-testid="setting-mica"]');
       await app.waitFor(`return document.documentElement.dataset.backdrop === "mica"`);
     } else {
       assert.equal(await app.exec(`return document.documentElement.dataset.backdrop ?? null`), null);
@@ -497,8 +520,8 @@ test("the glow around the page takes the cover's colour, and can be turned off (
        return { frame: getComputedStyle(document.querySelector(".frame")).backgroundColor, palette }`,
     );
     assert.equal(page.frame, page.palette);
-    await click(app, '[data-testid="settings-button"]');
-    await click(app, '[data-testid="effect-tint"]');
+    await openSettingsSection(app, "appearance");
+    await click(app, '[data-testid="setting-tint"]');
     await app.waitFor(`return window.__chibaTest.tint() === null`);
   });
 });
@@ -650,14 +673,10 @@ test("zero-chrome, focus ruler and session timer (#48, #49, #51)", async () => {
   await withApp("comfort", async (app) => {
     await openBook(app, "long-chapter");
     await app.waitFor<string>(title);
-    await click(app, '[data-testid="settings-button"]');
-    await app.exec(
-      `const s = document.querySelector('[data-testid="hide-chrome"]'); s.value = "2"; s.dispatchEvent(new Event("change", { bubbles: true }))`,
-    );
-    await click(app, '[data-testid="focus-ruler"]');
-    await app.exec(
-      `[...document.querySelectorAll('[data-testid="settings-panel"] .toggle')].find((b) => b.textContent.includes("Session timer")).click()`,
-    );
+    await openSettingsSection(app, "comfort");
+    await pickOption(app, "hide-chrome", "2 s");
+    await click(app, '[data-testid="setting-ruler"]');
+    await click(app, '[data-testid="setting-session-timer"]');
     await app.exec(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`);
     // The ruler sits on a line and moves down with the arrow key.
     const y0 = await app.waitFor<number>(
@@ -737,24 +756,26 @@ test("warmth warms the page and schedules switch themes by time of day (#50)", a
     );
     // Night is now (night began an hour ago, day starts in an hour): Paper by day, Neon Noir by night.
     const now = new Date();
-    await click(app, '[data-testid="settings-button"]');
-    await click(app, '[data-testid="schedule-times"]');
+    await openSettingsSection(app, "comfort");
+    await pickOption(app, "schedule", "Set times");
+    const times = `[data-testid="settings-screen"] input[type="time"]`;
+    await app.waitFor(`return document.querySelectorAll('${times}').length === 2`);
     await app.exec(
-      `const [day, night] = document.querySelectorAll(".sched select"); day.value = "paper"; day.dispatchEvent(new Event("change", { bubbles: true }));
+      `const [day, night] = document.querySelectorAll('[data-testid="settings-screen"] select'); day.value = "paper"; day.dispatchEvent(new Event("change", { bubbles: true }));
        night.value = "noir"; night.dispatchEvent(new Event("change", { bubbles: true }));
-       const [dayFrom, nightFrom] = document.querySelectorAll('.sched input[type="time"]');
+       const [dayFrom, nightFrom] = document.querySelectorAll('${times}');
        dayFrom.value = ${JSON.stringify(hhmm(new Date(now.getTime() + 3_600_000)))}; dayFrom.dispatchEvent(new Event("change", { bubbles: true }));
        nightFrom.value = ${JSON.stringify(hhmm(new Date(now.getTime() - 3_600_000)))}; nightFrom.dispatchEvent(new Event("change", { bubbles: true }));`,
     );
     await app.waitFor(`return document.documentElement.dataset.theme === "noir/noir"`);
     // Swap the times: it's day now.
     await app.exec(
-      `const [dayFrom, nightFrom] = document.querySelectorAll('.sched input[type="time"]');
+      `const [dayFrom, nightFrom] = document.querySelectorAll('${times}');
        dayFrom.value = ${JSON.stringify(hhmm(new Date(now.getTime() - 3_600_000)))}; dayFrom.dispatchEvent(new Event("change", { bubbles: true }));
        nightFrom.value = ${JSON.stringify(hhmm(new Date(now.getTime() + 3_600_000)))}; nightFrom.dispatchEvent(new Event("change", { bubbles: true }));`,
     );
     await app.waitFor(`return document.documentElement.dataset.theme === "paper/paper"`);
-    await click(app, '[data-testid="schedule-off"]');
+    await pickOption(app, "schedule", "Off");
   });
 });
 
@@ -774,31 +795,82 @@ test("contents drawer navigates to a chapter (#17)", async () => {
 });
 
 test("update checks can be turned off, and stay off (#61)", async () => {
-  const box = `return document.querySelector('[data-testid="auto-update"]')`;
-  if (process.platform === "linux") {
-    // Outside an AppImage, Linux copies update through the system: no updater, no toggle (#62).
-    await withApp("updates-linux", async (app) => {
-      await app.waitFor(`return !!window.__chibaTest`);
-      await app.waitFor(`return /v\\d+\\./.test(document.querySelector("footer").textContent)`);
-      assert.equal(await app.exec<boolean>(`${box} === null`), true);
-    });
-    return;
-  }
+  const box = `document.querySelector('[data-testid="setting-auto-update"]')`;
+  const footerVersion = `return /v\\d+\\./.test(document.querySelector("footer").textContent)`;
   await withApp("updates-off", async (app) => {
     await app.waitFor(`return !!window.__chibaTest`);
-    await click(app, '[data-testid="settings-button"]');
-    assert.equal(await app.waitFor<boolean>(`${box}?.checked`), true, "on by default");
-    await click(app, '[data-testid="auto-update"]');
-    await app.waitFor(`${box}.checked === false`);
-    // The version is shown beside it.
-    assert.match(await app.exec<string>(`return document.querySelector("footer").textContent`), /v\d+\.\d+\.\d+/);
+    await app.waitFor(footerVersion);
+    await openSettingsSection(app, "about");
+    await app.waitFor(
+      `return /\\d+\\.\\d+\\.\\d+/.test(document.querySelector('[data-testid="settings-version"]')?.textContent)`,
+    );
+    if (process.platform === "linux") {
+      // Outside an AppImage, Linux copies update through the system: no updater, no toggle (#62).
+      assert.equal(await app.exec<boolean>(`return ${box} === null`), true);
+      return;
+    }
+    await app.waitFor(`return ${box}?.getAttribute("aria-checked") === "true"`);
+    await click(app, '[data-testid="setting-auto-update"]');
+    await app.waitFor(`return ${box}.getAttribute("aria-checked") === "false"`);
   });
+  if (process.platform === "linux") return;
   await withApp("updates-off-relaunch", async (app) => {
     await app.waitFor(`return !!window.__chibaTest`);
-    await click(app, '[data-testid="settings-button"]');
-    await app.waitFor(`return !!document.querySelector('[data-testid="auto-update"]')`);
-    assert.equal(await app.exec<boolean>(`${box}.checked`), false);
-    await click(app, '[data-testid="auto-update"]');
+    await app.waitFor(footerVersion);
+    await openSettingsSection(app, "about");
+    await app.waitFor(`return ${box}?.getAttribute("aria-checked") === "false"`);
+    await click(app, '[data-testid="setting-auto-update"]');
+  });
+});
+
+test("the settings screen applies changes, remembers them and keeps keys from the book (#119)", async () => {
+  const fontSize = `document.querySelector('[data-testid="setting-font-size"]')`;
+  const online = `document.querySelector('[data-testid="setting-online-lookup"]')`;
+  const setSize = (px: number) =>
+    `const r = ${fontSize}; r.value = ${px}; r.dispatchEvent(new Event("input", { bubbles: true }));`;
+  const pressKey = (key: string) =>
+    `document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "${key}", bubbles: true }))`;
+  await withApp("settings", async (app) => {
+    await openBook(app, "basic");
+    await app.waitFor(progress());
+    await openSettingsSection(app, "reading");
+    assert.equal(await app.exec<boolean>(`return document.querySelector("main").inert`), true, "the book is inert");
+
+    // A slider applies straight to the open book.
+    await app.exec(setSize(26));
+    await app.waitFor(`return window.__chibaTest.bookFontSize() === "26px"`);
+
+    // Page-turn keys stay away from the book while settings are open.
+    await new Promise((r) => setTimeout(r, 800));
+    const before = await app.exec<{ f: number }>(progress());
+    await app.exec(pressKey("ArrowRight"));
+    await new Promise((r) => setTimeout(r, 500));
+    assert.deepEqual(await app.exec<{ f: number }>(progress()), before, "the page did not turn");
+
+    // Online lookup can be switched on, and off again.
+    await click(app, '[data-testid="settings-nav-lookup"]');
+    await app.waitFor(`return ${online}?.getAttribute("aria-checked") === "false"`);
+    await click(app, '[data-testid="setting-online-lookup"]');
+    await app.waitFor(`return ${online}.getAttribute("aria-checked") === "true"`);
+
+    // Escape returns to the book.
+    await app.exec(pressKey("Escape"));
+    await app.waitFor(`return document.querySelector('[data-testid="settings-screen"]') === null`);
+    assert.equal(await app.exec<boolean>(`return document.querySelector("main").inert`), false);
+  });
+  await withApp("settings-relaunch", async (app) => {
+    await app.waitFor(`return !!window.__chibaTest`);
+    await openSettingsSection(app, "reading");
+    await app.waitFor(`return ${fontSize}?.value === "26"`);
+    await click(app, '[data-testid="settings-nav-lookup"]');
+    await app.waitFor(`return ${online}?.getAttribute("aria-checked") === "true"`);
+    await click(app, '[data-testid="setting-online-lookup"]');
+    await app.waitFor(`return ${online}.getAttribute("aria-checked") === "false"`);
+    // Leave the next tests on the default size.
+    await click(app, '[data-testid="settings-nav-reading"]');
+    await app.waitFor(`return !!${fontSize}`);
+    await app.exec(setSize(19));
+    await new Promise((r) => setTimeout(r, 300));
   });
 });
 

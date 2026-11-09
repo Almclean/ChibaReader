@@ -92,8 +92,8 @@ The GNOME runtime is supported for about a year. Move `runtime-version` up with 
 ## Auto-update (#61)
 
 Installed copies check `https://github.com/Almclean/ChibaReader/releases/latest/download/latest.json` a few seconds
-after launch, at most once a day. Readers can turn this off with **Check for updates** at the bottom of the start
-screen. When a newer version exists, a small card offers **Restart to update**; nothing installs without that click.
+after launch, at most once a day. Readers can turn this off with **Check for updates** under Settings, in Updates and
+about. When a newer version exists, a small card offers **Restart to update**; nothing installs without that click.
 
 - The updater only installs a package signed by the private key that matches the public key in
   `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
