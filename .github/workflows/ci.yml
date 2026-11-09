@@ -1,16 +1,27 @@
 name: CI
 
-# Docs-only changes skip the build and test jobs; docs.yml checks their formatting instead.
-# A change that touches any other file still runs everything.
+# Windows minutes cost 2x Linux and macOS 10x, so the expensive runners wait until they matter:
+#
+#   Only docs or src-tauri/gen/apple changed   nothing here (docs.yml checks docs; no job builds iOS)
+#   Draft PR                                   lint, type-check, unit tests
+#   Ready PR                                   those, plus the Linux jobs
+#   PR labelled full-ci                        every platform (for a change that could break Windows)
+#   Merge to main                              every platform; macOS only if Rust or Tauri config changed
+#
+# Open a PR as a draft while you are still pushing to it: pushing again cancels the run in progress,
+# and the minutes it used are still billed. Mark it ready when it's finished.
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE", "src-tauri/gen/apple/**"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    paths-ignore: ["**.md", "docs/**", "LICENSE", "src-tauri/gen/apple/**"]
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Adding any other label starts a run that does nothing. It gets a group of its own, or it would
+  # cancel the real run.
+  group: ci-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
@@ -18,8 +29,44 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  scope:
+    name: Choose platforms
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
+    runs-on: ubuntu-latest
+    outputs:
+      desktop: ${{ steps.plan.outputs.desktop }}
+      app: ${{ steps.plan.outputs.app }}
+    steps:
+      - id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          COMPARE: repos/${{ github.repository }}/compare/${{ github.event.before }}...${{ github.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ] && [ "$FULL_CI" != true ]; then
+            if [ "$DRAFT" = true ]; then desktop='[]'; else desktop='["ubuntu-latest"]'; fi
+            app=$desktop
+          else
+            desktop='["windows-latest","ubuntu-latest"]'
+            app='["windows-latest","ubuntu-latest","macos-latest"]'
+            # The macOS job only builds the app and runs the Rust tests, so on main it can wait for a
+            # change that could affect those. If the comparison fails, it runs anyway.
+            if [ "$EVENT" = push ] && files=$(gh api --paginate "$COMPARE" --jq '.files[].filename'); then
+              files=$(grep -v '^src-tauri/gen/apple/' <<<"$files" || true)
+              if ! grep -qE '^(src-tauri/|package(-lock)?\.json$|scripts/build-dictionary\.mjs$|\.github/workflows/ci\.yml$)' <<<"$files"; then
+                app=$desktop
+              fi
+            fi
+          fi
+          echo "desktop=$desktop" >>"$GITHUB_OUTPUT"
+          echo "app=$app" >>"$GITHUB_OUTPUT"
+
   lint:
     name: Lint & type-check
+    needs: scope
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,11 +81,13 @@ jobs:
 
   engines:
     name: Engines (${{ matrix.os }})
+    needs: scope
+    if: needs.scope.outputs.desktop != '[]'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.scope.outputs.desktop) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -71,11 +120,13 @@ jobs:
 
   app:
     name: App build (${{ matrix.os }})
+    needs: scope
+    if: needs.scope.outputs.app != '[]'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.scope.outputs.app) }}
     steps:
       - uses: actions/checkout@v4
       - name: Linux WebKitGTK dependencies
@@ -111,13 +162,15 @@ jobs:
 
   e2e:
     name: E2E real app (${{ matrix.os }})
+    needs: scope
+    if: needs.scope.outputs.desktop != '[]'
     runs-on: ${{ matrix.os }}
     # A cold debug build takes ~14 min, and on Linux each WebDriver session takes ~28 s to start.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: ${{ fromJSON(needs.scope.outputs.desktop) }}
     steps:
       - uses: actions/checkout@v4
       - name: Linux WebKitGTK + WebDriver dependencies
