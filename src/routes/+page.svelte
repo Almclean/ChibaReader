@@ -1675,6 +1675,11 @@
   main[data-touch="on"] > header :global(button) {
     min-height: 44px;
   }
+  /* Touch has room for this label, and Settings refers to the button by name. */
+  main[data-touch="on"] .open {
+    gap: 8px;
+    font-size: 13px;
+  }
   /* While a sheet is open, it and its scrim sit above the floating toolbars. */
   .body.sheet {
     position: relative;
