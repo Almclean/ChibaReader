@@ -252,6 +252,15 @@ test("mixing an interface palette with a page palette applies and persists (#24,
       await app.exec(`return getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()`),
       "#00f0ff",
     );
+    // The save goes out as the page repaints. Closing before it lands loses it on slower machines.
+    const saved = () =>
+      app.execAsync<string | null>(
+        `window.__TAURI_INTERNALS__.invoke("get_pref", { key: "theme" }).then(done, () => done(null))`,
+      );
+    for (let i = 0; i < 50 && !(await saved())?.includes('"sepia"'); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.match((await saved()) ?? "", /"sepia"/, "the sepia page was saved");
   });
   await withApp("theme-2", async (app) => {
     await openBook(app, "basic");
