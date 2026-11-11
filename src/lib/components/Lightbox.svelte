@@ -1,7 +1,8 @@
 <script lang="ts">
   // Image lightbox (#44): pan and zoom a picture from the book with the mouse (wheel zooms
   // around the pointer, drag pans, double-click toggles 2×), touch (drag, pinch) or keyboard
-  // (+ / − zoom, arrows pan, 0 resets, Esc closes).
+  // (+ / − zoom, arrows pan, 0 resets, Esc closes). R / Shift+R turn it a quarter (#133), for
+  // maps and plates printed sideways.
   import type { ImageDetail } from "@chibareader/reader-core";
   import { onDestroy, onMount } from "svelte";
   import Icon from "./Icon.svelte";
@@ -11,6 +12,16 @@
   let scale = $state(1);
   let x = $state(0);
   let y = $state(0);
+  /** Quarter turns clockwise. Not wrapped, so the turn animates the short way round. */
+  let turns = $state(0);
+  /** Only a turn animates; dragging and zooming must follow the pointer at once. */
+  let turning = $state(false);
+  const sideways = $derived(Math.abs(turns) % 2 === 1);
+
+  function turn(by: 1 | -1) {
+    turning = true;
+    turns += by;
+  }
   let stage: HTMLDivElement;
   const MIN = 0.5;
   const MAX = 8;
@@ -45,6 +56,7 @@
   const pointers = new Map<number, { x: number; y: number }>();
   let pinch = 0;
   function down(e: PointerEvent) {
+    turning = false;
     stage.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 2) {
@@ -82,15 +94,18 @@
       "=": () => zoomAt(1.25),
       "-": () => zoomAt(0.8),
       "0": reset,
+      r: () => turn(1),
+      R: () => turn(-1),
       ArrowLeft: () => (x += step),
       ArrowRight: () => (x -= step),
       ArrowUp: () => (y += step),
       ArrowDown: () => (y -= step),
     };
     const a = actions[e.key];
-    if (a) {
+    if (a && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       e.stopPropagation();
+      turning = e.key === "r" || e.key === "R";
       a();
     }
   }
@@ -116,7 +131,7 @@
     bind:this={stage}
     role="img"
     aria-label={image.alt || "Image from the book"}
-    onwheel={onWheel}
+    onwheel={(e) => ((turning = false), onWheel(e))}
     onpointerdown={down}
     onpointermove={move}
     onpointerup={up}
@@ -133,11 +148,20 @@
       src={image.src}
       alt={image.alt}
       draggable="false"
-      style="transform: translate({x}px, {y}px) scale({scale})"
+      class:sideways
+      class:turning
+      style="transform: translate({x}px, {y}px) scale({scale}) rotate({turns * 90}deg)"
+      ontransitionend={() => (turning = false)}
       data-testid="lightbox-image"
     />
   </div>
   <div class="bar">
+    <button aria-label="Rotate left" title="Rotate left (Shift+R)" onclick={() => turn(-1)}
+      ><Icon name="rotateLeft" size={16} /></button
+    >
+    <button aria-label="Rotate right" title="Rotate right (R)" onclick={() => turn(1)}
+      ><Icon name="rotateRight" size={16} /></button
+    >
     <button aria-label="Zoom out" onclick={() => zoomAt(0.8)}>−</button>
     <output data-testid="lightbox-zoom">{Math.round(scale * 100)}%</output>
     <button aria-label="Zoom in" onclick={() => zoomAt(1.25)}>+</button>
@@ -160,6 +184,8 @@
     overflow: hidden;
     display: grid;
     place-items: center;
+    /* Turned sideways, the picture's own box can be taller than the stage: keep it centred. */
+    place-content: center;
     cursor: grab;
     touch-action: none;
   }
@@ -172,6 +198,14 @@
     transform-origin: center;
     user-select: none;
     background: white;
+  }
+  /* A quarter turn swaps the picture's width and height on screen, so fit it the other way. */
+  img.sideways {
+    max-width: calc(100vh - 90px);
+    max-height: 92vw;
+  }
+  :global(html:not([data-motion="off"])) img.turning {
+    transition: transform 0.2s ease;
   }
   .bar {
     display: flex;
