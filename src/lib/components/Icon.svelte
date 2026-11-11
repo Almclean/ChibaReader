@@ -29,6 +29,8 @@
     pause: "M7 5h3v14H7z M14 5h3v14h-3z",
     rewind: "M11 6l-7 6 7 6z M20 6l-7 6 7 6z",
     forward: "M13 6l7 6-7 6z M4 6l7 6-7 6z",
+    rotateRight: "M19 12a7 7 0 1 1-2.05-4.95 M17 3v4h-4",
+    rotateLeft: "M5 12a7 7 0 1 0 2.05-4.95 M7 3v4h4",
   };
 </script>
 
