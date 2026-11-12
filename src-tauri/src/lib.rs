@@ -108,7 +108,7 @@ pub fn run() {
             edits::book_edit,
             edits::book_edit_reset,
             edits::book_set_cover,
-            edits::read_image_file,
+            edits::book_set_cover_file,
             openlibrary::openlibrary_search,
             openlibrary::openlibrary_use_cover,
             search::fulltext_search,

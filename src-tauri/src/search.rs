@@ -4,12 +4,12 @@
 //! itself. Indexing runs in the background after scans, is incremental (each book remembers
 //! the file mtime it was indexed at) and can be paused.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -27,7 +27,13 @@ use crate::store::Store;
 pub const PROGRESS_EVENT: &str = "fulltext-progress";
 /// Books per commit: progress is saved (and searchable) in batches.
 const BATCH: usize = 20;
+/// Threads extracting book text while indexing: enough to keep the writer busy, few enough to
+/// leave the machine responsive while it runs in the background.
+const EXTRACT_WORKERS: usize = 4;
 const MAX_HITS: usize = 40;
+
+/// A book waiting for its text to be indexed: key, path and file mtime.
+pub type Pending = (String, String, i64);
 
 // ---------------------------------------------------------------------------------------------
 // Text extraction
@@ -221,6 +227,32 @@ pub fn fold(text: &str, match_case: bool) -> String {
     }
 }
 
+/// A file's size and modified time, to tell whether a cached copy of its text is current.
+type FileStamp = (u64, Option<std::time::SystemTime>);
+
+/// A book's chapter texts, with the file they came from as it was then.
+type CachedBook = (PathBuf, FileStamp, Arc<Vec<String>>);
+
+/// The chapter texts of the book searched last. In-book search asks again as the reader types,
+/// and each query would otherwise unzip and strip every chapter of the book again.
+static LAST_BOOK: Mutex<Option<CachedBook>> = Mutex::new(None);
+
+/// `section_texts`, served from `LAST_BOOK` while the file is unchanged.
+fn cached_section_texts(path: &Path) -> Option<Arc<Vec<String>>> {
+    let md = std::fs::metadata(path).ok()?;
+    let stamp = (md.len(), md.modified().ok());
+    if let Some((p, s, texts)) = &*LAST_BOOK.lock().unwrap()
+        && p == path
+        && *s == stamp
+    {
+        return Some(texts.clone());
+    }
+    // Extracted without the lock held: another book's search needn't wait for this one.
+    let texts = Arc::new(section_texts(path)?);
+    *LAST_BOOK.lock().unwrap() = Some((path.to_owned(), stamp, texts.clone()));
+    Some(texts)
+}
+
 /// Chapters (section indexes) whose text contains `query`, for narrowing in-book search to
 /// chapters that can match (#41). Whitespace in the query matches any run of whitespace.
 pub fn sections_containing(
@@ -229,10 +261,29 @@ pub fn sections_containing(
     match_case: bool,
     match_diacritics: bool,
 ) -> Option<Vec<usize>> {
+    if query.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    let texts = cached_section_texts(path)?;
+    Some(matching_sections(
+        &texts,
+        query,
+        match_case,
+        match_diacritics,
+    ))
+}
+
+/// Indexes of the chapter texts that contain `query` (see `sections_containing`).
+pub fn matching_sections(
+    texts: &[String],
+    query: &str,
+    match_case: bool,
+    match_diacritics: bool,
+) -> Vec<usize> {
     let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let needle = norm(query);
     if needle.is_empty() {
-        return Some(Vec::new());
+        return Vec::new();
     }
     let prep = |s: &str| match (match_case, match_diacritics) {
         (true, true) => s.to_owned(),
@@ -240,14 +291,12 @@ pub fn sections_containing(
         (case, false) => fold(s, case),
     };
     let needle = prep(&needle);
-    Some(
-        section_texts(path)?
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| !t.is_empty() && prep(t).contains(&needle))
-            .map(|(i, _)| i)
-            .collect(),
-    )
+    texts
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !t.is_empty() && prep(t).contains(&needle))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 #[tauri::command]
@@ -268,7 +317,6 @@ pub async fn book_search_sections(
 /// A short excerpt around the first occurrence of any query word.
 pub fn snippet(text: &str, query: &str) -> String {
     const SIDE: usize = 80;
-    let lower = text.to_lowercase();
     let at = query
         .split_whitespace()
         .map(|w| {
@@ -276,24 +324,42 @@ pub fn snippet(text: &str, query: &str) -> String {
                 .to_lowercase()
         })
         .filter(|w| !w.is_empty())
-        .filter_map(|w| lower.find(&w))
+        .filter_map(|w| find_lowercase(text, &w))
         .min();
     let Some(at) = at else {
         return text.chars().take(SIDE * 2).collect();
     };
-    // Lowercasing can change byte lengths; map back through char positions.
-    let char_at = lower[..at].chars().count();
-    let chars: Vec<char> = text.chars().collect();
-    let start = char_at.saturating_sub(SIDE);
-    let end = (char_at + SIDE).min(chars.len());
-    let mut s: String = chars[start..end].iter().collect();
+    // Only the window around the match is walked, never the whole chapter.
+    let start = text[..at]
+        .char_indices()
+        .rev()
+        .nth(SIDE - 1)
+        .map_or(0, |(i, _)| i);
+    let end = text[at..]
+        .char_indices()
+        .nth(SIDE)
+        .map_or(text.len(), |(i, _)| at + i);
+    let mut s = text[start..end].to_owned();
     if start > 0 {
         s = format!("…{}", s.split_once(' ').map_or(s.as_str(), |(_, r)| r));
     }
-    if end < chars.len() {
+    if end < text.len() {
         s = format!("{}…", s.rsplit_once(' ').map_or(s.as_str(), |(l, _)| l));
     }
     s
+}
+
+/// Byte offset in `text` of the first place that, lowercased, reads `needle` (already
+/// lowercase). Lowercases as it goes rather than copying the whole chapter.
+fn find_lowercase(text: &str, needle: &str) -> Option<usize> {
+    let first = needle.chars().next()?;
+    text.char_indices().find_map(|(i, c)| {
+        if c.to_lowercase().next() != Some(first) {
+            return None;
+        }
+        let mut hay = text[i..].chars().flat_map(char::to_lowercase);
+        needle.chars().all(|n| hay.next() == Some(n)).then_some(i)
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -474,8 +540,9 @@ impl Search {
 // Store
 
 impl Store {
-    /// Books whose text needs (re)indexing: indexed, present, and changed since last time.
-    pub fn fts_todo(&self, limit: usize) -> rusqlite::Result<Vec<(String, String, i64)>> {
+    /// Every book whose text needs (re)indexing (indexed and changed since last time), most
+    /// recently opened first. Files are not checked: some may be missing.
+    pub fn fts_pending(&self) -> rusqlite::Result<Vec<Pending>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT key, path, mtime FROM books
@@ -483,10 +550,17 @@ impl Store {
                AND (fts_mtime IS NULL OR fts_mtime != mtime)
              ORDER BY opened_at DESC, added_at DESC",
         )?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<Result<Vec<(String, String, i64)>, _>>()?;
-        Ok(rows
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect()
+    }
+
+    /// Up to `limit` books whose text needs (re)indexing and whose file is present. (`kick`
+    /// works through `fts_pending` instead, so it doesn't re-read the list every batch.)
+    #[cfg(test)]
+    pub fn fts_todo(&self, limit: usize) -> rusqlite::Result<Vec<Pending>> {
+        // Stats run after the lock is released, and only until `limit` are found.
+        Ok(self
+            .fts_pending()?
             .into_iter()
             .filter(|(_, p, _)| Path::new(p).is_file())
             .take(limit)
@@ -495,13 +569,14 @@ impl Store {
 
     pub fn fts_done(&self, done: &[(String, i64)]) -> rusqlite::Result<()> {
         let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
         for (key, mtime) in done {
-            conn.execute(
+            tx.execute(
                 "UPDATE books SET fts_mtime = ?2 WHERE key = ?1",
                 params![key, mtime],
             )?;
         }
-        Ok(())
+        tx.commit()
     }
 
     /// Forget what has been indexed, so every book is indexed again.
@@ -550,26 +625,70 @@ fn status<R: tauri::Runtime>(app: &AppHandle<R>) -> Status {
     }
 }
 
-/// Index one batch of books. Returns how many were processed.
+/// Index the next batch of books. Returns how many were processed.
+#[cfg(test)]
 pub fn index_batch(search: &Search, store: &Store) -> tantivy::Result<usize> {
     let todo = store.fts_todo(BATCH).unwrap_or_default();
+    index_books(search, store, &todo)
+}
+
+/// Index these books' text, extracting it on a few threads. Stops starting new books once
+/// paused. Returns how many were processed (a prefix of `todo`).
+fn index_books(search: &Search, store: &Store, todo: &[Pending]) -> tantivy::Result<usize> {
     if todo.is_empty() {
         return Ok(0);
     }
+    let workers = std::thread::available_parallelism()
+        .map_or(2, |n| n.get())
+        .clamp(1, EXTRACT_WORKERS)
+        .min(todo.len());
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let (next, stop) = (&next, &stop);
     let mut done = Vec::new();
-    {
-        let mut writer = search.writer.lock().unwrap();
-        for (key, path, mtime) in &todo {
-            if search.paused.load(Ordering::Relaxed) {
-                break;
-            }
-            // Unreadable books are marked done too, so they are not retried on every pass.
-            let texts = section_texts(Path::new(path)).unwrap_or_default();
-            search.add_book(&writer, key, &texts)?;
-            done.push((key.clone(), *mtime));
+    let mut failure = None;
+    std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for _ in 0..workers {
+            let tx = tx.clone();
+            s.spawn(move || {
+                while !stop.load(Ordering::Relaxed) && !search.paused.load(Ordering::Relaxed) {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((_, path, _)) = todo.get(i) else {
+                        break;
+                    };
+                    // Unreadable books are marked done too, so they are not retried every pass.
+                    let texts = section_texts(Path::new(path)).unwrap_or_default();
+                    if tx.send((i, texts)).is_err() {
+                        break;
+                    }
+                }
+            });
         }
-        writer.commit()?;
+        drop(tx);
+        // Each book is added as it arrives, holding the writer only briefly, so at most a few
+        // books' text is in memory and removing a book never waits on extraction.
+        for (i, texts) in rx {
+            if failure.is_some() {
+                continue;
+            }
+            let (key, _, mtime) = &todo[i];
+            match search.add_book(&search.writer.lock().unwrap(), key, &texts) {
+                Ok(()) => done.push((key.clone(), *mtime)),
+                Err(e) => {
+                    stop.store(true, Ordering::Relaxed);
+                    failure = Some(e);
+                }
+            }
+        }
+    });
+    if let Some(e) = failure {
+        return Err(e);
     }
+    if done.is_empty() {
+        return Ok(0);
+    }
+    search.writer.lock().unwrap().commit()?;
     let _ = store.fts_done(&done);
     Ok(done.len())
 }
@@ -587,12 +706,39 @@ pub fn kick<R: tauri::Runtime>(app: &AppHandle<R>) {
     tauri::async_runtime::spawn_blocking(move || {
         let search = app.state::<Search>();
         let store = app.state::<Store>();
-        loop {
-            match index_batch(&search, &store) {
-                Ok(n) if n > 0 && !search.paused.load(Ordering::Relaxed) => {
-                    let _ = app.emit(PROGRESS_EVENT, status(&app));
+        let paused = || search.paused.load(Ordering::Relaxed);
+        // The pending list is read once and worked through in batches, then read again for books
+        // added meanwhile. Books tried this run (missing files included) are not tried again, so
+        // each run ends.
+        let mut tried: HashSet<String> = HashSet::new();
+        'run: loop {
+            let pending: Vec<Pending> = store
+                .fts_pending()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(key, _, _)| !tried.contains(key))
+                .collect();
+            if pending.is_empty() {
+                break;
+            }
+            for batch in pending.chunks(BATCH) {
+                if paused() {
+                    break 'run;
                 }
-                _ => break,
+                tried.extend(batch.iter().map(|(key, _, _)| key.clone()));
+                let present: Vec<Pending> = batch
+                    .iter()
+                    .filter(|(_, path, _)| Path::new(path).is_file())
+                    .cloned()
+                    .collect();
+                match index_books(&search, &store, &present) {
+                    Ok(_) if paused() => break 'run,
+                    Ok(n) if n > 0 => {
+                        let _ = app.emit(PROGRESS_EVENT, status(&app));
+                    }
+                    Ok(_) => {}
+                    Err(_) => break 'run,
+                }
             }
         }
         search.running.store(false, Ordering::Release);
@@ -679,7 +825,8 @@ pub async fn fulltext_search<R: tauri::Runtime>(
     .map_err(err)?
 }
 
-#[tauri::command]
+/// Off the main thread (`async`): it counts rows in the store.
+#[tauri::command(async)]
 pub fn fulltext_status<R: tauri::Runtime>(app: AppHandle<R>) -> Status {
     status(&app)
 }
@@ -737,6 +884,89 @@ mod tests {
         assert!(s.contains("white whale surfaced"), "{s}");
         assert!(s.starts_with('…') && s.ends_with('…'));
         assert_eq!(snippet("short text", "absent").as_str(), "short text");
+        // Case-insensitive beyond ASCII, and the window counts characters, not bytes.
+        let text = format!("{} L'ÉCOLE est fermée {}", "é ".repeat(60), "à ".repeat(60));
+        let s = snippet(&text, "école");
+        assert!(s.contains("ÉCOLE est fermée"), "{s}");
+        assert!(s.starts_with('…') && s.ends_with('…'));
+        assert!(s.chars().count() <= 162, "{s}");
+        assert_eq!(snippet("Whale", "whale"), "Whale");
+    }
+
+    #[test]
+    fn matching_sections_follow_the_match_options() {
+        let texts = vec![
+            "Le Café de Flore".to_owned(),
+            String::new(),
+            "cafe society".to_owned(),
+        ];
+        assert_eq!(matching_sections(&texts, "café", false, true), [0]);
+        assert_eq!(matching_sections(&texts, "CAFE", false, false), [0, 2]);
+        assert_eq!(matching_sections(&texts, "Cafe", true, false), [0]);
+        assert_eq!(
+            matching_sections(&texts, " cafe   society", false, true),
+            [2]
+        );
+        assert!(matching_sections(&texts, "  ", false, false).is_empty());
+    }
+
+    #[test]
+    fn in_book_search_rereads_a_book_only_when_it_changes() {
+        let dir = std::env::temp_dir().join(format!(
+            "chiba-sections-{}-{}",
+            std::process::id(),
+            crate::store::now()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("book.epub");
+        add_chapter(&p, "the albatross circled the ship");
+        assert_eq!(
+            sections_containing(&p, "albatross", false, false),
+            Some(vec![0])
+        );
+        assert_eq!(sections_containing(&p, "ship", false, false), Some(vec![0]));
+        add_chapter(&p, "a quiet archive of maps and more maps");
+        assert_eq!(
+            sections_containing(&p, "albatross", false, false),
+            Some(vec![]),
+            "a changed file is read again"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn indexes_batches_in_parallel_and_skips_missing_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "chiba-fts-batch-{}-{}",
+            std::process::id(),
+            crate::store::now()
+        ));
+        let covers = dir.join("covers");
+        std::fs::create_dir_all(&covers).unwrap();
+        let store = Store::in_memory();
+        let search = Search::open(&dir.join("index")).unwrap();
+        for i in 0..7 {
+            let p = dir.join(format!("b{i}.epub"));
+            write_epub(&p, &format!("b{i}"), None);
+            add_chapter(&p, &format!("chapter word{i} lighthouse"));
+            assert!(index_file(&store, &covers, None, &p));
+        }
+        std::fs::remove_file(dir.join("b3.epub")).unwrap();
+        assert_eq!(store.fts_pending().unwrap().len(), 7);
+        assert_eq!(store.fts_todo(100).unwrap().len(), 6, "missing files wait");
+        assert_eq!(index_batch(&search, &store).unwrap(), 6);
+        assert_eq!(index_batch(&search, &store).unwrap(), 0);
+        assert_eq!(
+            store.fts_pending().unwrap().len(),
+            1,
+            "only the missing book"
+        );
+        assert_eq!(
+            search_library(&search, &store, "lighthouse").unwrap().len(),
+            6
+        );
+        assert_eq!(search_library(&search, &store, "word5").unwrap().len(), 1);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

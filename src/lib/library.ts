@@ -70,38 +70,95 @@ export const matchesFilter = (b: ShelfBook, f: Filter): boolean => {
   }
 };
 
-/** Every word of the query must appear in the title, author, series or tags (accents ignored). */
-export const matchesQuery = (b: ShelfBook, query: string): boolean => {
-  const words = fold(query).split(/\s+/).filter(Boolean);
+// Folding (NFKD + regexes) is the expensive part of searching and sorting, so each book's folded
+// keys are cached. Books are replaced, not edited, when the library reloads; the source fields are
+// still checked so a mutated object can never serve stale keys.
+interface Keys {
+  title: string | null;
+  author: string | null;
+  series: string | null;
+  tags: string | null | undefined;
+  path: string;
+  titleKey?: string;
+  authorKey?: string;
+  seriesKey?: string;
+  hay?: string;
+}
+const keyCache = new WeakMap<ShelfBook, Keys>();
+const keysOf = (b: ShelfBook): Keys => {
+  const k = keyCache.get(b);
+  if (
+    k &&
+    k.title === b.title &&
+    k.author === b.author &&
+    k.series === b.series &&
+    k.tags === b.tags &&
+    k.path === b.path
+  )
+    return k;
+  const fresh: Keys = { title: b.title, author: b.author, series: b.series, tags: b.tags, path: b.path };
+  keyCache.set(b, fresh);
+  return fresh;
+};
+
+// The same query is matched against every book, so its words are folded once, not per book.
+let lastQuery: string | undefined;
+let lastWords: string[] = [];
+const queryWords = (query: string): string[] => {
+  if (query !== lastQuery) {
+    lastQuery = query;
+    lastWords = fold(query).split(/\s+/).filter(Boolean);
+  }
+  return lastWords;
+};
+
+const matchesWords = (b: ShelfBook, words: string[]): boolean => {
   if (!words.length) return true;
-  const hay = fold(`${displayTitle(b)} ${b.author ?? ""} ${b.series ?? ""} ${b.tags ?? ""}`);
+  const k = keysOf(b);
+  const hay = (k.hay ??= fold(`${displayTitle(b)} ${b.author ?? ""} ${b.series ?? ""} ${b.tags ?? ""}`));
   return words.every((w) => hay.includes(w));
 };
 
+/** Every word of the query must appear in the title, author, series or tags (accents ignored). */
+export const matchesQuery = (b: ShelfBook, query: string): boolean => matchesWords(b, queryWords(query));
+
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-const comparators: Record<Sort, (a: ShelfBook, b: ShelfBook) => number> = {
-  recent: (a, b) => b.openedAt - a.openedAt || b.addedAt - a.addedAt || compare(titleKey(a), titleKey(b)),
-  title: (a, b) => compare(titleKey(a), titleKey(b)),
-  author: (a, b) => compare(authorKey(a), authorKey(b)) || compare(titleKey(a), titleKey(b)),
+/** A book with its cache entry, so comparisons don't look the keys up again. */
+interface Entry {
+  b: ShelfBook;
+  k: Keys;
+}
+const tk = (e: Entry) => (e.k.titleKey ??= titleKey(e.b));
+const ak = (e: Entry) => (e.k.authorKey ??= authorKey(e.b));
+const sk = (e: Entry) => (e.k.seriesKey ??= e.b.series ? fold(e.b.series) : "￿");
+
+const comparators: Record<Sort, (a: Entry, b: Entry) => number> = {
+  recent: (a, b) => b.b.openedAt - a.b.openedAt || b.b.addedAt - a.b.addedAt || compare(tk(a), tk(b)),
+  title: (a, b) => compare(tk(a), tk(b)),
+  author: (a, b) => compare(ak(a), ak(b)) || compare(tk(a), tk(b)),
   series: (a, b) =>
-    compare(a.series ? fold(a.series) : "￿", b.series ? fold(b.series) : "￿") ||
-    (a.seriesIndex ?? Infinity) - (b.seriesIndex ?? Infinity) ||
-    compare(titleKey(a), titleKey(b)),
-  progress: (a, b) => b.fraction - a.fraction || b.openedAt - a.openedAt,
-  added: (a, b) => b.addedAt - a.addedAt || compare(titleKey(a), titleKey(b)),
+    compare(sk(a), sk(b)) || (a.b.seriesIndex ?? Infinity) - (b.b.seriesIndex ?? Infinity) || compare(tk(a), tk(b)),
+  progress: (a, b) => b.b.fraction - a.b.fraction || b.b.openedAt - a.b.openedAt,
+  added: (a, b) => b.b.addedAt - a.b.addedAt || compare(tk(a), tk(b)),
 };
 
 /** Filters combine: status filter AND search query, then sort. */
-export const shelve = <T extends ShelfBook>(books: T[], opts: { filter: Filter; query: string; sort: Sort }): T[] =>
-  books.filter((b) => matchesFilter(b, opts.filter) && matchesQuery(b, opts.query)).sort(comparators[opts.sort]);
+export const shelve = <T extends ShelfBook>(books: T[], opts: { filter: Filter; query: string; sort: Sort }): T[] => {
+  const words = queryWords(opts.query);
+  return books
+    .filter((b) => matchesFilter(b, opts.filter) && matchesWords(b, words))
+    .map((b): Entry => ({ b, k: keysOf(b) }))
+    .sort(comparators[opts.sort])
+    .map((e) => e.b as T);
+};
 
 /** Counts per filter, for the chips. */
-export const filterCounts = (books: ShelfBook[]): Record<Filter, number> =>
-  Object.fromEntries(filters.map((f) => [f.id, books.filter((b) => matchesFilter(b, f.id)).length])) as Record<
-    Filter,
-    number
-  >;
+export const filterCounts = (books: ShelfBook[]): Record<Filter, number> => {
+  const counts = Object.fromEntries(filters.map((f) => [f.id, 0])) as Record<Filter, number>;
+  for (const b of books) for (const f of filters) if (matchesFilter(b, f.id)) counts[f.id]++;
+  return counts;
+};
 
 /** The visible window of a virtualised grid: which rows to render for a scroll position. */
 export const visibleRows = (opts: {
@@ -117,6 +174,30 @@ export const visibleRows = (opts: {
   const first = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
   const last = Math.min(rows - 1, Math.ceil((scrollTop + viewport) / rowHeight) + overscan);
   return { rows, first, last: Math.max(first - 1, last), height: rows * rowHeight };
+};
+
+/** Decides when scan progress should reload the library: when a folder has added books since the
+ *  last reload (at most once per `interval` ms), and whenever a scan finishes (it may also have
+ *  pruned or relabelled books). Several folders scan at once, each with its own counters, and a
+ *  rescan restarts them, so what was seen is tracked per folder. */
+export const scanRefresher = (interval = 500) => {
+  const seen = new Map<number, number>();
+  let last = -Infinity;
+  return (p: { folderId: number; added: number; finished: boolean }, now: number): boolean => {
+    if (p.finished) {
+      seen.delete(p.folderId);
+      last = now;
+      return true;
+    }
+    const before = seen.get(p.folderId) ?? 0;
+    // Fewer than before: the folder is being scanned again from the start.
+    const base = p.added < before ? 0 : before;
+    seen.set(p.folderId, base);
+    if (p.added === base || now - last <= interval) return false;
+    seen.set(p.folderId, p.added);
+    last = now;
+    return true;
+  };
 };
 
 // Shelves (#36) --------------------------------------------------------------------------------
@@ -161,10 +242,11 @@ export const onShelf = <T extends ShelfBook>(books: T[], shelf: ShelfDef, now = 
     const keys = new Set(shelf.keys);
     return books.filter((b) => keys.has(b.key));
   }
+  const words = queryWords(rule.query);
   return books.filter(
     (b) =>
       matchesFilter(b, rule.filter) &&
-      matchesQuery(b, rule.query) &&
+      matchesWords(b, words) &&
       (!rule.openedWithinDays || (b.openedAt > 0 && now - b.openedAt <= rule.openedWithinDays * DAY)),
   );
 };

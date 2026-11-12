@@ -73,7 +73,7 @@
   } = $props();
 
   // Full-text search (#38): the same search box also searches inside books, debounced.
-  let textHits = $state<TextHit[]>([]);
+  let textHits = $state.raw<TextHit[]>([]);
   let textQuery = $state("");
   let textTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {

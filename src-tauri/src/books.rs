@@ -37,6 +37,20 @@ pub struct OpenedBook {
     pub saved: Option<SavedBook>,
 }
 
+impl Books {
+    /// The id to serve a file under. A file opened again keeps its id, so a long session of
+    /// switching books doesn't grow the table.
+    fn register(&self, path: PathBuf) -> String {
+        let mut paths = self.paths.lock().unwrap();
+        if let Some((id, _)) = paths.iter().find(|(_, p)| **p == path) {
+            return id.clone();
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed).to_string();
+        paths.insert(id.clone(), path);
+        id
+    }
+}
+
 const ZIP_MAGIC: [u8; 4] = *b"PK\x03\x04";
 
 fn looks_like_zip(path: &PathBuf) -> std::io::Result<bool> {
@@ -74,8 +88,7 @@ pub fn open_book(
     let saved = store
         .saved(&key)
         .map_err(|e| format!("Could not read the library: {e}"))?;
-    let id = books.next_id.fetch_add(1, Ordering::Relaxed).to_string();
-    books.paths.lock().unwrap().insert(id.clone(), path);
+    let id = books.register(path);
     Ok(OpenedBook {
         protocol_path: format!("{id}/{name}"),
         id,
@@ -127,9 +140,15 @@ pub fn save_book_settings(
     store.save_settings(&key, &settings).map_err(db_err)
 }
 
+/// Off the main thread: each book's file is checked, and a drive may be slow or asleep.
 #[tauri::command]
-pub fn recent_books(limit: u32, store: State<'_, Store>) -> Result<Vec<RecentBook>, String> {
-    store.recent(limit).map_err(db_err)
+pub async fn recent_books<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    limit: u32,
+) -> Result<Vec<RecentBook>, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Store>().recent(limit).map_err(db_err))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -241,6 +260,34 @@ fn serve_file(path: &std::path::Path, range: Option<&str>) -> Response<Vec<u8>> 
         .unwrap()
 }
 
+/// Serve a cover thumbnail with an ETag (size and modified time). Scans and Calibre rewrite
+/// thumbnails without the page bumping `?v=`, so covers can't be cached as immutable: the
+/// webview revalidates each time and gets a 304 with no body when nothing changed.
+fn serve_cover(file: &std::path::Path, if_none_match: Option<&str>) -> Response<Vec<u8>> {
+    let Ok(md) = std::fs::metadata(file) else {
+        return not_found();
+    };
+    let modified = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let etag = format!("\"{:x}-{modified:x}\"", md.len());
+    let cached = builder(StatusCode::OK, "image/jpeg")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .header(header::ETAG, &etag);
+    if if_none_match.is_some_and(|v| v.split(',').any(|t| t.trim() == etag)) {
+        return cached
+            .status(StatusCode::NOT_MODIFIED)
+            .body(Vec::new())
+            .unwrap();
+    }
+    match std::fs::read(file) {
+        Ok(bytes) => cached.body(bytes).unwrap(),
+        Err(_) => not_found(),
+    }
+}
+
 fn not_found() -> Response<Vec<u8>> {
     respond(StatusCode::NOT_FOUND, Vec::new(), "text/plain")
 }
@@ -292,6 +339,11 @@ pub fn handle_protocol<R: tauri::Runtime>(
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
+    let if_none_match = request
+        .headers()
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     tauri::async_runtime::spawn_blocking(move || {
         // Library thumbnails (#34): /cover/<key>
         // convertFileSrc encodes the slash, so match on the decoded path.
@@ -299,8 +351,8 @@ pub fn handle_protocol<R: tauri::Runtime>(
             let dir = app.state::<crate::library::CoverDir>().0.clone();
             // "?v=n" busts the webview's image cache after a cover changes (#39).
             let key = key.split('?').next().unwrap_or(key);
-            let response = match crate::library::cover_bytes(&dir, key) {
-                Some(bytes) => respond(StatusCode::OK, bytes, "image/jpeg"),
+            let response = match crate::library::cover_file(&dir, key) {
+                Some(file) => serve_cover(&file, if_none_match.as_deref()),
                 None => not_found(),
             };
             responder.respond(response);
@@ -389,6 +441,32 @@ mod tests {
             "bad range: whole file"
         );
         std::fs::remove_file(p).ok();
+    }
+
+    #[test]
+    fn reopening_a_file_keeps_its_id() {
+        let books = Books::default();
+        let a = books.register(PathBuf::from("/b/a.epub"));
+        let b = books.register(PathBuf::from("/b/b.epub"));
+        assert_ne!(a, b);
+        assert_eq!(books.register(PathBuf::from("/b/a.epub")), a);
+        assert_eq!(books.paths.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn covers_revalidate_by_etag() {
+        let p = std::env::temp_dir().join(format!("chiba-cover-{}.jpg", crate::store::now()));
+        std::fs::write(&p, b"jpg").unwrap();
+        let first = serve_cover(&p, None);
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(first.body(), b"jpg");
+        let etag = first.headers()[header::ETAG].to_str().unwrap().to_owned();
+        let again = serve_cover(&p, Some(&etag));
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+        assert!(again.body().is_empty());
+        assert_eq!(serve_cover(&p, Some("\"other\"")).status(), StatusCode::OK);
+        std::fs::remove_file(&p).ok();
+        assert_eq!(serve_cover(&p, None).status(), StatusCode::NOT_FOUND);
     }
 
     #[test]

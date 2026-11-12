@@ -144,8 +144,38 @@ export const planHyphenation = (lang: string | undefined, force = false): Hyphen
   return { mode: "fallback", key };
 };
 
+// This runs on the UI thread as each section loads, so its results are cached. A worker would
+// need the app's and the harness's Vite configs to emit ES-module workers for the lazy pattern
+// chunks; the caches remove most of the cost without that.
+
+/** Hyphenated words per pattern set. Books repeat their vocabulary, and the patterns are the slow
+ *  part; each word is hyphenated on its own already, so caching it changes nothing. */
+const words = new Map<string, Map<string, string>>();
+/** Enough for any one book's vocabulary; past it the cache starts again rather than grow. */
+const WORD_LIMIT = 100_000;
+
+/** The last few sections hyphenated. Turning back into the previous chapter reloads it, and its
+ *  markup is the same unless it has its own images (their blob URLs are new each load). */
+const sections: { key: string; markup: string; out: string }[] = [];
+const SECTION_LIMIT = 3;
+
 /** Soft-hyphenate section markup for a fallback plan. */
 export const hyphenateSection = async (markup: string, key: string): Promise<string> => {
+  const hit = sections.find((s) => s.key === key && s.markup === markup);
+  if (hit) return hit.out;
   const hyphenate = await hyphenator(key);
-  return hyphenateMarkup(markup, (w) => hyphenate(w, { hyphenChar: SOFT_HYPHEN, minWordLength: 6 }));
+  const cache = words.get(key) ?? new Map<string, string>();
+  words.set(key, cache);
+  const out = hyphenateMarkup(markup, (w) => {
+    let h = cache.get(w);
+    if (h === undefined) {
+      if (cache.size >= WORD_LIMIT) cache.clear();
+      h = hyphenate(w, { hyphenChar: SOFT_HYPHEN, minWordLength: 6 });
+      cache.set(w, h);
+    }
+    return h;
+  });
+  sections.unshift({ key, markup, out });
+  sections.length = Math.min(sections.length, SECTION_LIMIT);
+  return out;
 };

@@ -1,7 +1,13 @@
 // Unit tests for the markup side of the hyphenation fallback (#20): node --test tests/unit/
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hyphenateMarkup, markupLanguage, patternKey } from "../../packages/reader-core/src/hyphenation.ts";
+import {
+  hyphenateMarkup,
+  hyphenateSection,
+  markupLanguage,
+  patternKey,
+  SOFT_HYPHEN,
+} from "../../packages/reader-core/src/hyphenation.ts";
 
 // Marks every word it is given, so tests can see exactly what was treated as text.
 const mark = (w: string) => `[${w}]`;
@@ -69,4 +75,26 @@ test("reads the document language from lang or xml:lang", () => {
   assert.equal(markupLanguage(`<html xmlns="x" xml:lang="fr" lang="fr">`), "fr");
   assert.equal(markupLanguage(`<html xmlns="x" lang='de'>`), "de");
   assert.equal(markupLanguage(`<html xmlns="x">`), undefined);
+});
+
+type PatternModule = { hyphenateSync?: Hyphenate; default: { hyphenateSync: Hyphenate } };
+type Hyphenate = (t: string, o: object) => string;
+const freshly = async (key: "en-us" | "en-gb") => {
+  const m = (await import(`hyphen/${key}/index.js`)) as PatternModule;
+  const sync = m.hyphenateSync ?? m.default.hyphenateSync;
+  return (markup: string) => hyphenateMarkup(markup, (w) => sync(w, { hyphenChar: SOFT_HYPHEN, minWordLength: 6 }));
+};
+
+test("cached section hyphenation matches hyphenating every word afresh", async () => {
+  const [us, gb] = [await freshly("en-us"), await freshly("en-gb")];
+  const chapter = (n: number) =>
+    `<html><body><h1>Chapter ${n}</h1><p>Extraordinary hyphenation, extraordinary again. ` +
+    `<code>untouchable</code> Remarkable &amp; wonderful paragraphs number ${n}.</p></body></html>`;
+  for (const n of [1, 2, 1, 3, 4, 5, 1]) {
+    const out = await hyphenateSection(chapter(n), "en-us");
+    assert.equal(out, us(chapter(n)));
+    assert.ok(out.includes(SOFT_HYPHEN));
+  }
+  // The same markup under another pattern set gets that set's hyphens, not the cached ones.
+  assert.equal(await hyphenateSection(chapter(1), "en-gb"), gb(chapter(1)));
 });

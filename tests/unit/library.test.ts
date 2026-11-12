@@ -7,6 +7,7 @@ import {
   highlight,
   onShelf,
   parseRule,
+  scanRefresher,
   seriesLabel,
   shelve,
   visibleRows,
@@ -131,4 +132,82 @@ test("snippet highlighting marks query words as text, never HTML", () => {
   );
   assert.equal(parts.map((p) => p.text).join(""), "The <b>white</b> Whale & the sea");
   assert.deepEqual(highlight("plain", ""), [{ text: "plain", match: false }]);
+});
+
+// The previous, uncached implementation: the cached one must sort and match identically.
+const naive = (() => {
+  const fold = (s: string) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  const titleKey = (b: ShelfBook) => fold(displayTitle(b)).replace(/^(the|a|an)\s+/, "");
+  const authorKey = (b: ShelfBook) => {
+    const first = (b.author ?? "").split(/,| & | and /)[0].trim();
+    if (!first) return "￿";
+    const parts = first.split(/\s+/);
+    return fold(parts.length > 1 ? `${parts.at(-1)} ${parts.slice(0, -1).join(" ")}` : first);
+  };
+  const matches = (b: ShelfBook, query: string) => {
+    const words = fold(query).split(/\s+/).filter(Boolean);
+    const hay = fold(`${displayTitle(b)} ${b.author ?? ""} ${b.series ?? ""} ${b.tags ?? ""}`);
+    return words.every((w) => hay.includes(w));
+  };
+  const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const sorts: Record<string, (a: ShelfBook, b: ShelfBook) => number> = {
+    recent: (a, b) => b.openedAt - a.openedAt || b.addedAt - a.addedAt || compare(titleKey(a), titleKey(b)),
+    title: (a, b) => compare(titleKey(a), titleKey(b)),
+    author: (a, b) => compare(authorKey(a), authorKey(b)) || compare(titleKey(a), titleKey(b)),
+    series: (a, b) =>
+      compare(a.series ? fold(a.series) : "￿", b.series ? fold(b.series) : "￿") ||
+      (a.seriesIndex ?? Infinity) - (b.seriesIndex ?? Infinity) ||
+      compare(titleKey(a), titleKey(b)),
+    progress: (a, b) => b.fraction - a.fraction || b.openedAt - a.openedAt,
+    added: (a, b) => b.addedAt - a.addedAt || compare(titleKey(a), titleKey(b)),
+  };
+  return { matches, sorts };
+})();
+
+test("cached sort keys and search give the same results as computing them every time", () => {
+  const mixed = [
+    ...books,
+    book({ title: "an Ending", author: "Ōe Kenzaburō", series: "Ōmen", seriesIndex: 3, openedAt: 50, addedAt: 3 }),
+    book({ title: "The Ending", author: "Kenzaburo Oe", series: "omen", seriesIndex: 3, openedAt: 50, addedAt: 3 }),
+    book({ title: "  ", path: "E:/x/Ångel.epub", author: "Single", fraction: 0.4, openedAt: 50 }),
+    book({ title: "Ça", author: "A & B", series: "Earthsea", seriesIndex: null, tags: "Café, Noir" }),
+    book({ title: "Zero to One", author: "Thiel, Peter & Masters, Blake", fraction: 0.98, openedAt: 7 }),
+  ];
+  for (const sort of ["recent", "title", "author", "series", "progress", "added"] as const) {
+    for (const query of ["", "cafe", "ending OE", "earthsea", "zz"]) {
+      const expected = mixed.filter((b) => naive.matches(b, query)).sort(naive.sorts[sort]);
+      // Twice: the second run is served from the cache.
+      for (let i = 0; i < 2; i++) assert.deepEqual(shelve(mixed, { filter: "all", query, sort }), expected);
+    }
+  }
+});
+
+test("an edited book is never matched or sorted with stale cached keys", () => {
+  const b = book({ title: "Old Name", author: "Someone" });
+  const other = book({ title: "Middle" });
+  assert.deepEqual(shelve([b, other], { filter: "all", query: "old", sort: "title" }), [b]);
+  b.title = "Zebra";
+  assert.deepEqual(shelve([b, other], { filter: "all", query: "old", sort: "title" }), []);
+  assert.deepEqual(titles(shelve([b, other], { filter: "all", query: "", sort: "title" })), ["Middle", "Zebra"]);
+});
+
+test("scan progress reloads the library only when books were added, throttled, and when a scan ends", () => {
+  const needs = scanRefresher(500);
+  const p = (folderId: number, added: number, finished = false) => ({ folderId, added, finished });
+  // An unchanged rescan adds nothing: no reloads until it finishes.
+  assert.equal(needs(p(1, 0), 0), false);
+  assert.equal(needs(p(1, 0), 1000), false);
+  assert.equal(needs(p(1, 0, true), 1200), true);
+  // New books: reload, but at most once per interval.
+  assert.equal(needs(p(1, 2), 2000), true);
+  assert.equal(needs(p(1, 3), 2200), false, "throttled");
+  assert.equal(needs(p(1, 3), 2600), true, "growth missed while throttled is caught up");
+  assert.equal(needs(p(1, 3), 3200), false, "nothing new since");
+  // Another folder scanning at the same time has its own counter.
+  assert.equal(needs(p(2, 1), 3800), true);
+  assert.equal(needs(p(1, 3), 4400), false);
+  // A rescan restarts the folder's counters: its first additions still count.
+  assert.equal(needs(p(1, 1), 5000), true);
+  assert.equal(needs(p(1, 1, true), 5100), true);
+  assert.equal(needs(p(1, 1), 6000), true, "after finishing, a new scan starts from zero");
 });

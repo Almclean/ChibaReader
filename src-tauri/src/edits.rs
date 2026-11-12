@@ -119,8 +119,8 @@ pub fn book_edit(key: String, fields: EditFields, store: State<'_, Store>) -> Re
     store.edit(&key, fields).map_err(err)
 }
 
-/// Drop every edit, including a custom cover.
-#[tauri::command]
+/// Drop every edit, including a custom cover. Off the main thread (`async`): it deletes a file.
+#[tauri::command(async)]
 pub fn book_edit_reset<R: tauri::Runtime>(
     app: AppHandle<R>,
     key: String,
@@ -128,35 +128,55 @@ pub fn book_edit_reset<R: tauri::Runtime>(
 ) -> Result<(), String> {
     let dir = app.state::<CoverDir>().0.clone();
     let _ = std::fs::remove_file(custom_cover(&dir, &key));
+    app.state::<crate::tint::TintCache>().forget(&key);
     store
         .set_overrides(&key, &Overrides::default())
         .map_err(err)
 }
 
-/// Set a custom cover from image bytes (a picked file or an Open Library image).
+/// Set a custom cover from image bytes (a picked file or an Open Library image). Decoding runs
+/// on the blocking pool, not the main thread.
 #[tauri::command]
-pub fn book_set_cover<R: tauri::Runtime>(
+pub async fn book_set_cover<R: tauri::Runtime>(
     app: AppHandle<R>,
     key: String,
     bytes: Vec<u8>,
-    store: State<'_, Store>,
 ) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || set_cover(&app, &key, &bytes))
+        .await
+        .map_err(err)?
+}
+
+fn set_cover<R: tauri::Runtime>(app: &AppHandle<R>, key: &str, bytes: &[u8]) -> Result<(), String> {
     if !key.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("bad key".into());
     }
     let dir = app.state::<CoverDir>().0.clone();
-    if !write_thumbnail(&bytes, &custom_cover(&dir, &key)) {
+    if !write_thumbnail(bytes, &custom_cover(&dir, key)) {
         return Err("That image couldn't be read.".into());
     }
-    let mut o = store.overrides(&key).map_err(err)?;
+    app.state::<crate::tint::TintCache>().forget(key);
+    let store = app.state::<Store>();
+    let mut o = store.overrides(key).map_err(err)?;
     o.cover = true;
-    store.set_overrides(&key, &o).map_err(err)
+    store.set_overrides(key, &o).map_err(err)
 }
 
-/// Read an image the user picked, for `book_set_cover`.
+/// Set a custom cover from an image file the user picked. The file is read here, so its bytes
+/// never cross the IPC bridge. Decoding runs on the blocking pool, not the main thread.
 #[tauri::command]
-pub fn read_image_file(path: String) -> Result<Vec<u8>, String> {
-    let p = Path::new(&path);
+pub async fn book_set_cover_file<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    key: String,
+    path: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || set_cover(&app, &key, &read_image_file(&path)?))
+        .await
+        .map_err(err)?
+}
+
+fn read_image_file(path: &str) -> Result<Vec<u8>, String> {
+    let p = Path::new(path);
     let ok = p.extension().is_some_and(|e| {
         ["jpg", "jpeg", "png", "webp", "gif"]
             .iter()
@@ -263,7 +283,7 @@ mod tests {
         std::fs::write(dir.join("ab.custom.jpg"), b"mine").unwrap();
         assert_eq!(cover_path(&dir, "ab"), dir.join("ab.custom.jpg"));
         std::fs::write(dir.join("notes.txt"), b"x").unwrap();
-        assert!(read_image_file(dir.join("notes.txt").to_string_lossy().into_owned()).is_err());
+        assert!(read_image_file(&dir.join("notes.txt").to_string_lossy()).is_err());
         std::fs::remove_dir_all(dir).ok();
     }
 }

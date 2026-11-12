@@ -132,12 +132,14 @@ pub async fn library_remove_book<R: tauri::Runtime>(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+// Store calls run off the main thread (`async`), so a busy store lock can't freeze the window.
+
+#[tauri::command(async)]
 pub fn library_removed_count(store: tauri::State<'_, Store>) -> Result<i64, String> {
     store.removed_count().map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn library_restore_removed(store: tauri::State<'_, Store>) -> Result<usize, String> {
     store.restore_removed().map_err(|e| e.to_string())
 }
