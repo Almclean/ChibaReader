@@ -117,5 +117,8 @@ export function applyTheme(chrome: ChromePalette, page: PagePalette) {
   s.setProperty("--muted-ink", page.mutedInk);
   s.setProperty("--selection", page.selection);
   document.documentElement.style.colorScheme = chrome.light ? "light" : "dark";
+  // For CSS: the build rewrites light-dark() into a form that only follows color-scheme set in a
+  // stylesheet, not this inline style, so components choose by this attribute instead.
+  document.documentElement.dataset.scheme = chrome.light ? "light" : "dark";
   document.documentElement.dataset.theme = `${chrome.id}/${page.id}`;
 }

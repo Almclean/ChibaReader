@@ -479,7 +479,8 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT key, path, mtime FROM books
-             WHERE mtime IS NOT NULL AND (fts_mtime IS NULL OR fts_mtime != mtime)
+             WHERE mtime IS NOT NULL AND removed_at IS NULL
+               AND (fts_mtime IS NULL OR fts_mtime != mtime)
              ORDER BY opened_at DESC, added_at DESC",
         )?;
         let rows = stmt
@@ -513,7 +514,7 @@ impl Store {
     pub fn fts_counts(&self) -> rusqlite::Result<(i64, i64)> {
         self.conn().query_row(
             "SELECT COUNT(*) FILTER (WHERE fts_mtime IS NOT NULL AND fts_mtime = mtime),
-                    COUNT(*) FILTER (WHERE mtime IS NOT NULL) FROM books",
+                    COUNT(*) FILTER (WHERE mtime IS NOT NULL) FROM books WHERE removed_at IS NULL",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

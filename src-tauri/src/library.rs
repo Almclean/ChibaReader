@@ -521,12 +521,13 @@ impl Store {
         Ok(removed)
     }
 
-    /// Every book the library knows: indexed from folders or opened from anywhere.
+    /// Every book the library knows: indexed from folders or opened from anywhere, unless the
+    /// reader removed it (#136).
     pub fn library(&self) -> rusqlite::Result<Vec<LibraryBook>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT key, path, title, author, series, series_index, language, has_cover, fraction,
-                opened_at, added_at, size, tags, overrides FROM books",
+                opened_at, added_at, size, tags, overrides FROM books WHERE removed_at IS NULL",
         )?;
         stmt.query_map([], |r| {
             let path: String = r.get(1)?;

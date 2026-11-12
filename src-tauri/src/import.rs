@@ -100,8 +100,13 @@ fn is_book_key(key: &str) -> bool {
 
 /// Remove the app's own copy of a book and its covers. Files that are already gone are fine.
 fn remove_book_files(import_dir: &Path, covers: &Path, key: &str) {
+    let _ = std::fs::remove_file(import_dir.join(format!("{key}.epub")));
+    remove_covers(covers, key);
+}
+
+/// Remove a book's generated and custom covers.
+pub(crate) fn remove_covers(covers: &Path, key: &str) {
     for file in [
-        import_dir.join(format!("{key}.epub")),
         covers.join(format!("{key}.jpg")),
         crate::edits::custom_cover(covers, key),
     ] {
