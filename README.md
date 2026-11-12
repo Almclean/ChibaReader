@@ -11,19 +11,59 @@ layout change is tested in both engines those WebViews use: **Chromium** and **W
 - Product requirements: [docs/PRD.md](docs/PRD.md) · design notes: [docs/design/inspiration.md](docs/design/inspiration.md)
 - Roadmap: GitHub milestones and issues
 
-> Status: **v0.1.0 preview (MVP).** Open DRM-free EPUBs, resume where you left off, tune the typography, and pick from
-> four themes (Archivist, Neon Noir, Vellum, Paper). Downloads are on the Releases page. The library ("The Stacks"),
-> annotations, read-aloud and sync come in later milestones.
+> Status: **in development.** The only tagged release is the **v0.1.0 preview** on the Releases page, which is the
+> bare reader: open a book, resume, typography and four themes. Everything else below is on `main` and not yet in a
+> release. iPad and iPhone builds are in TestFlight testing. Sync is not built.
 
-## Features (v0.1.0)
+## Features
+
+Everything is for DRM-free EPUBs. Items marked _(main)_ are newer than the v0.1.0 preview.
+
+### Reading
 
 - Open with a dialog (Ctrl+O), drag and drop, or a `.epub` file association
-- Paginated reading with an optional two-page spread; keyboard, mouse wheel, touchpad and on-screen page turns
-- Reading position saved and restored, even when a file is moved or renamed; recent books on the start screen
+- Paginated reading with an optional two-page spread, or continuous scroll _(main)_; keyboard, mouse wheel, touchpad
+  and on-screen page turns
+- Reading position saved and restored, even when a file is moved or renamed
 - Typography panel: bundled Literata, Source Serif 4 and Atkinson Hyperlegible; size, line height, line length in
   characters, justification, hyphenation, publisher styles; remembered per book
 - Contents drawer and a progress rail with chapter ticks
+- Footnote popovers, search inside the book, and an image lightbox with rotation _(main)_
+- Focus aids: zero-chrome mode, focus dimming, a reading ruler, break reminders and a session timer _(main)_
+- Read aloud with the system voices and sentence highlighting _(main)_
 - Book scripts are always blocked by the content security policy
+
+### Library ("The Stacks") _(main)_
+
+- Add folders; books are indexed with their covers and shown as a grid or a list, and folders are watched for changes
+- Shelves: your own collections, smart shelves and series labels
+- Full-text search across every book in the library
+- Edit a book's details, set a custom cover, or look one up on Open Library (opt-in)
+- Remove a book from the library, optionally moving its file to the bin
+- [Calibre libraries](#calibre-libraries) are recognised and their metadata used
+
+### Notes and lookup _(main)_
+
+- Highlights, notes and bookmarks, with export and shareable quote cards ([docs/annotations.md](docs/annotations.md))
+- Offline English dictionary (WordNet); opt-in online word and Wikipedia lookup
+
+### Themes
+
+- Interface and page palettes that mix freely, custom page palettes, and a comfort check on contrast
+  ([docs/themes.md](docs/themes.md)); a warmth filter and time-of-day themes _(main)_
+- A cover-derived ambient tint, and the Mica backdrop on Windows _(main)_
+
+### App _(main)_
+
+- Auto-update from signed GitHub releases, with an opt-out (Windows, macOS, Linux AppImage)
+- A full-window Settings screen
+
+## Calibre libraries
+
+Add a Calibre library folder (one with Calibre's `metadata.db` at its root) to the library and ChibaReader uses
+Calibre's title, authors, series, tags and cover for each EPUB, in place of what the file says about itself. Calibre's
+database is opened read-only and never changed, and it is read again on every scan, so edits made in Calibre carry
+over. Formats other than EPUB are ignored.
 
 ## Screenshots
 
@@ -38,14 +78,14 @@ the IDPF EPUB 3 samples. Regenerate with `npm run screenshots`.
 
 ## Platforms
 
-| Platform | WebView (engine)    | Engine layout tests    | Real-app E2E                                    | App build |
-| -------- | ------------------- | ---------------------- | ----------------------------------------------- | --------- |
-| Windows  | WebView2 (Chromium) | ✓ Chromium + WebKit    | ✓ tauri-driver + Edge WebDriver (local; CI #73) | ✓         |
-| Linux    | WebKitGTK (WebKit)  | ✓ Chromium + WebKit    | ✓ tauri-driver + WebKitWebDriver                | ✓         |
-| macOS    | WKWebView (WebKit)  | covered by WebKit runs | not yet: no WebDriver for WKWebView apps (#12)  | ✓         |
+| Platform | WebView (engine)    | Engine layout tests    | Real-app E2E                                   | App build |
+| -------- | ------------------- | ---------------------- | ---------------------------------------------- | --------- |
+| Windows  | WebView2 (Chromium) | ✓ Chromium + WebKit    | ✓ tauri-driver + Edge WebDriver                | ✓         |
+| Linux    | WebKitGTK (WebKit)  | ✓ Chromium + WebKit    | ✓ tauri-driver + WebKitWebDriver               | ✓         |
+| macOS    | WKWebView (WebKit)  | covered by WebKit runs | not yet: no WebDriver for WKWebView apps (#12) | ✓         |
 
-All of this runs in CI on every pull request. Windows real-app E2E passes locally but can't yet attach to WebView2
-on GitHub's runners, so that CI step reports without blocking until #73 is fixed.
+All of this runs in CI on every pull request. iPad and iPhone builds (WKWebView) come from the same code and are in
+TestFlight testing; see [docs/mobile-spike.md](docs/mobile-spike.md).
 
 ## Testing
 
@@ -65,7 +105,7 @@ Three layers, all engine-aware:
 | Path                            | What                                                                  |
 | ------------------------------- | --------------------------------------------------------------------- |
 | `src/`                          | SvelteKit (SPA) app UI                                                |
-| `src-tauri/`                    | Rust backend / Tauri shell (book registry, `book://` protocol)        |
+| `src-tauri/`                    | Rust backend / Tauri shell (library, search, `book://` protocol)      |
 | `packages/reader-core/`         | Engine-agnostic reader (wraps vendored foliate-js). No Tauri imports. |
 | `packages/reader-core/harness/` | Plain-browser page Playwright drives in Chromium and WebKit           |
 | `tests/engines/`                | Cross-engine Playwright tests                                         |
