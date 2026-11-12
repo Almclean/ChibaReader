@@ -118,6 +118,11 @@ export const importDropped = async (file: File) =>
   invoke<ImportResult>("library_import_data", await file.arrayBuffer());
 /** iPad: delete an imported book and everything kept for it. */
 export const deleteBook = (key: string) => invoke("library_delete_book", { key });
+/** Desktop (#136): take a book off the shelves, keeping its file, or move the file to the system bin. */
+export const removeBook = (key: string, deleteFile: boolean) => invoke("library_remove_book", { key, deleteFile });
+export const removedCount = () => invoke<number>("library_removed_count").catch(() => 0);
+/** Put every removed book back on the shelves. */
+export const restoreRemoved = () => invoke<number>("library_restore_removed");
 
 /** Cached cover thumbnail, served by the `book://` protocol. */
 /** `version` changes when a cover is edited, so the webview does not show a cached image. */

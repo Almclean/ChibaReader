@@ -21,6 +21,9 @@
     importBooks,
     importDropped,
     deleteBook,
+    removeBook as removeFromLibrary,
+    removedCount,
+    restoreRemoved,
     usesImport,
     addLibraryFolder,
     libraryBooks,
@@ -188,6 +191,7 @@
   function openSettings() {
     panel = "none";
     settingsOpen = true;
+    if (!importMode) removedCount().then((n) => (removed = n));
   }
 
   async function closeSettings() {
@@ -629,12 +633,25 @@
     }
   }
 
-  async function removeBook(key: string) {
+  /** iPad deletes its own copy; desktop removes from the library, or moves the file to the bin (#136). */
+  async function removeBook(key: string, deleteFile: boolean) {
     try {
-      await deleteBook(key);
+      await (importMode ? deleteBook(key) : removeFromLibrary(key, deleteFile));
     } catch (e) {
       error = friendly(e);
     }
+    await refreshRecent();
+  }
+
+  /** Books removed from the library but not from disk, offered back in Settings. */
+  let removed = $state(0);
+  async function restoreRemovedBooks() {
+    try {
+      await restoreRemoved();
+    } catch (e) {
+      error = friendly(e);
+    }
+    removed = await removedCount();
     await refreshRecent();
   }
 
@@ -1481,6 +1498,8 @@
     onaddfolder={addFolder}
     onremovefolder={removeFolder}
     onrescan={() => rescanLibrary()}
+    {removed}
+    onrestoreremoved={restoreRemovedBooks}
     autoUpdate={updatePrefs?.auto ?? null}
     onautoupdate={setAutoUpdate}
     {importMode}

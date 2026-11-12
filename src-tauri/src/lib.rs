@@ -9,6 +9,7 @@ mod lookup;
 #[cfg(target_os = "macos")]
 mod menu;
 mod openlibrary;
+mod remove;
 mod search;
 mod shelves;
 mod speech;
@@ -101,6 +102,9 @@ pub fn run() {
             import::library_import,
             import::library_delete_book,
             import::library_import_data,
+            remove::library_remove_book,
+            remove::library_removed_count,
+            remove::library_restore_removed,
             edits::book_edit,
             edits::book_edit_reset,
             edits::book_set_cover,

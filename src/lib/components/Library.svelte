@@ -61,7 +61,8 @@
     importMode?: boolean;
     onimport?: () => void;
     onremovefolder: (id: number) => void;
-    ondeletebook?: (key: string) => void;
+    /** `deleteFile`: desktop only, also move the file to the system bin (#136). */
+    ondeletebook?: (key: string, deleteFile: boolean) => void;
     onrescan: () => void;
     onshelfcreate?: (name: string, rule: string | null) => void;
     onshelfrename?: (id: number, name: string) => void;
@@ -154,13 +155,14 @@
 
   // Context menu: put a book on collections.
   let menu = $state<{ x: number; y: number; book: LibraryBook } | null>(null);
-  /** The menu is asking whether to delete its book. */
+  /** The menu is asking whether to delete (iPad) or remove (desktop) its book. */
   let deleting = $state(false);
+  const binName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
   function placeMenu(x: number, y: number, book: LibraryBook) {
     deleting = false;
     menu = {
       x: Math.min(x, innerWidth - 240),
-      y: Math.max(12, Math.min(y, innerHeight - (importMode ? 340 : 220))),
+      y: Math.max(12, Math.min(y, innerHeight - (importMode ? 340 : 260))),
       book,
     };
   }
@@ -627,17 +629,45 @@
       onkeydown={(e) => e.key === "Escape" && (menu = null)}
     >
       <p class="mtitle">{displayTitle(book)}</p>
-      {#if deleting}
+      {#if deleting && importMode}
         <p class="mconfirm">Delete this book and its highlights and notes from this iPad?</p>
         <button
           role="menuitem"
           class="danger"
           data-testid="menu-delete-confirm"
           onclick={() => {
-            ondeletebook(book.key);
+            ondeletebook(book.key, true);
             menu = null;
           }}><span class="check"></span>Delete</button
         >
+        <button role="menuitem" onclick={() => (deleting = false)}><span class="check"></span>Cancel</button>
+      {:else if deleting}
+        <p class="mconfirm">
+          {#if book.exists}
+            Removing from the library keeps the file. Moving it to the {binName} also deletes its highlights and notes.
+          {:else}
+            Its file is missing. Remove it from the library?
+          {/if}
+        </p>
+        <button
+          role="menuitem"
+          data-testid="menu-remove-library"
+          onclick={() => {
+            ondeletebook(book.key, false);
+            menu = null;
+          }}><span class="check"></span>Remove from library</button
+        >
+        {#if book.exists}
+          <button
+            role="menuitem"
+            class="danger"
+            data-testid="menu-remove-file"
+            onclick={() => {
+              ondeletebook(book.key, true);
+              menu = null;
+            }}><span class="check"></span>Move file to {binName}</button
+          >
+        {/if}
         <button role="menuitem" onclick={() => (deleting = false)}><span class="check"></span>Cancel</button>
       {:else}
         <button role="menuitem" onclick={() => (onopen(book.path), (menu = null))}
@@ -669,6 +699,10 @@
         {#if importMode}
           <button role="menuitem" class="danger" data-testid="menu-delete" onclick={() => (deleting = true)}
             ><span class="check"></span>Delete Book…</button
+          >
+        {:else}
+          <button role="menuitem" class="danger" data-testid="menu-remove" onclick={() => (deleting = true)}
+            ><span class="check"></span>Remove…</button
           >
         {/if}
       {/if}
@@ -1109,7 +1143,10 @@
     background: var(--surface);
   }
   .menu .danger {
-    color: light-dark(#b3203f, #ff8fa3);
+    color: #ff8fa3;
+  }
+  :global(html[data-scheme="light"]) .menu .danger {
+    color: #b3203f;
   }
   .mconfirm {
     margin: 0 8px 8px;
