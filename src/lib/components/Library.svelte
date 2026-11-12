@@ -174,6 +174,12 @@
     placeMenu(e.clientX || r.left + r.width / 2, e.clientY || r.top + 24, book);
   }
 
+  /** The ⋯ button on a card (#136): the menu opens below it, right-aligned. */
+  function openMenuFrom(button: HTMLElement, book: LibraryBook) {
+    const r = button.getBoundingClientRect();
+    placeMenu(Math.max(12, r.right - 230), r.bottom + 4, book);
+  }
+
   // iPad has no right click: touching and holding a card opens the same menu.
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let held = false;
@@ -462,7 +468,13 @@
           <h2 class="kicker small">CONTINUE READING</h2>
           <div class="strip">
             {#each continueReading as b (b.key)}
-              <button class="mini glow-hover" onclick={() => onopen(b.path)} title={displayTitle(b)}>
+              <button
+                class="mini glow-hover"
+                onclick={() => onopen(b.path)}
+                oncontextmenu={(e) => openMenu(e, b)}
+                aria-haspopup="menu"
+                title={displayTitle(b)}
+              >
                 <span class="mcover holo">
                   {#if b.hasCover}<img
                       src={coverUrl(b.key, coverVersions[b.key] ?? 0)}
@@ -606,6 +618,19 @@
                   </span>
                   {#if view === "list"}<span class="lpct">{b.fraction > 0 ? `${pct(b.fraction)}%` : ""}</span>{/if}
                 </button>
+                {#if !importMode}
+                  <!-- Right-click finds the same menu, but nothing on screen says so; a missing
+                       book's card is disabled and gets no right-click at all. -->
+                  <button
+                    class="more"
+                    tabindex="-1"
+                    data-testid="book-more"
+                    aria-label="More options for {displayTitle(b)}"
+                    aria-haspopup="menu"
+                    aria-expanded={menu?.book.key === b.key}
+                    onclick={(e) => openMenuFrom(e.currentTarget, b)}><Icon name="more" size={16} /></button
+                  >
+                {/if}
               </div>
             {/each}
             {#if view === "grid"}<span class="shelf" aria-hidden="true"></span>{/if}
@@ -1404,6 +1429,42 @@
   }
   .cell {
     flex: none;
+    position: relative;
+  }
+  .more {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 1;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--raised) 88%, transparent);
+    color: var(--ui);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+  .cell:hover .more,
+  .cell:focus-within .more,
+  .more[aria-expanded="true"],
+  .card:disabled + .more {
+    opacity: 1;
+  }
+  .more:hover {
+    background: var(--surface);
+  }
+  .more:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .rows.list .more {
+    top: 50%;
+    transform: translateY(-50%);
   }
   .card {
     display: flex;
