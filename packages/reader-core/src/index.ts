@@ -118,6 +118,9 @@ export type ReaderEvents = {
   readaloud: CustomEvent<{ state: ReadAloudState }>;
 };
 
+/** The typography that can change a book's computed colours, which {@link adaptBookColours} judges. */
+const COLOUR_FIELDS = ["ink", "page", "link", "overridePublisher"] as const satisfies readonly (keyof Typography)[];
+
 const toToc = (items: FoliateTocItem[] | null | undefined): TocItem[] =>
   (items ?? []).map((i) => ({ label: i.label?.trim() ?? "", href: i.href, children: toToc(i.subitems) }));
 
@@ -729,10 +732,14 @@ export class Reader extends EventTarget {
   }
 
   setTypography(typography: Partial<Typography>): void {
-    this.#typography = { ...this.#typography, ...typography };
+    const before = this.#typography;
+    this.#typography = { ...before, ...typography };
     // Line length depends on font size and measure, so the column width may change too.
     this.#applyLayout();
-    this.#applyTypography();
+    // Re-judging the book's colours walks every element, so only when the colours could differ:
+    // ink and page, the link colour, and publisher overrides (which make that colour !important).
+    const recolour = COLOUR_FIELDS.some((k) => before[k] !== this.#typography[k]);
+    this.#applyTypography(recolour);
   }
 
   /** Top-level contents entries with their position in the book (0..1), for progress ticks. */
@@ -813,9 +820,10 @@ export class Reader extends EventTarget {
     r.toggleAttribute("animated", l.animated);
   }
 
-  #applyTypography(): void {
+  #applyTypography(recolour = true): void {
     if (this.view.isFixedLayout) return;
     this.view.renderer?.setStyles(this.#extraCss + buildBookCss(this.#typography) + focusCss);
+    if (!recolour) return;
     const { ink, page } = this.#typography;
     for (const { doc } of this.view.renderer?.getContents() ?? []) adaptBookColours(doc, ink, page);
   }

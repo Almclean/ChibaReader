@@ -49,6 +49,7 @@
     bookOpened,
     saveProgress,
   } from "$lib/books";
+  import { scanRefresher } from "$lib/library";
   import { fontById, fontFaceCss } from "$lib/fonts";
   import {
     applyTheme,
@@ -158,8 +159,8 @@
   let error = $state<string | null>(null);
   let loading = $state(false);
   let dragging = $state(false);
-  let library = $state<LibraryBook[]>([]);
-  let folders = $state<LibraryFolder[]>([]);
+  let library = $state.raw<LibraryBook[]>([]);
+  let folders = $state.raw<LibraryFolder[]>([]);
   /** iPad: books are imported instead of read from folders. */
   let importMode = $state(false);
   /** Mobile builds are touch-first. Desktop never turns this on, even on a touchscreen. */
@@ -175,7 +176,7 @@
   const modifier = isMac ? "⌘" : "Ctrl+";
   const comma = isMac ? "," : "comma";
   let scan = $state<ScanProgress | null>(null);
-  let shelves = $state<ShelfDef[]>([]);
+  let shelves = $state.raw<ShelfDef[]>([]);
   let textIndex = $state<TextIndexStatus | null>(null);
 
   /** Open a book at a full-text match (#38): the chapter, then the first match in it. */
@@ -205,7 +206,7 @@
   let image = $state<ImageDetail | null>(null);
 
   // Annotations (#42, #46, #47) ----------------------------------------------------------------
-  let annotations = $state<Annotation[]>([]);
+  let annotations = $state.raw<Annotation[]>([]);
   /** Selected text, or a clicked highlight (then `annotation` is set). */
   let selection = $state<(Selection & { annotation?: Annotation }) | null>(null);
   let notesOpen = $state(false);
@@ -656,13 +657,11 @@
   }
 
   // Scan progress: refresh the shelves as books arrive (at most twice a second) and at the end.
-  let lastLibraryRefresh = 0;
+  // An unchanged rescan (every startup) adds nothing, so it only reloads once, when it finishes.
+  const scanNeedsRefresh = scanRefresher(500);
   function onScan(p: ScanProgress) {
     scan = p;
-    if (p.finished || performance.now() - lastLibraryRefresh > 500) {
-      lastLibraryRefresh = performance.now();
-      refreshRecent();
-    }
+    if (scanNeedsRefresh(p, performance.now())) refreshRecent();
   }
 
   async function backToLibrary() {

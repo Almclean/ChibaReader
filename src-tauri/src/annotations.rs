@@ -106,7 +106,8 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
-#[tauri::command]
+/// Off the main thread (`async`), so a busy store lock can't freeze the window.
+#[tauri::command(async)]
 pub fn annotations_list(
     key: Option<String>,
     store: State<'_, Store>,
@@ -129,10 +130,27 @@ pub fn annotation_delete(id: String, store: State<'_, Store>) -> Result<(), Stri
 }
 
 /// Write an export or a quote card to a path the user chose in a save dialog. Only the file
-/// types ChibaReader exports are allowed.
+/// types ChibaReader exports are allowed. The contents arrive as the raw request body (a PNG as
+/// JSON would be an array of numbers) and the path, percent-encoded, in the `path` header.
 #[tauri::command]
-pub fn write_export(path: String, contents: Vec<u8>) -> Result<(), String> {
-    let p = std::path::Path::new(&path);
+pub async fn write_export(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(contents) = request.body() else {
+        return Err("The export could not be read.".into());
+    };
+    let path = request
+        .headers()
+        .get("path")
+        .and_then(|v| v.to_str().ok())
+        .map(crate::books::percent_decode)
+        .ok_or("The export has nowhere to go.")?;
+    let contents = contents.clone();
+    tauri::async_runtime::spawn_blocking(move || export_to(&path, &contents))
+        .await
+        .map_err(err)?
+}
+
+fn export_to(path: &str, contents: &[u8]) -> Result<(), String> {
+    let p = std::path::Path::new(path);
     let ok = p.extension().is_some_and(|e| {
         ["md", "csv", "png", "txt"]
             .iter()
@@ -206,6 +224,6 @@ mod tests {
         let mut b = ann("x", "k", "scribble", 0.0);
         b.cfi = "epubcfi(/6/2!/4)".into();
         assert!(valid(&b).is_err());
-        assert!(write_export("C:/x/evil.exe".into(), vec![]).is_err());
+        assert!(export_to("C:/x/evil.exe", &[]).is_err());
     }
 }

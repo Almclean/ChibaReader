@@ -2,8 +2,7 @@
 //! (resources/dictionary-en.tsv.gz, built by scripts/build-dictionary.mjs). Nothing leaves the
 //! machine, so unlike the online lookup it needs no permission. Loaded on first use.
 
-use std::collections::HashMap;
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -11,31 +10,86 @@ use tauri::Manager;
 
 use crate::lookup::Sense;
 
-/// The words, each with its (part of speech, definitions) entries.
-pub struct Dict(HashMap<String, Vec<Sense>>);
+/// One `word\tpos\tdef1\x1fdef2…` line of the dictionary, found by its lowercased word.
+struct Entry {
+    /// The lowercased word, as a range of `Dict::keys`.
+    key_start: u32,
+    key_len: u32,
+    /// Where the line starts in `Dict::text`.
+    line: u32,
+}
+
+/// The dictionary kept as its own text plus a sorted index of line offsets. Parsing every
+/// line into strings made ~155k maps and over a million small allocations held all session;
+/// this keeps the text in one buffer and builds `Sense`s only for the word looked up.
+pub struct Dict {
+    text: String,
+    /// Every lowercased word, back to back.
+    keys: String,
+    /// Sorted by key; lines of one word stay in file order.
+    entries: Vec<Entry>,
+}
 
 impl Dict {
+    #[cfg(test)]
     pub fn parse(text: &str) -> Self {
-        let mut map: HashMap<String, Vec<Sense>> = HashMap::new();
-        for line in text.lines() {
+        Self::from_text(text.to_owned())
+    }
+
+    fn from_text(text: String) -> Self {
+        let mut keys = String::new();
+        let mut entries = Vec::new();
+        let mut start = 0;
+        for line in text.split_inclusive('\n') {
             let mut parts = line.splitn(3, '\t');
-            let (Some(word), Some(pos), Some(defs)) = (parts.next(), parts.next(), parts.next())
-            else {
-                continue;
-            };
-            map.entry(word.to_lowercase()).or_default().push(Sense {
-                part_of_speech: pos.to_string(),
-                definitions: defs.split('\x1f').map(str::to_string).collect(),
-            });
+            if let (Some(word), Some(_), Some(_)) = (parts.next(), parts.next(), parts.next()) {
+                let key_start = keys.len() as u32;
+                keys.extend(word.chars().flat_map(char::to_lowercase));
+                entries.push(Entry {
+                    key_start,
+                    key_len: keys.len() as u32 - key_start,
+                    line: start as u32,
+                });
+            }
+            start += line.len();
         }
-        Self(map)
+        // A stable sort, so a word's senses keep their order.
+        entries.sort_by(|a, b| key(&keys, a).cmp(key(&keys, b)));
+        entries.shrink_to_fit();
+        keys.shrink_to_fit();
+        Self {
+            text,
+            keys,
+            entries,
+        }
     }
 
     pub fn load(path: &Path) -> std::io::Result<Self> {
-        let bytes = std::fs::read(path)?;
+        // Decompressed straight from the file: the compressed bytes are never held in memory.
+        let file = BufReader::new(std::fs::File::open(path)?);
         let mut text = String::new();
-        flate2::read::GzDecoder::new(&bytes[..]).read_to_string(&mut text)?;
-        Ok(Self::parse(&text))
+        flate2::read::GzDecoder::new(file).read_to_string(&mut text)?;
+        text.shrink_to_fit();
+        Ok(Self::from_text(text))
+    }
+
+    /// The senses listed for an exact (lowercased) word, in file order.
+    fn senses<'a>(&'a self, word: &'a str) -> impl Iterator<Item = Sense> + 'a {
+        let first = self.entries.partition_point(|e| key(&self.keys, e) < word);
+        self.entries[first..]
+            .iter()
+            .take_while(move |e| key(&self.keys, e) == word)
+            .filter_map(|e| {
+                let line = &self.text[e.line as usize..];
+                let line = line.split('\n').next().unwrap_or(line);
+                let line = line.strip_suffix('\r').unwrap_or(line);
+                let mut parts = line.splitn(3, '\t').skip(1);
+                let (pos, defs) = (parts.next()?, parts.next()?);
+                Some(Sense {
+                    part_of_speech: pos.to_string(),
+                    definitions: defs.split('\x1f').map(str::to_string).collect(),
+                })
+            })
     }
 
     /// Definitions for a word as it appears in the text: the word itself, else its base form.
@@ -45,19 +99,30 @@ impl Dict {
             return vec![];
         }
         for (candidate, pos) in candidates(&word) {
-            if let Some(senses) = self.0.get(&candidate) {
-                let found: Vec<Sense> = senses
-                    .iter()
-                    .filter(|s| pos.is_none_or(|p| p == s.part_of_speech))
-                    .cloned()
-                    .collect();
-                if !found.is_empty() {
-                    return found;
-                }
+            let found: Vec<Sense> = self
+                .senses(&candidate)
+                .filter(|s| pos.is_none_or(|p| p == s.part_of_speech))
+                .collect();
+            if !found.is_empty() {
+                return found;
             }
         }
         vec![]
     }
+
+    /// How many different words there are.
+    #[cfg(test)]
+    fn words(&self) -> usize {
+        self.entries
+            .windows(2)
+            .filter(|w| key(&self.keys, &w[0]) != key(&self.keys, &w[1]))
+            .count()
+            + usize::from(!self.entries.is_empty())
+    }
+}
+
+fn key<'a>(keys: &'a str, e: &Entry) -> &'a str {
+    &keys[e.key_start as usize..(e.key_start + e.key_len) as usize]
 }
 
 /// Lowercase, trim surrounding punctuation, curly apostrophes to straight.
@@ -189,13 +254,46 @@ mod tests {
         let t = std::time::Instant::now();
         let d = Dict::load(&path).unwrap();
         let ms = t.elapsed().as_millis();
-        assert!(d.0.len() > 100_000);
+        assert!(d.words() > 100_000);
         assert_eq!(
             d.define("lanterns")[0].definitions[0],
             "light in a transparent protective case"
         );
         assert!(!d.define("archived").is_empty());
-        println!("dictionary: {} words in {ms} ms", d.0.len());
+        println!("dictionary: {} words in {ms} ms", d.words());
+    }
+
+    #[test]
+    fn the_compact_index_keeps_file_order_case_and_line_endings() {
+        let d = Dict::parse(
+            "zebra\tnoun\tstriped horse\r\n\
+             Paris\tnoun\tcapital of France\r\n\
+             malformed line\r\n\
+             bank\tnoun\tsloping land\x1fa financial institution\r\n\
+             apple\tnoun\tfruit\r\n\
+             bank\tverb\ttip laterally\r\n\
+             paris\tnoun\ta Trojan prince",
+        );
+        assert_eq!(d.words(), 4);
+        let bank = d.define("BANK");
+        assert_eq!(
+            bank.iter()
+                .map(|s| s.part_of_speech.as_str())
+                .collect::<Vec<_>>(),
+            ["noun", "verb"],
+            "senses in file order"
+        );
+        assert_eq!(
+            bank[0].definitions,
+            ["sloping land", "a financial institution"]
+        );
+        assert_eq!(bank[1].definitions, ["tip laterally"], "no stray \\r");
+        let paris = d.define("paris");
+        assert_eq!(paris.len(), 2, "capitalised headwords are found lowercased");
+        assert_eq!(paris[0].definitions, ["capital of France"]);
+        assert_eq!(d.define("zebras")[0].definitions, ["striped horse"]);
+        assert!(d.define("malformed").is_empty());
+        assert!(d.define("ban").is_empty(), "prefixes are not matches");
     }
 
     #[test]

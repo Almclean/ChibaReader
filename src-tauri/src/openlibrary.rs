@@ -8,9 +8,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
-
-use crate::store::Store;
+use tauri::AppHandle;
 
 const SEARCH: &str = "https://openlibrary.org/search.json";
 const COVERS: &str = "https://covers.openlibrary.org/b/id";
@@ -136,9 +134,7 @@ pub async fn openlibrary_use_cover<R: tauri::Runtime>(
     })
     .await
     .map_err(|e| e.to_string())??;
-    use tauri::Manager;
-    let store: State<'_, Store> = app.state();
-    crate::edits::book_set_cover(app.clone(), key, bytes, store)
+    crate::edits::book_set_cover(app, key, bytes).await
 }
 
 #[cfg(test)]

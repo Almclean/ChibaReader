@@ -101,7 +101,8 @@ fn db_err(e: rusqlite::Error) -> String {
     e.to_string()
 }
 
-#[tauri::command]
+/// Off the main thread (`async`), so a busy store lock can't freeze the window.
+#[tauri::command(async)]
 pub fn shelves_list(store: State<'_, Store>) -> Result<Vec<Shelf>, String> {
     store.shelves().map_err(db_err)
 }

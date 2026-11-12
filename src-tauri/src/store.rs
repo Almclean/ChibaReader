@@ -27,6 +27,11 @@ impl Store {
             let _ = std::fs::remove_file(&backup);
             conn.execute("VACUUM INTO ?1", [backup.to_string_lossy()])?;
         }
+        // WAL with synchronous=NORMAL: a scan writes thousands of rows, and the default rollback
+        // journal with FULL syncs paid an fsync per row. Still safe against corruption; a power
+        // cut can only lose the last few commits.
+        conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         migrate(&conn)?;
         Ok(Self(Mutex::new(conn)))
     }
@@ -258,24 +263,31 @@ impl Store {
     }
 
     pub fn recent(&self, limit: u32) -> rusqlite::Result<Vec<RecentBook>> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT key, path, title, author, fraction, opened_at FROM books
-             WHERE opened_at > 0 AND removed_at IS NULL ORDER BY opened_at DESC LIMIT ?1",
-        )?;
-        stmt.query_map([limit], |r| {
-            let path: String = r.get(1)?;
-            Ok(RecentBook {
-                key: r.get(0)?,
-                exists: Path::new(&path).is_file(),
-                path,
-                title: r.get(2)?,
-                author: r.get(3)?,
-                fraction: r.get(4)?,
-                opened_at: r.get(5)?,
-            })
-        })?
-        .collect()
+        let mut books: Vec<RecentBook> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare(
+                "SELECT key, path, title, author, fraction, opened_at FROM books
+                 WHERE opened_at > 0 AND removed_at IS NULL ORDER BY opened_at DESC LIMIT ?1",
+            )?;
+            stmt.query_map([limit], |r| {
+                Ok(RecentBook {
+                    key: r.get(0)?,
+                    path: r.get(1)?,
+                    title: r.get(2)?,
+                    author: r.get(3)?,
+                    fraction: r.get(4)?,
+                    opened_at: r.get(5)?,
+                    exists: false,
+                })
+            })?
+            .collect::<Result<_, _>>()?
+        };
+        // Files are checked after the lock is released: a slow or sleeping drive must not hold
+        // up every other store call.
+        for b in &mut books {
+            b.exists = Path::new(&b.path).is_file();
+        }
+        Ok(books)
     }
 
     pub fn pref(&self, key: &str) -> rusqlite::Result<Option<String>> {
@@ -326,6 +338,11 @@ mod tests {
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
+        let mode: String = store
+            .conn()
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
         drop(store);
 
         // A newer build's library opened by this one (a rollback): left as it is.
