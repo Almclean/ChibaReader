@@ -436,8 +436,12 @@ test("removing a book: from the library only, or its file to the bin (#136)", as
       await click(app, '[data-testid="settings-back"]');
       await app.waitFor(shelf(`t.includes("Removable Keep File")`));
 
-      // To the bin: the book leaves and so does its file.
-      await removeVia(app, "Removable To Bin", "menu-remove-file");
+      // To the bin, from the card's ⋯ button: the book leaves and so does its file.
+      await app.exec(
+        `[...document.querySelectorAll('[data-testid="book-card"]')].find((c) => c.textContent.includes("Removable To Bin")).parentElement.querySelector('[data-testid="book-more"]').click()`,
+      );
+      await click(app, '[data-testid="menu-remove"]');
+      await click(app, '[data-testid="menu-remove-file"]');
       await app.waitFor(shelf(`!t.includes("Removable To Bin")`));
       assert.ok(!existsSync(join(dir, "bin.epub")), "the file went to the bin");
     });
