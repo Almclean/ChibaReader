@@ -35,6 +35,9 @@
   - `paginator.js` scroll handler: after an anchored move, skip the next scroll report only if the view is
     still where the anchor put it. Upstream skipped it unconditionally, so when anchoring caused no scroll
     (opening at the top), the reader's first scroll in continuous mode was never reported or saved (#15).
+  - `paginator.js` `anchorTo()`: sets what later re-layouts keep in view without moving the page. After a
+    restored position or a link, the anchor is that point, not the start of the page it landed on; a
+    bookmark marks the page's start, so the reader pins that, or opening a side panel could page past it (#42).
 
 ### Upgrading
 
