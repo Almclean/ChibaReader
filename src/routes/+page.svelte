@@ -349,7 +349,11 @@
     if (!location || !bookKey) return;
     const here = bookmarks.find((b) => b.cfi === bookmarkHere);
     if (here) await removeAnnotation(here.id);
-    else await saveAnnotation(blank("bookmark", location.cfi, location.tocLabel ?? null));
+    else {
+      // The bookmark marks this page's start: keep that in view when a panel or resize re-lays it out.
+      reader?.holdPage();
+      await saveAnnotation(blank("bookmark", location.cfi, location.tocLabel ?? null));
+    }
   }
 
   function openCard() {

@@ -964,6 +964,12 @@ export class Paginator extends HTMLElement {
     async scrollToAnchor(anchor, select) {
         return this.#scrollToAnchor(anchor, select ? 'selection' : 'navigation')
     }
+    // ChibaReader patch (#42): what later re-layouts (a resize, a panel opening) keep in view, set
+    // without moving the page or touching the selection. After a navigation the anchor is the
+    // target, which can sit well down the page; this lets the reader pin the page's start instead.
+    anchorTo(range) {
+        this.#anchor = range
+    }
     async #scrollToAnchor(anchor, reason = 'anchor') {
         this.#anchor = anchor
         const rects = uncollapse(anchor)?.getClientRects?.()

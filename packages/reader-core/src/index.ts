@@ -552,6 +552,15 @@ export class Reader extends EventTarget {
     const page = this.#location?.cfi;
     return page ? cfis.filter((c) => onPage(page, c)) : [];
   }
+
+  /** Keep this page's start in view through re-layouts (a resize, a panel opening), as a bookmark
+   *  of it expects. Otherwise, after opening at a saved position or following a link, re-layouts keep
+   *  that point instead, and a narrower page can begin after the start the bookmark marks. */
+  holdPage(): void {
+    const r = this.view.renderer;
+    if (this.#visibleRange && !this.view.isFixedLayout && r?.getAttribute("flow") !== "scrolled")
+      r?.anchorTo?.(this.#visibleRange);
+  }
   /** Where footnote views are mounted (#40). */
   readonly footnoteHost: HTMLElement;
 
