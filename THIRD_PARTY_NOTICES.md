@@ -1,6 +1,41 @@
 # Third-party notices
 
-ChibaReader bundles the following third-party components.
+ChibaReader bundles the following third-party components. No component is under the GPL, LGPL or AGPL. The only
+copyleft code is a few MPL-2.0 Rust crates (file-level copyleft, used unmodified; see below).
+
+To list every crate and package with its licence:
+
+```bash
+cargo tree --manifest-path src-tauri/Cargo.toml -e normal --target all --prefix none -f "{p} {l}"
+npm ls --omit=dev --all
+```
+
+## Application shell
+
+- **Tauri** (`tauri`, `wry`, `tao` and the `tauri-plugin-*` crates) and its JavaScript packages (`@tauri-apps/api`,
+  `@tauri-apps/plugin-dialog`, `-opener`, `-process`, `-updater`): MIT OR Apache-2.0 (`tao`: Apache-2.0).
+- **Svelte** and **SvelteKit** (compiled into the front end, with `devalue`, `esm-env` and `clsx`): MIT.
+- On Linux the app links dynamically to the system's WebKitGTK and GTK libraries (LGPL-2.1+). They are not bundled
+  (the Flatpak takes them from the GNOME runtime).
+
+## Rust crates
+
+The Rust core uses about 490 crates (all targets together). Most are MIT, Apache-2.0, or dual MIT/Apache-2.0; the
+rest are BSD-2/3-Clause, ISC, Zlib, Unlicense, 0BSD or CC0-1.0. The ones that carry their own notice or terms:
+
+- **SQLite** (bundled by `rusqlite` / `libsqlite3-sys`, MIT): SQLite itself is in the public domain.
+- **tantivy** (full-text search): MIT. `tantivy-fst`: Unlicense OR MIT.
+- **image**, **zip**, **flate2**, **quick-xml**, **ureq**, **walkdir**, **sha2**, **base64**, **notify**: MIT and/or
+  Apache-2.0 (`notify`: CC0-1.0).
+- **rustls** (Apache-2.0 OR ISC OR MIT), **rustls-webpki** (ISC) and **ring** (Apache-2.0 AND ISC; includes code
+  derived from BoringSSL and OpenSSL under ISC-style terms).
+- **webpki-roots**: CDLA-Permissive-2.0. Mozilla's root certificate list, used for HTTPS (updates and metadata lookups).
+- **ICU4X** (`icu_*`, `zerovec`, `yoke`, `zerofrom`, `tinystr`, `litemap`, `writeable`, `potential_utf`,
+  `zerotrie`): Unicode License v3 (Unicode-3.0).
+- **brotli**: BSD-3-Clause AND MIT.
+- **MPL-2.0**: `cssparser`, `cssparser-macros`, `selectors`, `dtoa-short` (pulled in by Tauri's HTML handling) and
+  `option-ext`. They are used unmodified; their source is available from crates.io
+  (https://crates.io/crates/cssparser and so on).
 
 ## Rendering
 

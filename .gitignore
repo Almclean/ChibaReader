@@ -18,6 +18,21 @@ blob-report/
 # Never commit books
 *.epub
 !tests/corpus/public/**/*.epub
+*.kepub
+*.mobi
+*.azw
+*.azw3
+*.kfx
+
+# Never commit signing material (the updater key lives in ~/.tauri, outside the repo)
+*.key
+*.pem
+*.p8
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile
 
 # Env / OS / editors
 .env
