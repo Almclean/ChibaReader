@@ -36,6 +36,9 @@ targets:
       # via LIBRARY_SEARCH_PATHS, never bundled as resources.
       - path: Externals
         excludes: ["**/*.a"]
+      # Holds PrivacyInfo.xcprivacy, which xcodegen adds to the Resources phase so the privacy
+      # manifest ships at the root of the app bundle (#147). Info.plist and the entitlements in
+      # this folder are picked up as settings, not resources.
       - path: chibareader_iOS
       - path: assets
         buildPhase: resources
