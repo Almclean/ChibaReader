@@ -49,11 +49,15 @@ html[data-motion="off"] .glow-hover {
 }
 
 /* "Retrieve from archive": the page materialises when a book opens. Skippable by nature: it
-   never blocks input, and it is off with reduced motion. */
+   never blocks input, and it is off with reduced motion. Never scale the frame: foliate lays the
+   book out while it opens and measures its box with transforms applied, so a scaled frame leaves
+   columns sized for a narrower page that drift off the page edges, and the page's reported range
+   (bookmarks, saved position) misses its first lines (#42). Nothing re-lays it out afterwards,
+   since the untransformed size never changed. A translation keeps every size intact. */
 @keyframes retrieve {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.985);
+    transform: translateY(8px);
     filter: blur(3px);
   }
   to {
@@ -76,7 +80,7 @@ html[data-motion="full"] .retrieving {
 html[data-motion="subtle"] .retrieving {
   animation: retrieve-subtle 180ms ease-out;
 }
-/* Touch: fade only. foliate measures the page while it opens, and a scaled frame misplaces it. */
+/* Touch: fade only. */
 html[data-touch="on"][data-motion="full"] .retrieving {
   animation: retrieve-subtle 180ms ease-out;
 }
