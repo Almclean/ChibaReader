@@ -103,7 +103,29 @@ npm run test:e2e:build
 npm run test:e2e
 ```
 
+## How ChibaReader is distributed
+
+- **Desktop (Windows, macOS, Linux) is free.** Signed installers are on the Releases page, with auto-update.
+- **The iOS app is paid**, on the App Store. There is no free iOS version; the free desktop app is the way to try it.
+- **Optional modules are paid, sold one by one:** read-aloud with neural voices, sync, and the AI companion. Their
+  source is in a separate private repository, not here. This repo has their UI and stubs that report the module as
+  not built in, so a build from this repo has every free feature and none of the paid modules.
+- **You may build the app from source yourself,** for any platform including your own iOS device, under the MIT
+  License.
+
+The details are in [docs/PRD.md §6.1](docs/PRD.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for building, testing and the workflow. Contributions are accepted under the
+MIT License with a DCO sign-off. Report security problems privately: see [SECURITY.md](SECURITY.md).
+
 ## License
 
 ChibaReader is released under the [MIT License](LICENSE). Bundled third-party components are listed in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Trademarks
+
+The MIT License covers the code, not the ChibaReader name, logo or icon. If you publish a fork or your own build,
+give it its own name and icon so it isn't mistaken for the official app.
