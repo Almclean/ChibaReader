@@ -1,0 +1,59 @@
+name: Bug report
+description: Something doesn't work, or a book renders wrongly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please search existing issues first. For security problems, don't open an issue: see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Turn to ...
+        3. See ...
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - iOS / iPadOS
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS version and device
+      placeholder: e.g. Windows 11 24H2, Ubuntu 24.04, iPad Air (M4) on iPadOS 26
+  - type: input
+    id: version
+    attributes:
+      label: ChibaReader version
+      description: Shown at the bottom of the start screen. Say if you built from source.
+    validations:
+      required: true
+  - type: textarea
+    id: book
+    attributes:
+      label: The book
+      description: |
+        If it's about a particular book: its title and where it came from. Attach it only if it's public domain or you
+        may share it; otherwise a cut-down copy that shows the problem helps most.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or logs
