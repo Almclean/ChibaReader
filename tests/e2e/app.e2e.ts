@@ -577,6 +577,22 @@ test("pictures open in a zoomable lightbox (#44)", async () => {
       await app.waitFor<string>(`return document.querySelector('[data-testid="lightbox-zoom"]').textContent`),
       "125%",
     );
+    // Rotate (#133): a quarter turn is applied, and the turned picture still fits on screen.
+    await click(app, 'button[aria-label="Reset zoom"]');
+    await click(app, 'button[aria-label="Rotate right"]');
+    const fits = `const img = document.querySelector('[data-testid="lightbox-image"]');
+      const r = img.getBoundingClientRect();
+      const s = img.parentElement.getBoundingClientRect();
+      return /rotate\\(90deg\\)/.test(img.style.transform) &&
+        r.left >= s.left - 1 && r.top >= s.top - 1 && r.right <= s.right + 1 && r.bottom <= s.bottom + 1 &&
+        Math.abs(r.top + r.bottom - s.top - s.bottom) < 4`;
+    await app.waitFor(fits);
+    await app.exec(
+      `document.querySelector('[data-testid="lightbox"]').dispatchEvent(new KeyboardEvent("keydown", { key: "R", bubbles: true }))`,
+    );
+    await app.waitFor(
+      `return /rotate\\(0deg\\)/.test(document.querySelector('[data-testid="lightbox-image"]').style.transform)`,
+    );
     await app.exec(
       `document.querySelector('[data-testid="lightbox"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
     );
