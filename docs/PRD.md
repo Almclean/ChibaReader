@@ -178,8 +178,8 @@ mixed with warm, archival reading surfaces.
 
 ## 6. Milestones
 
-M0–M6 make up v1.0, the free reader. M7–M9 are premium features that come after v1.0, behind a
-payment gate (#79; architecture in §6.1).
+M0–M6 make up v1.0, the free reader. M7–M9 are premium modules that come after v1.0 and are sold
+separately (#79). M10 covers how the app is distributed and paid for (§6.1).
 
 | #   | Milestone                          | Outcome                                                                               |
 | --- | ---------------------------------- | ------------------------------------------------------------------------------------- |
@@ -193,30 +193,42 @@ payment gate (#79; architecture in §6.1).
 | M7  | Read-aloud (premium)               | Neural TTS (Kokoro/Piper) with highlighting; system TTS stays free (M5)               |
 | M8  | Sync & stats (premium)             | Folder sync, kosync, stats                                                            |
 | M9  | AI companion (premium)             | Spoiler-safe recap & lookup                                                           |
+| M10 | Distribution                       | Public repo, free desktop on GitHub Releases, paid iOS app, paid-module foundation    |
 
-### 6.1 Free and Pro editions (decided)
+### 6.1 Distribution and paid modules (decided)
 
-Premium features are kept out of the public source rather than hidden behind a frontend switch.
+The reader is open source and free on desktop. The iOS app is paid. Premium features are optional modules, sold
+separately, whose source is kept out of the public repo rather than hidden behind a frontend switch. Work is tracked
+in M10 · Distribution.
 
-- **Public repo (open source):** the whole app, including the free reader and the UI for premium features. Each
-  premium backend command (`start_tts`, …) exists as a stub that returns a "premium feature" error.
-- **Private Pro crate:** the real premium implementations (Kokoro TTS orchestration, sync, AI) and the licence
-  check, built as a Tauri plugin in a private repository.
-- **Edition switch:** a `premium` Cargo feature in `src-tauri`. Without it the stubs are registered; with it the
-  official build pipeline pulls in the private crate and registers its plugin instead. The frontend asks
-  `invoke("edition")` and shows locked or unlocked features accordingly. Public CI builds the free edition only.
-- **Two apps per store:** Free and Pro have different bundle identifiers and are listed as separate apps (Microsoft
-  Store, Mac App Store, Linux stores, direct downloads). In a store, buying Pro is the licence; licence keys are
-  only needed for direct downloads. This also avoids unlocking with keys bought outside a store, which the Mac App
-  Store generally does not allow (re-check each store's current rules before launch).
+- **Public repo (open source, MIT):** the whole app, including the free reader and the UI for premium modules. The
+  repo becomes public with desktop v1.0 (#141, #143). Each premium backend command (`start_tts`, …) exists as a stub
+  that returns a "module not built in" error. The name, logo and icon are not covered by the MIT licence.
+- **Desktop (Windows, macOS, Linux):** free, distributed as signed installers on GitHub Releases with auto-update
+  (#144), and later on Flathub (#145).
+- **iOS:** one paid app on the App Store, with no free version (#126). There is no trial; the free desktop app is
+  the way to try it. Anyone may still build the app from source for their own device.
+- **Private Pro repo:** the real premium implementations (Kokoro TTS orchestration, sync, AI), one Tauri plugin crate
+  per module, in a private repository checked out into a git-ignored `premium/` directory (#80). One Cargo feature
+  per module swaps the stubs for the real plugin. Public CI builds with no module features and never needs the
+  private repo; builds that include modules run in the private repo's own pipeline.
+- **Entitlements:** the frontend asks one `entitlements` command which modules are not built in, locked or unlocked,
+  and has no other source of truth (#148). Locked modules are described quietly where they would appear, with no
+  nagging.
+- **Unlocking on iOS:** one non-consumable in-app purchase per module, through StoreKit 2, with restore purchases
+  and no server (#149). A subscription is only considered for a module with running costs, decided when that module
+  is built. The first purchase ships together with the first module.
+- **Unlocking on desktop:** after the first module is live on iOS, a signed Pro build that includes the modules,
+  unlocked by a licence key bought through a merchant of record (#150). Pro uses the same app identifier and data
+  directory as the free build and replaces it in place, with its own update endpoint.
 - **Large assets:** neural voice models are downloaded on first use, not bundled, so packages stay small.
 - **Limits:** keeping premium code out of the public source stops casual bypassing (deleting a frontend check does
   nothing), but no client-side check is uncrackable. That is an accepted risk.
-- **Licence:** the public repo is **MIT** (decided), which allows the private Pro plugin to be linked into the same
-  binary.
 
 ## 7. Open questions
 
-- Premium pricing and payment provider for direct downloads: one-off or subscription, what stays free (#79).
+- Prices: the iOS app and each module (#79, #126).
+- Desktop Pro: merchant of record and how a licence key is checked (#150).
+- Where the free/paid line sits inside M8 (#79).
 - Sync conflict model for highlights.
 - Which AI providers to support first.
