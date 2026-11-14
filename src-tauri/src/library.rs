@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use quick_xml::events::{BytesStart, Event};
@@ -333,9 +333,23 @@ pub fn read_epub(path: &Path) -> Result<(EpubMeta, Option<Vec<u8>>), String> {
     Ok((meta, cover))
 }
 
+/// Decode an image with limits: a huge (or hostile) cover would otherwise allocate gigabytes, on
+/// several scan workers at once. Too-large images simply get no thumbnail.
+pub(crate) fn decode_limited(bytes: &[u8]) -> Option<image::DynamicImage> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
 /// Decode a cover and write a JPEG thumbnail. Returns whether one was written.
 pub fn write_thumbnail(bytes: &[u8], out: &Path) -> bool {
-    let Ok(img) = image::load_from_memory(bytes) else {
+    let Some(img) = decode_limited(bytes) else {
         return false;
     };
     let h = THUMB_HEIGHT.min(img.height());
@@ -417,17 +431,23 @@ impl Store {
     }
 
     pub fn folders(&self) -> rusqlite::Result<Vec<Folder>> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT id, path FROM folders ORDER BY path")?;
-        stmt.query_map([], |r| {
-            let path: String = r.get(1)?;
-            Ok(Folder {
-                id: r.get(0)?,
-                calibre: crate::calibre::is_calibre_library(Path::new(&path)),
-                path,
-            })
-        })?
-        .collect()
+        let mut folders: Vec<Folder> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare("SELECT id, path FROM folders ORDER BY path")?;
+            stmt.query_map([], |r| {
+                Ok(Folder {
+                    id: r.get(0)?,
+                    path: r.get(1)?,
+                    calibre: false,
+                })
+            })?
+            .collect::<Result<_, _>>()?
+        };
+        // The filesystem is checked outside the store lock (a folder may be on a slow drive).
+        for f in &mut folders {
+            f.calibre = crate::calibre::is_calibre_library(Path::new(&f.path));
+        }
+        Ok(folders)
     }
 
     /// Forget a folder. Its books that were never opened go too; books with reading progress
@@ -448,12 +468,12 @@ impl Store {
 
     /// Size and modified time last indexed for a path, to skip unchanged files on rescan.
     pub fn indexed_stat(&self, path: &str) -> rusqlite::Result<Option<(i64, i64)>> {
+        // Cached statements: these two run once per file on every scan.
         self.conn()
-            .query_row(
+            .prepare_cached(
                 "SELECT size, mtime FROM books WHERE path = ?1 AND indexed_at IS NOT NULL",
-                [path],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+            )?
+            .query_row([path], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()
     }
 
@@ -462,7 +482,7 @@ impl Store {
         let m = &b.meta;
         // " & " because Kindle conversions give names surname-first ("Le Guin, Ursula K.").
         let author = (!m.authors.is_empty()).then(|| m.authors.join(" & "));
-        self.conn().execute(
+        self.conn().prepare_cached(
             "INSERT INTO books (key, path, title, author, series, series_index, language, publisher,
                 description, has_cover, size, mtime, folder_id, indexed_at, added_at, opened_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, 0)
@@ -475,7 +495,8 @@ impl Store {
                size = excluded.size, mtime = excluded.mtime,
                folder_id = COALESCE(excluded.folder_id, books.folder_id),
                indexed_at = excluded.indexed_at",
-            params![
+        )?
+        .execute(params![
                 b.key,
                 b.path,
                 m.title,
@@ -498,42 +519,62 @@ impl Store {
     /// Drop books of a folder whose files were not found by a scan. Books with reading
     /// progress are kept (shown as missing) so a moved file can pick its progress back up.
     pub fn prune_folder(&self, folder_id: i64, seen: &HashSet<String>) -> rusqlite::Result<usize> {
-        let conn = self.conn();
-        let mut stmt =
-            conn.prepare("SELECT key, path, opened_at, cfi FROM books WHERE folder_id = ?1")?;
-        let rows: Vec<(String, String, i64, Option<String>)> = stmt
-            .query_map([folder_id], |r| {
+        let rows: Vec<(String, String, i64, Option<String>)> = {
+            let conn = self.conn();
+            let mut stmt =
+                conn.prepare("SELECT key, path, opened_at, cfi FROM books WHERE folder_id = ?1")?;
+            stmt.query_map([folder_id], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<_, _>>()?
+        };
+        // Stat outside the lock, then write every change in one transaction.
+        let gone: Vec<(String, bool)> = rows
+            .into_iter()
+            .filter(|(_, path, _, _)| !seen.contains(path) && !Path::new(path).is_file())
+            .map(|(key, _, opened_at, cfi)| (key, opened_at == 0 && cfi.is_none()))
+            .collect();
+        if gone.is_empty() {
+            return Ok(0);
+        }
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
         let mut removed = 0;
-        for (key, path, opened_at, cfi) in rows {
-            if seen.contains(&path) || Path::new(&path).is_file() {
-                continue;
-            }
-            if opened_at == 0 && cfi.is_none() {
-                conn.execute("DELETE FROM books WHERE key = ?1", [&key])?;
+        for (key, unread) in gone {
+            if unread {
+                tx.execute("DELETE FROM books WHERE key = ?1", [&key])?;
                 removed += 1;
             } else {
-                conn.execute("UPDATE books SET folder_id = NULL WHERE key = ?1", [&key])?;
+                tx.execute("UPDATE books SET folder_id = NULL WHERE key = ?1", [&key])?;
             }
         }
+        tx.commit()?;
         Ok(removed)
     }
 
-    /// Every book the library knows: indexed from folders or opened from anywhere.
+    /// Every book the library knows: indexed from folders or opened from anywhere, unless the
+    /// reader removed it (#136).
     pub fn library(&self) -> rusqlite::Result<Vec<LibraryBook>> {
+        let mut books = self.library_rows()?;
+        // Files are checked after the lock is released: thousands of stats (on a network or
+        // sleeping drive, perhaps) must not hold up every other store call.
+        for b in &mut books {
+            b.exists = Path::new(&b.path).is_file();
+        }
+        Ok(books)
+    }
+
+    fn library_rows(&self) -> rusqlite::Result<Vec<LibraryBook>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT key, path, title, author, series, series_index, language, has_cover, fraction,
-                opened_at, added_at, size, tags, overrides FROM books",
+                opened_at, added_at, size, tags, overrides FROM books WHERE removed_at IS NULL",
         )?;
         stmt.query_map([], |r| {
-            let path: String = r.get(1)?;
             let mut book = LibraryBook {
                 key: r.get(0)?,
-                exists: Path::new(&path).is_file(),
-                path,
+                exists: false,
+                path: r.get(1)?,
                 title: r.get(2)?,
                 author: r.get(3)?,
                 series: r.get(4)?,
@@ -635,6 +676,46 @@ pub fn index_file(store: &Store, covers: &Path, folder_id: Option<i64>, path: &P
         .is_ok()
 }
 
+/// Worker threads per folder scan, and the most files indexed at once across all of them.
+pub(crate) fn scan_workers() -> usize {
+    std::thread::available_parallelism()
+        .map_or(2, |n| n.get())
+        .clamp(1, 6)
+}
+
+/// Files being indexed right now, across every folder scan. Startup scans every folder at once;
+/// without a shared limit each ran its own pool, multiplying threads and decoded covers in memory.
+struct ScanSlots {
+    busy: Mutex<usize>,
+    freed: Condvar,
+}
+
+static SCAN_SLOTS: ScanSlots = ScanSlots {
+    busy: Mutex::new(0),
+    freed: Condvar::new(),
+};
+
+pub(crate) struct ScanSlot;
+
+impl ScanSlot {
+    pub(crate) fn acquire() -> Self {
+        let max = scan_workers();
+        let mut busy = SCAN_SLOTS.busy.lock().unwrap();
+        while *busy >= max {
+            busy = SCAN_SLOTS.freed.wait(busy).unwrap();
+        }
+        *busy += 1;
+        ScanSlot
+    }
+}
+
+impl Drop for ScanSlot {
+    fn drop(&mut self) {
+        *SCAN_SLOTS.busy.lock().unwrap() -= 1;
+        SCAN_SLOTS.freed.notify_one();
+    }
+}
+
 /// Scan a folder on worker threads, reporting progress to the window.
 pub fn scan_folder<R: tauri::Runtime>(app: &AppHandle<R>, folder: Folder) {
     {
@@ -667,16 +748,17 @@ pub fn scan_folder<R: tauri::Runtime>(app: &AppHandle<R>, folder: Folder) {
         );
     };
     emit(false);
-    let workers = std::thread::available_parallelism()
-        .map_or(2, |n| n.get())
-        .clamp(1, 6);
+    let workers = scan_workers().min(total.max(1));
     std::thread::scope(|s| {
         for _ in 0..workers {
             s.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(path) = files.get(i) else { break };
-                    if index_file(&store, &covers, Some(folder.id), path) {
+                    let slot = ScanSlot::acquire();
+                    let indexed = index_file(&store, &covers, Some(folder.id), path);
+                    drop(slot);
+                    if indexed {
                         added.fetch_add(1, Ordering::Relaxed);
                     }
                     done.fetch_add(1, Ordering::Relaxed);
@@ -696,8 +778,15 @@ pub fn scan_folder<R: tauri::Runtime>(app: &AppHandle<R>, folder: Folder) {
         .collect();
     let _ = store.prune_folder(folder.id, &seen);
     let root = Path::new(&folder.path);
-    if crate::calibre::is_calibre_library(root) {
-        let _ = crate::calibre::apply(&store, &covers, root);
+    let mut covers_changed = added.load(Ordering::Relaxed) > 0;
+    if crate::calibre::is_calibre_library(root)
+        && let Ok(applied) = crate::calibre::apply(&store, &covers, root)
+    {
+        covers_changed |= applied.covers > 0;
+    }
+    // Rewritten thumbnails may have a different colour.
+    if covers_changed {
+        app.state::<crate::tint::TintCache>().clear();
     }
     let again = app
         .state::<Scans>()
@@ -720,7 +809,9 @@ pub fn index_opened<R: tauri::Runtime>(app: &AppHandle<R>, path: String) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let covers = app.state::<CoverDir>().0.clone();
-        index_file(&app.state::<Store>(), &covers, None, Path::new(&path));
+        if index_file(&app.state::<Store>(), &covers, None, Path::new(&path)) {
+            app.state::<crate::tint::TintCache>().clear();
+        }
     });
 }
 
@@ -783,7 +874,10 @@ fn dunce_like(p: &Path) -> String {
     s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s)
 }
 
-#[tauri::command]
+// Commands that touch the store or the filesystem run off the main thread (`async`): a plain
+// command runs on the UI thread, so a slow drive or a busy store lock would freeze the window.
+
+#[tauri::command(async)]
 pub fn library_folders(store: State<'_, Store>) -> Result<Vec<Folder>, String> {
     store.folders().map_err(db_err)
 }
@@ -805,17 +899,28 @@ pub fn library_rescan<R: tauri::Runtime>(app: AppHandle<R>) {
     rescan_all(&app);
 }
 
+/// Every book, with a stat per file: on the blocking pool.
 #[tauri::command]
-pub fn library_books(store: State<'_, Store>) -> Result<Vec<LibraryBook>, String> {
-    store.library().map_err(db_err)
+pub async fn library_books<R: tauri::Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<LibraryBook>, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Store>().library().map_err(db_err))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
-/// Bytes of a cached thumbnail, for the `book://localhost/cover/<key>` route.
-pub fn cover_bytes(dir: &Path, key: &str) -> Option<Vec<u8>> {
+/// The cached thumbnail file for a key, for the `book://localhost/cover/<key>` route.
+pub fn cover_file(dir: &Path, key: &str) -> Option<PathBuf> {
     if key.is_empty() || key.len() > 128 || !key.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
-    std::fs::read(crate::edits::cover_path(dir, key)).ok()
+    Some(crate::edits::cover_path(dir, key))
+}
+
+/// Bytes of a cached thumbnail.
+#[cfg(test)]
+pub fn cover_bytes(dir: &Path, key: &str) -> Option<Vec<u8>> {
+    std::fs::read(cover_file(dir, key)?).ok()
 }
 
 #[cfg(test)]
@@ -1061,6 +1166,135 @@ pub(crate) mod tests {
             count(&|b| b.series.is_some()),
         );
         std::fs::remove_dir_all(covers).ok();
+    }
+
+    #[test]
+    fn oversized_covers_get_no_thumbnail() {
+        let dir = temp_dir("huge");
+        let out = dir.join("t.jpg");
+        assert!(!write_thumbnail(&png(17_000, 1), &out), "too wide");
+        assert!(!out.exists());
+        assert!(!write_thumbnail(b"not an image", &out));
+        assert!(write_thumbnail(&png(300, 450), &out));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Local only: time a scan against an on-disk store, as the app runs it (the in-memory
+    /// `index_corpus` hides the cost of commits). Uses CHIBA_CORPUS when set, else a generated
+    /// Calibre library of CHIBA_BENCH_BOOKS books (default 700). Prints timings, never titles.
+    ///   cargo test --release --manifest-path src-tauri/Cargo.toml bench_scan -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn bench_scan() {
+        let work = temp_dir("bench");
+        let covers = work.join("covers");
+        std::fs::create_dir_all(&covers).unwrap();
+        let root = match std::env::var("CHIBA_CORPUS") {
+            Ok(root) => PathBuf::from(root),
+            Err(_) => {
+                let n = std::env::var("CHIBA_BENCH_BOOKS")
+                    .ok()
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(700);
+                let root = work.join("library");
+                std::fs::create_dir_all(&root).unwrap();
+                // A cover the size of a typical Kindle conversion's.
+                let img = image::RgbImage::from_fn(1200, 1800, |x, y| {
+                    image::Rgb([(x / 5) as u8, (y / 8) as u8, ((x ^ y) & 255) as u8])
+                });
+                let mut jpg = std::io::Cursor::new(Vec::new());
+                img.write_to(&mut jpg, image::ImageFormat::Jpeg).unwrap();
+                let jpg = jpg.into_inner();
+                let db = rusqlite::Connection::open(root.join(crate::calibre::DB_NAME)).unwrap();
+                db.execute_batch(
+                    "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, sort TEXT, path TEXT,
+                       series_index REAL, has_cover BOOL);
+                     CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT);
+                     CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INTEGER, author INTEGER);
+                     CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT);
+                     CREATE TABLE books_series_link (id INTEGER PRIMARY KEY, book INTEGER, series INTEGER);
+                     CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT);
+                     CREATE TABLE books_tags_link (id INTEGER PRIMARY KEY, book INTEGER, tag INTEGER);
+                     CREATE TABLE data (id INTEGER PRIMARY KEY, book INTEGER, format TEXT, name TEXT);
+                     INSERT INTO authors VALUES (1, 'Bench Author');
+                     INSERT INTO tags VALUES (1, 'Bench');
+                     BEGIN;",
+                )
+                .unwrap();
+                for i in 1..=n {
+                    let dir = root.join("Bench Author").join(format!("Book {i} ({i})"));
+                    std::fs::create_dir_all(&dir).unwrap();
+                    write_epub(
+                        &dir.join(format!("Book {i}.epub")),
+                        &format!("Book {i}"),
+                        Some(&jpg),
+                    );
+                    std::fs::write(dir.join("cover.jpg"), &jpg).unwrap();
+                    db.execute(
+                        "INSERT INTO books VALUES (?1, ?2, ?2, ?3, 1.0, 1)",
+                        params![
+                            i,
+                            format!("Calibre Book {i}"),
+                            format!("Bench Author/Book {i} ({i})")
+                        ],
+                    )
+                    .unwrap();
+                    db.execute("INSERT INTO books_authors_link VALUES (?1, ?1, 1)", [i])
+                        .unwrap();
+                    db.execute("INSERT INTO books_tags_link VALUES (?1, ?1, 1)", [i])
+                        .unwrap();
+                    db.execute(
+                        "INSERT INTO data VALUES (?1, ?1, 'EPUB', ?2)",
+                        params![i, format!("Book {i}")],
+                    )
+                    .unwrap();
+                }
+                db.execute_batch("COMMIT;").unwrap();
+                root
+            }
+        };
+        let store = Store::open(&work.join("library.db")).unwrap();
+        let folder = store.add_folder(&root.to_string_lossy()).unwrap();
+        let files = epubs_in(&root);
+        let pass = || {
+            let start = Instant::now();
+            let next = AtomicUsize::new(0);
+            std::thread::scope(|s| {
+                for _ in 0..6 {
+                    s.spawn(|| {
+                        while let Some(p) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                            index_file(&store, &covers, Some(folder.id), p);
+                        }
+                    });
+                }
+            });
+            start.elapsed()
+        };
+        let first = pass();
+        let rescan = pass();
+        let seen: HashSet<String> = files
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let t = Instant::now();
+        store.prune_folder(folder.id, &seen).unwrap();
+        let prune = t.elapsed();
+        let calibre = || {
+            let t = Instant::now();
+            let ok = crate::calibre::apply(&store, &covers, &root).is_ok();
+            (t.elapsed(), ok)
+        };
+        let (calibre_first, ok) = calibre();
+        let (calibre_again, _) = calibre();
+        let t = Instant::now();
+        let books = store.library().unwrap().len();
+        let list = t.elapsed();
+        println!(
+            "BENCH files {} | books {books} | first index {first:.2?} | unchanged rescan {rescan:.2?} | prune {prune:.2?} | calibre first {calibre_first:.2?} | calibre unchanged {calibre_again:.2?} (ok {ok}) | library list {list:.2?}",
+            files.len()
+        );
+        drop(store);
+        std::fs::remove_dir_all(work).ok();
     }
 
     #[test]

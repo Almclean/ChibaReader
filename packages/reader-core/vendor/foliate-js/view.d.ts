@@ -45,6 +45,8 @@ export interface FoliatePaginator extends HTMLElement {
   render(): void;
   /** Bring a range, element or fraction into view (`select` marks it as a selection move). */
   scrollToAnchor(anchor: Range | Element | number, select?: boolean): Promise<void>;
+  /** What later re-layouts keep in view, set without moving (ChibaReader patch, #42). Reflowable only. */
+  anchorTo?(range: Range): void;
 }
 
 /** foliate's text-to-speech walker over one section's blocks (tts.js); each call returns SSML

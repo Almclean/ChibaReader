@@ -82,21 +82,43 @@ pub fn dominant_tint(img: &image::DynamicImage) -> Option<String> {
     Some(hsl_to_hex(h, s.clamp(0.35, 0.75), l.clamp(0.45, 0.62)))
 }
 
+impl TintCache {
+    /// Drop a book's tint after its cover changes.
+    pub fn forget(&self, key: &str) {
+        self.0.lock().unwrap().remove(key);
+    }
+
+    /// Drop every tint (after a scan rewrote thumbnails).
+    pub fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+}
+
+/// Decodes the thumbnail, so it runs on the blocking pool rather than the main thread.
 #[tauri::command]
-pub fn cover_tint<R: tauri::Runtime>(app: AppHandle<R>, key: String) -> Option<String> {
+pub async fn cover_tint<R: tauri::Runtime>(app: AppHandle<R>, key: String) -> Option<String> {
     if !key.chars().all(|c| c.is_ascii_hexdigit()) || key.is_empty() {
         return None;
     }
-    let cache = app.state::<TintCache>();
-    if let Some(hit) = cache.0.lock().unwrap().get(&key) {
+    if let Some(hit) = app.state::<TintCache>().0.lock().unwrap().get(&key) {
         return hit.clone();
     }
-    let dir = app.state::<CoverDir>().0.clone();
-    let tint = image::open(crate::edits::cover_path(Path::new(&dir), &key))
-        .ok()
-        .and_then(|img| dominant_tint(&img));
-    cache.0.lock().unwrap().insert(key, tint.clone());
-    tint
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = app.state::<CoverDir>().0.clone();
+        let tint = std::fs::read(crate::edits::cover_path(Path::new(&dir), &key))
+            .ok()
+            .and_then(|bytes| crate::library::decode_limited(&bytes))
+            .and_then(|img| dominant_tint(&img));
+        app.state::<TintCache>()
+            .0
+            .lock()
+            .unwrap()
+            .insert(key, tint.clone());
+        tint
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[cfg(test)]

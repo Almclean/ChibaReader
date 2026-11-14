@@ -63,23 +63,35 @@ impl Store {
     /// iOS can move the app's container when the app is updated, which breaks stored absolute
     /// paths. Point every book whose file has gone at its imported copy, when there is one.
     pub fn rebase_imported(&self, dir: &Path) -> rusqlite::Result<usize> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT key, path FROM books")?;
-        let rows: Vec<(String, String)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<_, _>>()?;
-        let mut moved = 0;
-        for (key, path) in rows {
-            let copy = dir.join(format!("{key}.epub"));
-            if !Path::new(&path).is_file() && copy.is_file() {
-                conn.execute(
-                    "UPDATE books SET path = ?1 WHERE key = ?2",
-                    rusqlite::params![copy.to_string_lossy(), key],
-                )?;
-                moved += 1;
-            }
+        let rows: Vec<(String, String)> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare("SELECT key, path FROM books")?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        // Stat outside the lock, then repoint in one transaction.
+        let moved: Vec<(String, PathBuf)> = rows
+            .into_iter()
+            .map(|(key, path)| {
+                let copy = dir.join(format!("{key}.epub"));
+                (key, path, copy)
+            })
+            .filter(|(_, path, copy)| !Path::new(path).is_file() && copy.is_file())
+            .map(|(key, _, copy)| (key, copy))
+            .collect();
+        if moved.is_empty() {
+            return Ok(0);
         }
-        Ok(moved)
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        for (key, copy) in &moved {
+            tx.execute(
+                "UPDATE books SET path = ?1 WHERE key = ?2",
+                rusqlite::params![copy.to_string_lossy(), key],
+            )?;
+        }
+        tx.commit()?;
+        Ok(moved.len())
     }
 
     /// Forget a book: its library row, shelf places and annotations.
@@ -100,8 +112,13 @@ fn is_book_key(key: &str) -> bool {
 
 /// Remove the app's own copy of a book and its covers. Files that are already gone are fine.
 fn remove_book_files(import_dir: &Path, covers: &Path, key: &str) {
+    let _ = std::fs::remove_file(import_dir.join(format!("{key}.epub")));
+    remove_covers(covers, key);
+}
+
+/// Remove a book's generated and custom covers.
+pub(crate) fn remove_covers(covers: &Path, key: &str) {
     for file in [
-        import_dir.join(format!("{key}.epub")),
         covers.join(format!("{key}.jpg")),
         crate::edits::custom_cover(covers, key),
     ] {

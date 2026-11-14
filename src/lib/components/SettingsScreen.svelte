@@ -30,6 +30,8 @@
     onaddfolder,
     onremovefolder,
     onrescan,
+    removed = 0,
+    onrestoreremoved = () => {},
     autoUpdate,
     onautoupdate,
     importMode,
@@ -58,6 +60,9 @@
     onaddfolder: () => void;
     onremovefolder: (id: number) => void;
     onrescan: () => void;
+    /** Books removed from the library whose files were kept (#136). */
+    removed?: number;
+    onrestoreremoved?: () => void;
     /** Null where the system updates the app (Linux packages, Flatpak, app stores). */
     autoUpdate: boolean | null;
     onautoupdate: (auto: boolean) => void;
@@ -470,6 +475,20 @@
               Add a Calibre library's folder to use its metadata and covers. Removing a folder keeps reading progress;
               only unopened books leave.
             </p>
+            {#if removed}
+              <div class="row" data-testid="removed-books">
+                <div class="text">
+                  <div class="label">Removed books</div>
+                  <div class="hint">
+                    {removed === 1 ? "1 book was" : `${removed} books were`} removed from the library. The files are where
+                    they were.
+                  </div>
+                </div>
+                <div class="control">
+                  <button class="action" data-testid="restore-removed" onclick={onrestoreremoved}>Restore</button>
+                </div>
+              </div>
+            {/if}
           {/if}
           {#if textIndex && textIndex.total}
             <div class="row" data-testid="text-index-status">

@@ -6,7 +6,7 @@
 // the E2E-only `__chibaTest.openPath` hook, which uses the same Rust registration and
 // `book://` protocol as the dialog, drag-drop and file-association paths.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -381,6 +381,69 @@ test("library folders are watched: added and deleted books update the shelves (#
       // ...and a deleted, never-opened book leaves.
       rmSync(join(dir, "one.epub"));
       await app.waitFor(`const t = (() => { ${shelfTitles} })(); return !t.includes("Watched Shelf One") && t`, 30_000);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("removing a book: from the library only, or its file to the bin (#136)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "chiba-remove-"));
+  uniqueEpub("kindle-tables", "Removable Keep File", join(dir, "keep.epub"));
+  uniqueEpub("rtl", "Removable To Bin", join(dir, "bin.epub"));
+  const shelfTitles = `return [...document.querySelectorAll('[data-testid="book-card"]')].map((c) => c.textContent).join("|")`;
+  const shelf = (check: string) => `const t = (() => { ${shelfTitles} })(); return (${check}) && t`;
+  const removeVia = async (app: AppSession, title: string, choice: string) => {
+    await app.exec(
+      `[...document.querySelectorAll('[data-testid="book-card"]')].find((c) => c.textContent.includes(arguments[0])).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 300, clientY: 300 }))`,
+      title,
+    );
+    await click(app, '[data-testid="menu-remove"]');
+    await click(app, `[data-testid="${choice}"]`);
+  };
+  try {
+    await withApp("remove", async (app) => {
+      await app.waitFor(`return !!window.__chibaTest`);
+      await app.execAsync(
+        `window.__chibaTest.addFolder(arguments[0]).then(() => done(true), (e) => done(String(e)))`,
+        dir,
+      );
+      await app.waitFor(shelf(`t.includes("Removable Keep File") && t.includes("Removable To Bin")`), 30_000);
+
+      // From the library only: the book leaves the shelves and its file stays.
+      await removeVia(app, "Removable Keep File", "menu-remove-library");
+      await app.waitFor(shelf(`!t.includes("Removable Keep File")`));
+      assert.ok(existsSync(join(dir, "keep.epub")), "the file is kept");
+      // The watcher re-indexes the touched file; a later arrival shows the folder was scanned.
+      const later = new Date(Date.now() + 5000);
+      utimesSync(join(dir, "keep.epub"), later, later);
+      uniqueEpub("basic", "Removable Marker", join(dir, "marker.epub"));
+      await app.waitFor(shelf(`t.includes("Removable Marker")`), 30_000);
+      await new Promise((r) => setTimeout(r, 1000));
+      assert.ok(
+        !(await app.exec<string>(shelfTitles)).includes("Removable Keep File"),
+        "a rescan doesn't bring it back",
+      );
+
+      // Settings offers it back.
+      await openSettingsSection(app, "library");
+      assert.match(
+        await app.waitFor<string>(`return document.querySelector('[data-testid="removed-books"]')?.textContent`),
+        /1 book was removed/,
+      );
+      await click(app, '[data-testid="restore-removed"]');
+      await app.waitFor(`return !document.querySelector('[data-testid="removed-books"]')`);
+      await click(app, '[data-testid="settings-back"]');
+      await app.waitFor(shelf(`t.includes("Removable Keep File")`));
+
+      // To the bin, from the card's ⋯ button: the book leaves and so does its file.
+      await app.exec(
+        `[...document.querySelectorAll('[data-testid="book-card"]')].find((c) => c.textContent.includes("Removable To Bin")).parentElement.querySelector('[data-testid="book-more"]').click()`,
+      );
+      await click(app, '[data-testid="menu-remove"]');
+      await click(app, '[data-testid="menu-remove-file"]');
+      await app.waitFor(shelf(`!t.includes("Removable To Bin")`));
+      assert.ok(!existsSync(join(dir, "bin.epub")), "the file went to the bin");
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });

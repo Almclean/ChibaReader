@@ -118,6 +118,11 @@ export const importDropped = async (file: File) =>
   invoke<ImportResult>("library_import_data", await file.arrayBuffer());
 /** iPad: delete an imported book and everything kept for it. */
 export const deleteBook = (key: string) => invoke("library_delete_book", { key });
+/** Desktop (#136): take a book off the shelves, keeping its file, or move the file to the system bin. */
+export const removeBook = (key: string, deleteFile: boolean) => invoke("library_remove_book", { key, deleteFile });
+export const removedCount = () => invoke<number>("library_removed_count").catch(() => 0);
+/** Put every removed book back on the shelves. */
+export const restoreRemoved = () => invoke<number>("library_restore_removed");
 
 /** Cached cover thumbnail, served by the `book://` protocol. */
 /** `version` changes when a cover is edited, so the webview does not show a cached image. */
@@ -173,8 +178,8 @@ export async function chooseCover(key: string): Promise<boolean> {
     filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "gif"] }],
   });
   if (typeof path !== "string") return false;
-  const bytes = await invoke<number[]>("read_image_file", { path });
-  await invoke("book_set_cover", { key, bytes });
+  // Rust reads the file itself: the image never crosses the IPC bridge.
+  await invoke("book_set_cover_file", { key, path });
   return true;
 }
 
@@ -242,7 +247,8 @@ export async function saveExport(defaultName: string, ext: "md" | "csv" | "png",
   const path = await save({ defaultPath: defaultName, filters: [{ name: names[ext], extensions: [ext] }] });
   if (!path) return false;
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
-  await invoke("write_export", { path, contents: Array.from(bytes) });
+  // Raw body: as JSON the bytes would be an array of numbers. Header values must be ASCII.
+  await invoke("write_export", bytes, { headers: { path: encodeURIComponent(path) } });
   return true;
 }
 

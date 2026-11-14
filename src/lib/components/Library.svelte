@@ -61,7 +61,8 @@
     importMode?: boolean;
     onimport?: () => void;
     onremovefolder: (id: number) => void;
-    ondeletebook?: (key: string) => void;
+    /** `deleteFile`: desktop only, also move the file to the system bin (#136). */
+    ondeletebook?: (key: string, deleteFile: boolean) => void;
     onrescan: () => void;
     onshelfcreate?: (name: string, rule: string | null) => void;
     onshelfrename?: (id: number, name: string) => void;
@@ -72,7 +73,7 @@
   } = $props();
 
   // Full-text search (#38): the same search box also searches inside books, debounced.
-  let textHits = $state<TextHit[]>([]);
+  let textHits = $state.raw<TextHit[]>([]);
   let textQuery = $state("");
   let textTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
@@ -154,13 +155,14 @@
 
   // Context menu: put a book on collections.
   let menu = $state<{ x: number; y: number; book: LibraryBook } | null>(null);
-  /** The menu is asking whether to delete its book. */
+  /** The menu is asking whether to delete (iPad) or remove (desktop) its book. */
   let deleting = $state(false);
+  const binName = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash";
   function placeMenu(x: number, y: number, book: LibraryBook) {
     deleting = false;
     menu = {
       x: Math.min(x, innerWidth - 240),
-      y: Math.max(12, Math.min(y, innerHeight - (importMode ? 340 : 220))),
+      y: Math.max(12, Math.min(y, innerHeight - (importMode ? 340 : 260))),
       book,
     };
   }
@@ -170,6 +172,12 @@
     const r = target.getBoundingClientRect();
     // Keyboard (context menu key / Shift+F10) reports 0,0: anchor to the card instead.
     placeMenu(e.clientX || r.left + r.width / 2, e.clientY || r.top + 24, book);
+  }
+
+  /** The ⋯ button on a card (#136): the menu opens below it, right-aligned. */
+  function openMenuFrom(button: HTMLElement, book: LibraryBook) {
+    const r = button.getBoundingClientRect();
+    placeMenu(Math.max(12, r.right - 230), r.bottom + 4, book);
   }
 
   // iPad has no right click: touching and holding a card opens the same menu.
@@ -460,7 +468,13 @@
           <h2 class="kicker small">CONTINUE READING</h2>
           <div class="strip">
             {#each continueReading as b (b.key)}
-              <button class="mini glow-hover" onclick={() => onopen(b.path)} title={displayTitle(b)}>
+              <button
+                class="mini glow-hover"
+                onclick={() => onopen(b.path)}
+                oncontextmenu={(e) => openMenu(e, b)}
+                aria-haspopup="menu"
+                title={displayTitle(b)}
+              >
                 <span class="mcover holo">
                   {#if b.hasCover}<img
                       src={coverUrl(b.key, coverVersions[b.key] ?? 0)}
@@ -604,6 +618,19 @@
                   </span>
                   {#if view === "list"}<span class="lpct">{b.fraction > 0 ? `${pct(b.fraction)}%` : ""}</span>{/if}
                 </button>
+                {#if !importMode}
+                  <!-- Right-click finds the same menu, but nothing on screen says so; a missing
+                       book's card is disabled and gets no right-click at all. -->
+                  <button
+                    class="more"
+                    tabindex="-1"
+                    data-testid="book-more"
+                    aria-label="More options for {displayTitle(b)}"
+                    aria-haspopup="menu"
+                    aria-expanded={menu?.book.key === b.key}
+                    onclick={(e) => openMenuFrom(e.currentTarget, b)}><Icon name="more" size={16} /></button
+                  >
+                {/if}
               </div>
             {/each}
             {#if view === "grid"}<span class="shelf" aria-hidden="true"></span>{/if}
@@ -627,17 +654,45 @@
       onkeydown={(e) => e.key === "Escape" && (menu = null)}
     >
       <p class="mtitle">{displayTitle(book)}</p>
-      {#if deleting}
+      {#if deleting && importMode}
         <p class="mconfirm">Delete this book and its highlights and notes from this iPad?</p>
         <button
           role="menuitem"
           class="danger"
           data-testid="menu-delete-confirm"
           onclick={() => {
-            ondeletebook(book.key);
+            ondeletebook(book.key, true);
             menu = null;
           }}><span class="check"></span>Delete</button
         >
+        <button role="menuitem" onclick={() => (deleting = false)}><span class="check"></span>Cancel</button>
+      {:else if deleting}
+        <p class="mconfirm">
+          {#if book.exists}
+            Removing from the library keeps the file. Moving it to the {binName} also deletes its highlights and notes.
+          {:else}
+            Its file is missing. Remove it from the library?
+          {/if}
+        </p>
+        <button
+          role="menuitem"
+          data-testid="menu-remove-library"
+          onclick={() => {
+            ondeletebook(book.key, false);
+            menu = null;
+          }}><span class="check"></span>Remove from library</button
+        >
+        {#if book.exists}
+          <button
+            role="menuitem"
+            class="danger"
+            data-testid="menu-remove-file"
+            onclick={() => {
+              ondeletebook(book.key, true);
+              menu = null;
+            }}><span class="check"></span>Move file to {binName}</button
+          >
+        {/if}
         <button role="menuitem" onclick={() => (deleting = false)}><span class="check"></span>Cancel</button>
       {:else}
         <button role="menuitem" onclick={() => (onopen(book.path), (menu = null))}
@@ -669,6 +724,10 @@
         {#if importMode}
           <button role="menuitem" class="danger" data-testid="menu-delete" onclick={() => (deleting = true)}
             ><span class="check"></span>Delete Book…</button
+          >
+        {:else}
+          <button role="menuitem" class="danger" data-testid="menu-remove" onclick={() => (deleting = true)}
+            ><span class="check"></span>Remove…</button
           >
         {/if}
       {/if}
@@ -1109,7 +1168,10 @@
     background: var(--surface);
   }
   .menu .danger {
-    color: light-dark(#b3203f, #ff8fa3);
+    color: #ff8fa3;
+  }
+  :global(html[data-scheme="light"]) .menu .danger {
+    color: #b3203f;
   }
   .mconfirm {
     margin: 0 8px 8px;
@@ -1367,6 +1429,42 @@
   }
   .cell {
     flex: none;
+    position: relative;
+  }
+  .more {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 1;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--raised) 88%, transparent);
+    color: var(--ui);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+  .cell:hover .more,
+  .cell:focus-within .more,
+  .more[aria-expanded="true"],
+  .card:disabled + .more {
+    opacity: 1;
+  }
+  .more:hover {
+    background: var(--surface);
+  }
+  .more:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .rows.list .more {
+    top: 50%;
+    transform: translateY(-50%);
   }
   .card {
     display: flex;

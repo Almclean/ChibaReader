@@ -21,6 +21,9 @@
     importBooks,
     importDropped,
     deleteBook,
+    removeBook as removeFromLibrary,
+    removedCount,
+    restoreRemoved,
     usesImport,
     addLibraryFolder,
     libraryBooks,
@@ -46,6 +49,7 @@
     bookOpened,
     saveProgress,
   } from "$lib/books";
+  import { scanRefresher } from "$lib/library";
   import { fontById, fontFaceCss } from "$lib/fonts";
   import {
     applyTheme,
@@ -155,8 +159,8 @@
   let error = $state<string | null>(null);
   let loading = $state(false);
   let dragging = $state(false);
-  let library = $state<LibraryBook[]>([]);
-  let folders = $state<LibraryFolder[]>([]);
+  let library = $state.raw<LibraryBook[]>([]);
+  let folders = $state.raw<LibraryFolder[]>([]);
   /** iPad: books are imported instead of read from folders. */
   let importMode = $state(false);
   /** Mobile builds are touch-first. Desktop never turns this on, even on a touchscreen. */
@@ -172,7 +176,7 @@
   const modifier = isMac ? "⌘" : "Ctrl+";
   const comma = isMac ? "," : "comma";
   let scan = $state<ScanProgress | null>(null);
-  let shelves = $state<ShelfDef[]>([]);
+  let shelves = $state.raw<ShelfDef[]>([]);
   let textIndex = $state<TextIndexStatus | null>(null);
 
   /** Open a book at a full-text match (#38): the chapter, then the first match in it. */
@@ -188,6 +192,7 @@
   function openSettings() {
     panel = "none";
     settingsOpen = true;
+    if (!importMode) removedCount().then((n) => (removed = n));
   }
 
   async function closeSettings() {
@@ -201,7 +206,7 @@
   let image = $state<ImageDetail | null>(null);
 
   // Annotations (#42, #46, #47) ----------------------------------------------------------------
-  let annotations = $state<Annotation[]>([]);
+  let annotations = $state.raw<Annotation[]>([]);
   /** Selected text, or a clicked highlight (then `annotation` is set). */
   let selection = $state<(Selection & { annotation?: Annotation }) | null>(null);
   let notesOpen = $state(false);
@@ -344,7 +349,11 @@
     if (!location || !bookKey) return;
     const here = bookmarks.find((b) => b.cfi === bookmarkHere);
     if (here) await removeAnnotation(here.id);
-    else await saveAnnotation(blank("bookmark", location.cfi, location.tocLabel ?? null));
+    else {
+      // The bookmark marks this page's start: keep that in view when a panel or resize re-lays it out.
+      reader?.holdPage();
+      await saveAnnotation(blank("bookmark", location.cfi, location.tocLabel ?? null));
+    }
   }
 
   function openCard() {
@@ -629,23 +638,34 @@
     }
   }
 
-  async function removeBook(key: string) {
+  /** iPad deletes its own copy; desktop removes from the library, or moves the file to the bin (#136). */
+  async function removeBook(key: string, deleteFile: boolean) {
     try {
-      await deleteBook(key);
+      await (importMode ? deleteBook(key) : removeFromLibrary(key, deleteFile));
     } catch (e) {
       error = friendly(e);
     }
     await refreshRecent();
   }
 
+  /** Books removed from the library but not from disk, offered back in Settings. */
+  let removed = $state(0);
+  async function restoreRemovedBooks() {
+    try {
+      await restoreRemoved();
+    } catch (e) {
+      error = friendly(e);
+    }
+    removed = await removedCount();
+    await refreshRecent();
+  }
+
   // Scan progress: refresh the shelves as books arrive (at most twice a second) and at the end.
-  let lastLibraryRefresh = 0;
+  // An unchanged rescan (every startup) adds nothing, so it only reloads once, when it finishes.
+  const scanNeedsRefresh = scanRefresher(500);
   function onScan(p: ScanProgress) {
     scan = p;
-    if (p.finished || performance.now() - lastLibraryRefresh > 500) {
-      lastLibraryRefresh = performance.now();
-      refreshRecent();
-    }
+    if (scanNeedsRefresh(p, performance.now())) refreshRecent();
   }
 
   async function backToLibrary() {
@@ -1481,6 +1501,8 @@
     onaddfolder={addFolder}
     onremovefolder={removeFolder}
     onrescan={() => rescanLibrary()}
+    {removed}
+    onrestoreremoved={restoreRemovedBooks}
     autoUpdate={updatePrefs?.auto ?? null}
     onautoupdate={setAutoUpdate}
     {importMode}
