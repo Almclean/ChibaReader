@@ -105,11 +105,10 @@ npm run test:e2e
 
 ## How ChibaReader is distributed
 
-- **Desktop (Windows, macOS, Linux) is free.** Signed installers are on the Releases page, with auto-update.
+- **Desktop (Windows, macOS, Linux) is free.** Installers are published on the Releases page.
 - **The iOS app is paid**, on the App Store. There is no free iOS version; the free desktop app is the way to try it.
-- **Optional modules are paid, sold one by one:** read-aloud with neural voices, sync, and the AI companion. Their
-  source is in a separate private repository, not here. This repo has their UI and stubs that report the module as
-  not built in, so a build from this repo has every free feature and none of the paid modules.
+- **Optional paid modules are planned, sold one by one:** read-aloud with neural voices, sync, and the AI companion.
+  Their source will live in a separate private repository, not here. A build from this repo has every free feature.
 - **You may build the app from source yourself,** for any platform including your own iOS device, under the MIT
   License.
 

@@ -16,9 +16,9 @@ contributions are accepted under.
 Please open an issue before starting a large change or a new feature, so we can agree on the approach first. Some
 things are out of scope here:
 
-- **Premium modules.** Read-aloud with neural voices, sync and the AI companion are paid modules whose source lives
-  in a separate private repository. This repo has only their stubs and UI (see [README](README.md#how-chibareader-is-distributed)).
-  Changes to the stubs, the UI or the free features around them are welcome.
+- **Premium modules.** Read-aloud with neural voices, sync and the AI companion are planned as paid modules whose
+  source will live in a separate private repository (see [README](README.md#how-chibareader-is-distributed)).
+  Changes to the free features around them are welcome.
 - **New themes or a redesign** without a prior discussion. The look follows [docs/PRD.md](docs/PRD.md) and
   [docs/design/inspiration.md](docs/design/inspiration.md).
 - **DRM.** ChibaReader opens DRM-free EPUBs only, and won't remove or work around DRM.
