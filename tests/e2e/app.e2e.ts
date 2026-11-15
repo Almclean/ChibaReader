@@ -711,7 +711,19 @@ test("highlights, notes, bookmarks and quote cards (#42, #47)", async () => {
     await app.waitFor(
       `const c = document.querySelector('[data-testid="quote-canvas"]'); return !!c && c.width === 1080 && c.height >= 560`,
     );
+    // The position is saved once it has been still for a moment, and the panel's re-layout keeps
+    // moving it until just now. The app is killed here, not quit: without this wait the relaunch
+    // reopens at an earlier test's position, whose re-layout can start a page after the bookmark.
+    const stored = () =>
+      app.execAsync<boolean>(
+        `const here = window.__chibaTest.readerState().location?.cfi;
+         window.__TAURI_INTERNALS__.invoke("open_book", { path: arguments[0] })
+           .then((b) => done(!!here && b.saved?.cfi === here), () => done(false))`,
+        fixture("long-chapter"),
+      );
+    for (let i = 0; i < 50 && !(await stored()); i++) await new Promise((r) => setTimeout(r, 100));
     await logReaderState(app, "before-relaunch");
+    assert.ok(await stored(), "the reading position was saved");
   });
   await withApp("annotations-2", async (app) => {
     await openBook(app, "long-chapter");
