@@ -663,8 +663,22 @@ test("pictures open in a zoomable lightbox (#44)", async () => {
   });
 });
 
+/** Print the reader's position, its bookmarks and the stored position, so a red run on CI can be
+ *  compared with a green one (#42, #73). */
+async function logReaderState(app: AppSession, label: string) {
+  const state = await app.exec(`return window.__chibaTest.readerState()`).catch((e) => String(e));
+  const saved = await app
+    .execAsync(
+      `window.__TAURI_INTERNALS__.invoke("open_book", { path: arguments[0] }).then((b) => done(b.saved), (e) => done(String(e)))`,
+      fixture("long-chapter"),
+    )
+    .catch((e) => String(e));
+  console.log(`reader-state ${label} ${JSON.stringify({ saved, state })}`);
+}
+
 test("highlights, notes, bookmarks and quote cards (#42, #47)", async () => {
   const items = `document.querySelectorAll('[data-testid="annotation-item"]')`;
+  const pressed = `return document.querySelector('[data-testid="bookmark-button"]').getAttribute("aria-pressed") === "true"`;
   await withApp("annotations-1", async (app) => {
     await openBook(app, "long-chapter");
     await app.waitFor<string>(title);
@@ -681,9 +695,8 @@ test("highlights, notes, bookmarks and quote cards (#42, #47)", async () => {
     await click(app, '[data-testid="note-save"]');
     // Bookmark this page.
     await click(app, '[data-testid="bookmark-button"]');
-    await app.waitFor(
-      `return document.querySelector('[data-testid="bookmark-button"]').getAttribute("aria-pressed") === "true"`,
-    );
+    await app.waitFor(pressed);
+    await logReaderState(app, "bookmarked");
     // The notes panel lists all three.
     await click(app, '[data-testid="notes-button"]');
     await app.waitFor(`return ${items}.length === 3`);
@@ -698,15 +711,21 @@ test("highlights, notes, bookmarks and quote cards (#42, #47)", async () => {
     await app.waitFor(
       `const c = document.querySelector('[data-testid="quote-canvas"]'); return !!c && c.width === 1080 && c.height >= 560`,
     );
+    await logReaderState(app, "before-relaunch");
   });
   await withApp("annotations-2", async (app) => {
     await openBook(app, "long-chapter");
     await app.waitFor<string>(title);
+    await logReaderState(app, "reopened");
     await click(app, '[data-testid="notes-button"]');
     await app.waitFor(`return ${items}.length === 3`);
     // Unbookmark from the toolbar: the panel follows.
-    await app.waitFor(
-      `return document.querySelector('[data-testid="bookmark-button"]').getAttribute("aria-pressed") === "true"`,
+    await app.waitFor(pressed).then(
+      () => logReaderState(app, "restored"),
+      async (e) => {
+        await logReaderState(app, "restored-failed");
+        throw e;
+      },
     );
     await click(app, '[data-testid="bookmark-button"]');
     await app.waitFor(`return ${items}.length === 2`);
