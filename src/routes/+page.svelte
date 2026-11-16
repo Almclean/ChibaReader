@@ -491,6 +491,14 @@
         { extraCss: fontFaceCss(), footnoteHost: noteHost, touch },
       );
       reader.searchColor = theme.page.highlights[0];
+      if (import.meta.env.VITE_E2E === "true") {
+        e2eLog.length = 0;
+        e2eLog.push({ t: Math.round(performance.now()), open: book.saved?.cfi ?? null });
+        reader.view.addEventListener("relocate", (e) => {
+          const d = (e as CustomEvent<{ reason?: string; cfi?: string }>).detail;
+          e2eLog.push({ t: Math.round(performance.now()), reason: d.reason, cfi: d.cfi });
+        });
+      }
       reader.addEventListener("relocate", (e) => onRelocate((e as CustomEvent<ReaderLocation>).detail));
       reader.addEventListener("footnote", (e) => (footnote = (e as CustomEvent<{ href: string }>).detail.href));
       reader.addEventListener(
@@ -802,8 +810,14 @@
     columnCount = reader?.columnCount ?? 1;
     const key = bookKey;
     clearTimeout(saveTimer);
-    if (key) saveTimer = setTimeout(() => saveProgress(key, loc.cfi, loc.fraction).catch(() => {}), 400);
+    if (key)
+      saveTimer = setTimeout(() => {
+        if (import.meta.env.VITE_E2E === "true") e2eLog.push({ t: Math.round(performance.now()), save: loc.cfi });
+        saveProgress(key, loc.cfi, loc.fraction).catch(() => {});
+      }, 400);
   }
+  /** E2E builds only: what the reader did, for diagnosing position and bookmark failures (#42). */
+  const e2eLog: Record<string, unknown>[] = [];
 
   const friendly = (e: unknown) => {
     // Rust registration errors (strings) are already written for people; pass them through.
@@ -1192,6 +1206,27 @@
           spoken: () => spokenLog,
           readAloudState: () => readAloud,
           bookFlow: () => reader?.view.renderer?.getAttribute("flow") ?? null,
+          // Where the reader is and what it thinks is bookmarked there (#42), for failure reports.
+          readerState: () => {
+            const r = reader?.view.renderer as unknown as
+              (Element & { page?: number; pages?: number; size?: number; start?: number }) | undefined;
+            const box = (el: Element | null | undefined) => {
+              const b = el?.getBoundingClientRect();
+              return b ? [b.x, b.y, b.width, b.height].map((n) => Math.round(n * 100) / 100) : null;
+            };
+            return {
+              location: reader?.location ?? null,
+              annotationsLoaded: annotations.length,
+              bookmarks: bookmarks.map((b) => b.cfi),
+              bookmarkHere,
+              onPage: reader ? reader.bookmarksOnPage(bookmarks.map((b) => b.cfi)) : [],
+              renderer: r ? { page: r.page, pages: r.pages, size: r.size, start: r.start, box: box(r) } : null,
+              frame: box(container),
+              window: [innerWidth, innerHeight, devicePixelRatio],
+              notesOpen,
+              log: e2eLog.slice(-40),
+            };
+          },
         },
       });
 
