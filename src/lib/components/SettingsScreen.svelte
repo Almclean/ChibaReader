@@ -93,6 +93,13 @@
 
   let active = $state<(typeof sections)[number]["id"]>("appearance");
   const section = $derived(sections.find((s) => s.id === active)!);
+  // Third-party licences (#155): a page inside Updates and about. The build writes the text into
+  // the front end (scripts/licences.mjs), so it is there offline and on every platform.
+  let licences = $state<{ open: boolean; text: string | null; failed: boolean }>({
+    open: false,
+    text: null,
+    failed: false,
+  });
 
   let root: HTMLDivElement;
   let scroller: HTMLDivElement;
@@ -105,7 +112,22 @@
 
   function show(id: typeof active) {
     active = id;
+    licences.open = false;
     scroller.scrollTop = 0;
+  }
+
+  async function openLicences() {
+    licences.open = true;
+    scroller.scrollTop = 0;
+    if (licences.text !== null) return;
+    licences.failed = false;
+    try {
+      const res = await fetch("/third-party-licences.txt");
+      if (!res.ok) throw new Error(String(res.status));
+      licences.text = await res.text();
+    } catch {
+      licences.failed = true;
+    }
   }
 
   type Option = { label: string; on: boolean; pick: () => void; font?: string };
@@ -239,12 +261,27 @@
       </nav>
 
       <section aria-labelledby="settings-title">
-        <h1 id="settings-title">{section.label}</h1>
+        <h1 id="settings-title">{licences.open ? "Third-party licences" : section.label}</h1>
         <p class="intro">
-          {importMode && active === "library" ? "Books you import are kept inside the app." : section.intro}
+          {licences.open
+            ? "ChibaReader is built with this open-source software, under these terms."
+            : importMode && active === "library"
+              ? "Books you import are kept inside the app."
+              : section.intro}
         </p>
 
-        {#if active === "appearance"}
+        {#if licences.open}
+          <button class="action" onclick={() => (licences.open = false)} data-testid="licences-back"
+            >Back to {section.label}</button
+          >
+          {#if licences.failed}
+            <p class="note bad" role="alert">The licence list couldn't be loaded.</p>
+          {:else if licences.text === null}
+            <p class="note">Loading…</p>
+          {:else}
+            <pre class="licences" data-testid="licences-text">{licences.text}</pre>
+          {/if}
+        {:else if active === "appearance"}
           <div class="row">
             <div class="text">
               <div class="label">Theme</div>
@@ -537,6 +574,15 @@
           {/if}
           {@render info("Version", version || "Unknown", undefined, "settings-version")}
           {@render info("Licence", "MIT")}
+          <div class="row">
+            <div class="text">
+              <div class="label">Third-party licences</div>
+              <div class="hint">The open-source software inside ChibaReader, and its terms.</div>
+            </div>
+            <div class="control">
+              <button class="action" onclick={openLicences} data-testid="settings-licences">View</button>
+            </div>
+          </div>
         {/if}
       </section>
     </div>
@@ -820,6 +866,21 @@
   }
   .note.bad {
     color: var(--ui);
+  }
+  .licences {
+    margin: 20px 0 0;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ui);
+    font:
+      12px/1.5 "JetBrains Mono Variable",
+      ui-monospace,
+      monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
   button:focus-visible,
   input:focus-visible,

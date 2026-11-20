@@ -933,6 +933,25 @@ test("update checks can be turned off, and stay off (#61)", async () => {
   });
 });
 
+test("the app shows the third-party licences the build bundled (#155)", async () => {
+  await withApp("licences", async (app) => {
+    await app.waitFor(`return !!window.__chibaTest`);
+    await openSettingsSection(app, "about");
+    await app.waitFor(`return !!document.querySelector('[data-testid="settings-licences"]')`);
+    await click(app, '[data-testid="settings-licences"]');
+    const text = await app.waitFor<string>(
+      `return document.querySelector('[data-testid="licences-text"]')?.textContent || null`,
+    );
+    // The hand-maintained notices, a Rust crate, an npm package and a vendored library, each
+    // with licence text.
+    for (const expected of ["WordNet 3.1", "tauri ", "svelte ", "foliate-js", "Apache License", "SIL OPEN FONT"]) {
+      assert.ok(text.includes(expected), `licences should mention ${expected}`);
+    }
+    await click(app, '[data-testid="licences-back"]');
+    await app.waitFor(`return !!document.querySelector('[data-testid="settings-version"]')`);
+  });
+});
+
 test("the settings screen applies changes, remembers them and keeps keys from the book (#119)", async () => {
   const fontSize = `document.querySelector('[data-testid="setting-font-size"]')`;
   const online = `document.querySelector('[data-testid="setting-online-lookup"]')`;

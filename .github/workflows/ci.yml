@@ -56,7 +56,7 @@ jobs:
             # change that could affect those. If the comparison fails, it runs anyway.
             if [ "$EVENT" = push ] && files=$(gh api --paginate "$COMPARE" --jq '.files[].filename'); then
               files=$(grep -v '^src-tauri/gen/apple/' <<<"$files" || true)
-              if ! grep -qE '^(src-tauri/|package(-lock)?\.json$|scripts/build-dictionary\.mjs$|\.github/workflows/ci\.yml$)' <<<"$files"; then
+              if ! grep -qE '^(src-tauri/|package(-lock)?\.json$|scripts/(build-dictionary|licences)\.mjs$|\.github/workflows/ci\.yml$)' <<<"$files"; then
                 app=$desktop
               fi
             fi
@@ -78,6 +78,8 @@ jobs:
       - run: npm run lint
       - run: npm run check
       - run: npm run test:unit
+      # Every npm package and linked Rust crate has an allowed licence (#155). Uses the runner's cargo.
+      - run: npm run licences:check
 
   engines:
     name: Engines (${{ matrix.os }})

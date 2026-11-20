@@ -30,7 +30,8 @@
     "screenshots": "node tests/e2e/fetch-edgedriver.ts && node tests/e2e/screenshots.ts",
     "version:set": "node scripts/version.mjs",
     "test:visual": "playwright test --config playwright.visual.config.ts",
-    "dictionary": "node scripts/build-dictionary.mjs --force"
+    "dictionary": "node scripts/build-dictionary.mjs --force",
+    "licences:check": "node scripts/licences.mjs --check"
   },
   "license": "MIT",
   "dependencies": {
