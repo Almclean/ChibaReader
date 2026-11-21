@@ -95,10 +95,18 @@ The Linux job repackages the `.deb` as a Flatpak on the GNOME runtime (`flatpak/
 attaches `ChibaReader_<version>_x86_64.flatpak` to the release. It reads library folders in your home folder and under
 `/media`, `/run/media` and `/mnt`, read-only. Exports and opened files go through the file chooser portal.
 
-To build it locally on Linux, copy a release `.deb` to `flatpak/chibareader.deb`, then run:
+`flatpak/build.sh` does the build, in the release workflow and locally. It uses Flathub's own flatpak-builder
+(`org.flatpak.Builder`), not the distribution's (#144): Ubuntu 22.04's flatpak-builder 1.2.2 composes AppStream with
+`appstream-compose` from inside the SDK, which the GNOME 50 SDK no longer ships, so the Flatpak step failed there.
+The script fails if no AppStream catalog was composed. In a dry run the Flatpak is its own workflow artifact,
+`ChibaReader-Linux-Flatpak`, uploaded after `ChibaReader-Linux`, so a Flatpak failure doesn't lose the other Linux
+installers.
+
+To build it locally on Linux (with `flatpak` installed), pass it a release `.deb`, then install the bundle:
 
 ```sh
-flatpak-builder --user --install-deps-from=flathub --force-clean --install flatpak-build flatpak/dev.chibareader.app.yml
+flatpak/build.sh path/to/ChibaReader_<version>_amd64.deb ChibaReader.flatpak
+flatpak install --user ChibaReader.flatpak
 flatpak run dev.chibareader.app
 ```
 
