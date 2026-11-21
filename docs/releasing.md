@@ -24,6 +24,24 @@ artifacts (`ChibaReader-Windows`, `ChibaReader-macOS`, `ChibaReader-Linux`), and
 Opening an EPUB while ChibaReader is already running hands it to the open window instead of starting a second copy
 (#60).
 
+## Third-party licences (#155)
+
+Every build carries its own licence notices; nothing is copied by hand. `vite build` (run by every `tauri build`,
+desktop and iOS) writes `third-party-licences.txt` into the front end, and Settings → Updates and about →
+**Third-party licences** shows it. It is made by `scripts/licences.mjs` from:
+
+- `THIRD_PARTY_NOTICES.md`: hand-maintained, for vendored code (foliate-js and its copies of zip.js and fflate),
+  fonts and the WordNet data. Update it when you vendor something.
+- Every Rust crate the app links, for all targets (`cargo metadata`), and every npm package in the bundle (the
+  build's own module list), each with the licence files it ships.
+
+The build fails if the list can't be made (no `cargo`), if a dependency's licence is outside the allow-list
+(`ALLOWED` in the script), or if a bundled file outside `node_modules` has no entry in `VENDORED`. So a release
+never ships without notices. Separately, `npm run licences:check` (in CI's lint job and the release's verify job)
+checks every package in `package-lock.json`, development tools included, and every linked crate against the same
+allow-list. GPL, LGPL and AGPL are not allowed, since paid builds statically link a private plugin; a choice such as
+`MIT OR LGPL-2.1-or-later` passes. To read the list without building: `node scripts/licences.mjs --print`.
+
 ## Signing
 
 Every kind of signing is optional: the workflow uses it when its secrets are set and skips it otherwise. Unsigned
