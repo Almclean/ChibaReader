@@ -30,6 +30,19 @@ try {
   const app = await AppSession.launch();
   try {
     await app.waitFor(`return !!window.__chibaTest`);
+    // Library ("The Stacks") in the flagship Neon Noir theme.
+    await app.execAsync(
+      `window.__chibaTest.addFolder(arguments[0]).then(() => done(true), () => done(false))`,
+      join(root, "tests/fixtures/generated"),
+    );
+    await app.waitFor(
+      `return document.querySelector('[data-testid="scan-status"]')?.textContent.includes("Indexed")`,
+      60_000,
+    );
+    await new Promise((r) => setTimeout(r, 800));
+    writeFileSync(join(outDir, "..", "library.png"), Buffer.from(await app.screenshot(), "base64"));
+    console.log("saved library.png");
+
     await app.execAsync(`window.__chibaTest.openPath(arguments[0]).then(() => done(true), () => done(false))`, book);
     await app.waitFor(`return document.querySelector('[data-testid="book-title"]')?.textContent`);
     // Chapter 1 opening, a couple of pages in: real text in both columns.

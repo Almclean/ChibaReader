@@ -1,0 +1,38 @@
+name: Screenshots
+
+# Manually triggered workflow to capture fresh Windows desktop screenshots from the real E2E app build.
+on:
+  workflow_dispatch:
+
+jobs:
+  capture:
+    name: Capture desktop screenshots (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: app
+          save-if: false
+      - run: cargo install tauri-driver --locked
+      - run: npm ci
+      - run: npm run corpus:fetch
+      - run: npm run test:e2e:build
+      - run: npm run screenshots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-screenshots
+          path: |
+            docs/screenshots/library.png
+            docs/screenshots/theme-mixer.png
+            docs/screenshots/typography.png
+            docs/screenshots/themes/*.png
+          retention-days: 7
+          if-no-files-found: error

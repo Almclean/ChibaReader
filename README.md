@@ -71,14 +71,28 @@ over. Formats other than EPUB are ignored.
 
 ## Screenshots
 
+### Desktop (Windows, macOS, Linux)
+
 | Neon Noir                                             | Vellum (light)                                            |
 | ----------------------------------------------------- | --------------------------------------------------------- |
 | ![Neon Noir theme](docs/screenshots/themes/noir.png)  | ![Vellum light theme](docs/screenshots/themes/vellum.png) |
 | **Theme mixer**                                       | **Typography panel**                                      |
 | ![Theme mixer open](docs/screenshots/theme-mixer.png) | ![Typography panel open](docs/screenshots/typography.png) |
 
-All seven themes: [docs/themes.md](docs/themes.md). Book text in the screenshots is _Moby-Dick_ (public domain), from
-the IDPF EPUB 3 samples. Regenerate with `npm run screenshots`.
+All seven themes: [docs/themes.md](docs/themes.md). Book text in the desktop screenshots is _Moby-Dick_ (public domain),
+from the IDPF EPUB 3 samples. Regenerate desktop screenshots with `npm run screenshots`.
+
+### iPad
+
+| The Stacks (Library)                                    | EPUB Reader                                           | PDF Reader                                        | Themes                                                |
+| ------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------- |
+| ![iPad library view](docs/screenshots/ipad/library.png) | ![iPad EPUB reader](docs/screenshots/ipad/reader.png) | ![iPad PDF reader](docs/screenshots/ipad/pdf.png) | ![iPad theme panel](docs/screenshots/ipad/themes.png) |
+
+### iPhone
+
+| The Stacks (Library)                                        | EPUB Reader                                               | PDF Reader                                            | Themes                                                    |
+| ----------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------- |
+| ![iPhone library view](docs/screenshots/iphone/library.png) | ![iPhone EPUB reader](docs/screenshots/iphone/reader.png) | ![iPhone PDF reader](docs/screenshots/iphone/pdf.png) | ![iPhone theme panel](docs/screenshots/iphone/themes.png) |
 
 ## Platforms
 
