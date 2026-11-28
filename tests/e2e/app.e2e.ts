@@ -140,7 +140,7 @@ test("a file that is not an EPUB is rejected by Rust", async () => {
     const message = await app.waitFor<string>(
       `return document.querySelector('[data-testid="error"]')?.textContent?.trim()`,
     );
-    assert.match(message, /not an EPUB/i);
+    assert.match(message, /not a readable EPUB or PDF/i);
   });
 });
 
@@ -250,7 +250,7 @@ test("mixing an interface palette with a page palette applies and persists (#24,
     assert.equal(c.ink, "rgb(61, 47, 32)");
     assert.equal(
       await app.exec(`return getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()`),
-      "#00f0ff",
+      "#ff2e88",
     );
     // The save goes out as the page repaints. Closing before it lands loses it on slower machines.
     const saved = () =>
@@ -289,7 +289,8 @@ test("effects can be turned off, persist, and never touch the reading page (#28,
     const off = await app.waitFor<Record<string, string>>(
       `const d = document.documentElement.dataset; return d.grain === "off" && d.motion === "off" && d`,
     );
-    assert.equal(off.grid, "on");
+    assert.equal(off.grid, "off");
+    assert.equal(off.glow, "on");
     // Mica: offered only where Rust reports support (Windows 11), and active when switched on.
     const micaOffered = await app.exec<boolean>(`return !!document.querySelector('[data-testid="setting-mica"]')`);
     if (micaOffered) {
