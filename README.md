@@ -79,6 +79,10 @@ over. Formats other than EPUB are ignored.
 | **Theme mixer**                                       | **Typography panel**                                      |
 | ![Theme mixer open](docs/screenshots/theme-mixer.png) | ![Typography panel open](docs/screenshots/typography.png) |
 
+**The Stacks (Library)**
+
+![The Stacks library on desktop](docs/screenshots/library.png)
+
 All seven themes: [docs/themes.md](docs/themes.md). Book text in the desktop screenshots is _Moby-Dick_ (public domain),
 from the IDPF EPUB 3 samples. Regenerate desktop screenshots with `npm run screenshots`.
 
