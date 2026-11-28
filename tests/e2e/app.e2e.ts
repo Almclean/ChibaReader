@@ -851,8 +851,8 @@ test("warmth warms the page and schedules switch themes by time of day (#50)", a
     await openBook(app, "basic");
     await app.waitFor<string>(title);
     await click(app, '[data-testid="theme-button"]');
-    await click(app, '[data-testid="preset-archivist"]');
-    const before = await app.waitFor<string>(`const b = (() => { ${pageRgb} })(); return b === "rgb(17, 22, 42)" && b`);
+    await click(app, '[data-testid="preset-noir"]');
+    const before = await app.waitFor<string>(`const b = (() => { ${pageRgb} })(); return b === "rgb(22, 22, 29)" && b`);
     await app.exec(
       `const s = document.querySelector('[data-testid="warmth"]'); s.value = "100"; s.dispatchEvent(new Event("input", { bubbles: true }))`,
     );
@@ -860,7 +860,7 @@ test("warmth warms the page and schedules switch themes by time of day (#50)", a
       `const b = (() => { ${pageRgb} })(); return b !== ${JSON.stringify(before)} && b`,
     );
     const [r, , b] = warmed.match(/\d+/g)!.map(Number);
-    assert.ok(r > 17 && b < 42, `warmer and less blue: ${warmed}`);
+    assert.ok(r > 22 && b < 29, `warmer and less blue: ${warmed}`);
     await app.exec(
       `const s = document.querySelector('[data-testid="warmth"]'); s.value = "0"; s.dispatchEvent(new Event("input", { bubbles: true }))`,
     );

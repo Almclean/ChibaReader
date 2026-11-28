@@ -30,7 +30,7 @@ export interface Schedule {
 export const defaultSchedule: Schedule = {
   mode: "off",
   day: "vellum",
-  night: "archivist",
+  night: "noir",
   dayFrom: "07:00",
   nightFrom: "20:00",
 };

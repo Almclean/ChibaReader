@@ -88,7 +88,7 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
 
 #[cfg(mobile)]
 fn move_to_trash(_path: &Path) -> Result<(), String> {
-    Err("Use Delete Book on iPad.".into())
+    Err("Use Delete Book on this device.".into())
 }
 
 /// Forget a book whose file has gone to the bin: its row, shelves, annotations, covers and text.

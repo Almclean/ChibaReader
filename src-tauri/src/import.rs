@@ -21,26 +21,45 @@ pub struct ImportResult {
     pub paths: Vec<String>,
     /// One message per file that could not be imported.
     pub errors: Vec<String>,
+    /// True when importing stopped at the free-tier library limit on iOS.
+    #[serde(default)]
+    pub limit_reached: bool,
 }
 
 /// The iOS picker returns `file://` URLs, percent-encoded; desktop dialogs return plain paths.
-fn path_from_picker(picked: &str) -> PathBuf {
+pub(crate) fn path_from_picker(picked: &str) -> PathBuf {
     match picked.strip_prefix("file://") {
         Some(rest) => PathBuf::from(crate::books::percent_decode(rest)),
         None => PathBuf::from(picked),
     }
 }
 
-/// Copy one EPUB into `dir` under its fingerprint and return the copy's path. The copy goes
-/// through a temporary name, so an interrupted import never leaves a truncated book behind.
-fn import_copy(source: &Path, dir: &Path) -> Result<PathBuf, String> {
+/// Validate a book file and return `(fingerprint_key, ext)` without copying it yet.
+fn validate_and_fingerprint(source: &Path) -> Result<(String, &'static str), String> {
     let name = source
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "book.epub".into());
-    read_epub(source).map_err(|e| format!("“{name}” is not a readable EPUB: {e}"))?;
+    let ext = if crate::pdf::looks_like_pdf(source).unwrap_or(false) {
+        crate::pdf::read_pdf_meta(source)
+            .map_err(|e| format!("“{name}” is not a readable PDF: {e}"))?;
+        "pdf"
+    } else {
+        read_epub(source).map_err(|e| format!("“{name}” is not a readable EPUB: {e}"))?;
+        "epub"
+    };
     let key = fingerprint(source).map_err(|e| format!("Could not read “{name}”: {e}"))?;
-    let dest = dir.join(format!("{key}.epub"));
+    Ok((key, ext))
+}
+
+/// Copy one validated EPUB or PDF into `dir` under its fingerprint and return the copy's path.
+/// The copy goes through a temporary name, so an interrupted import never leaves a truncated book behind.
+fn copy_validated(source: &Path, dir: &Path, key: &str, ext: &str) -> Result<PathBuf, String> {
+    let name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "book.epub".into());
+    let dest = dir.join(format!("{key}.{ext}"));
     if !dest.is_file() {
         let failed = |e: std::io::Error| format!("Could not import “{name}”: {e}");
         std::fs::create_dir_all(dir).map_err(failed)?;
@@ -51,8 +70,14 @@ fn import_copy(source: &Path, dir: &Path) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
+#[cfg(test)]
+fn import_copy(source: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let (key, ext) = validate_and_fingerprint(source)?;
+    copy_validated(source, dir, &key, ext)
+}
+
 /// Whether `path` is inside `dir`, comparing real paths (iOS reports `/var` for `/private/var`).
-fn is_inside(path: &Path, dir: &Path) -> bool {
+pub(crate) fn is_inside(path: &Path, dir: &Path) -> bool {
     match (std::fs::canonicalize(path), std::fs::canonicalize(dir)) {
         (Ok(path), Ok(dir)) => path.starts_with(dir),
         _ => false,
@@ -72,12 +97,16 @@ impl Store {
         // Stat outside the lock, then repoint in one transaction.
         let moved: Vec<(String, PathBuf)> = rows
             .into_iter()
-            .map(|(key, path)| {
-                let copy = dir.join(format!("{key}.epub"));
-                (key, path, copy)
+            .filter_map(|(key, path)| {
+                if Path::new(&path).is_file() {
+                    return None;
+                }
+                ["epub", "pdf"]
+                    .into_iter()
+                    .map(|ext| dir.join(format!("{key}.{ext}")))
+                    .find(|copy| copy.is_file())
+                    .map(|copy| (key, copy))
             })
-            .filter(|(_, path, copy)| !Path::new(path).is_file() && copy.is_file())
-            .map(|(key, _, copy)| (key, copy))
             .collect();
         if moved.is_empty() {
             return Ok(0);
@@ -112,7 +141,9 @@ fn is_book_key(key: &str) -> bool {
 
 /// Remove the app's own copy of a book and its covers. Files that are already gone are fine.
 fn remove_book_files(import_dir: &Path, covers: &Path, key: &str) {
-    let _ = std::fs::remove_file(import_dir.join(format!("{key}.epub")));
+    for ext in ["epub", "pdf"] {
+        let _ = std::fs::remove_file(import_dir.join(format!("{key}.{ext}")));
+    }
     remove_covers(covers, key);
 }
 
@@ -155,12 +186,63 @@ pub async fn library_import_data<R: tauri::Runtime>(
     let temp = app.path().temp_dir().map_err(|e| e.to_string())?;
     let bytes = bytes.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let path = temp.join(format!("dropped-{}.epub", crate::store::now()));
+        let ext = if crate::pdf::looks_like_pdf_bytes(&bytes) {
+            "pdf"
+        } else {
+            "epub"
+        };
+        let path = temp.join(format!("dropped-{}.{ext}", crate::store::now()));
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-        Ok(import_paths(&app, &[path.to_string_lossy().into_owned()]))
+        let res = import_paths(&app, &[path.to_string_lossy().into_owned()]);
+        let _ = std::fs::remove_file(&path);
+        Ok(res)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn import_paths_with_limit(
+    store: &Store,
+    dir: &Path,
+    covers: &Path,
+    temp: Option<&Path>,
+    paths: &[String],
+    free_limit: Option<usize>,
+) -> ImportResult {
+    let mut result = ImportResult::default();
+    for picked in paths {
+        let source = path_from_picker(picked);
+        let (key, ext) = match validate_and_fingerprint(&source) {
+            Ok(validated) => validated,
+            Err(e) => {
+                result.errors.push(e);
+                continue;
+            }
+        };
+        if let Some(limit) = free_limit {
+            let already_active = store.has_active_book(&key).unwrap_or(false);
+            let active_count = store.active_book_count().unwrap_or(0);
+            if !already_active && active_count >= limit {
+                result.limit_reached = true;
+                if temp.is_some_and(|t| is_inside(&source, t)) {
+                    let _ = std::fs::remove_file(&source);
+                }
+                break;
+            }
+        }
+        match copy_validated(&source, dir, &key, ext) {
+            Ok(copy) => {
+                index_file(store, covers, None, &copy);
+                result.paths.push(copy.to_string_lossy().into_owned());
+                // The picker's temporary copy is ours to clean up; a file anywhere else is not.
+                if temp.is_some_and(|t| is_inside(&source, t)) {
+                    let _ = std::fs::remove_file(&source);
+                }
+            }
+            Err(e) => result.errors.push(e),
+        }
+    }
+    result
 }
 
 /// Copy books into app storage and index them, so they are on the shelves when this returns.
@@ -169,21 +251,12 @@ fn import_paths<R: tauri::Runtime>(app: &AppHandle<R>, paths: &[String]) -> Impo
     let covers = app.state::<CoverDir>().0.clone();
     let store = app.state::<Store>();
     let temp = app.path().temp_dir().ok();
-    let mut result = ImportResult::default();
-    for picked in paths {
-        let source = path_from_picker(picked);
-        match import_copy(&source, &dir) {
-            Ok(copy) => {
-                index_file(&store, &covers, None, &copy);
-                result.paths.push(copy.to_string_lossy().into_owned());
-                // The picker's temporary copy is ours to clean up; a file anywhere else is not.
-                if temp.as_deref().is_some_and(|t| is_inside(&source, t)) {
-                    let _ = std::fs::remove_file(&source);
-                }
-            }
-            Err(e) => result.errors.push(e),
-        }
-    }
+    let free_limit = if cfg!(target_os = "ios") && !crate::pro::is_pro() {
+        Some(crate::pro::FREE_BOOK_LIMIT)
+    } else {
+        None
+    };
+    let result = import_paths_with_limit(&store, &dir, &covers, temp.as_deref(), paths, free_limit);
     crate::search::kick(app);
     result
 }
@@ -196,25 +269,28 @@ pub fn open_from_system<R: tauri::Runtime>(app: &AppHandle<R>, urls: &[tauri::Ur
     let paths: Vec<String> = urls
         .iter()
         .filter_map(|u| u.to_file_path().ok())
-        .filter(|p| {
-            p.extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
-        })
+        .filter(|p| crate::pdf::is_book_ext(p))
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     if paths.is_empty() {
         return;
     }
+    let guard = app.state::<crate::books::PendingOpen>().begin_import();
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let result = import_paths(&app, &paths);
         for path in &paths {
             let _ = std::fs::remove_file(path);
         }
+        if result.limit_reached {
+            crate::pro::present_paywall();
+        }
         if let Some(copy) = result.paths.last() {
-            // Queued for initial_book in case the window isn't listening yet.
-            *app.state::<crate::books::PendingOpen>().0.lock().unwrap() = Some(copy.clone());
+            // Queued for initial_book in case the window isn't listening yet, before waking waiters.
+            guard.finish(Some(copy.clone()));
             let _ = app.emit(crate::OPEN_FILE_EVENT, copy.clone());
+        } else {
+            drop(guard);
         }
     });
 }
@@ -227,7 +303,7 @@ pub async fn library_delete_book<R: tauri::Runtime>(
     key: String,
 ) -> Result<(), String> {
     if !cfg!(mobile) {
-        return Err("Books can only be deleted on iPad.".into());
+        return Err("Books can only be deleted on mobile devices.".into());
     }
     if !is_book_key(&key) {
         return Err("That book could not be identified.".into());
@@ -408,6 +484,69 @@ mod tests {
         assert_eq!(path("moved"), dir.join("moved.epub").to_string_lossy());
         assert_eq!(path("present"), elsewhere);
         assert_eq!(path("lost"), "/old/container/lost.epub");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn free_tier_blocks_11th_book_and_delete_frees_slot() {
+        let root = temp_dir("limit");
+        let (src_dir, books, covers) = (root.join("src"), root.join("books"), root.join("covers"));
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&covers).unwrap();
+        let store = Store::in_memory();
+
+        let sources: Vec<String> = (0..11)
+            .map(|i| {
+                let path = src_dir.join(format!("book-{i}.epub"));
+                write_epub(&path, &format!("Book {i}"), None);
+                path.to_string_lossy().into_owned()
+            })
+            .collect();
+
+        // First 10 books import cleanly under the free cap.
+        let first_ten =
+            import_paths_with_limit(&store, &books, &covers, None, &sources[..10], Some(10));
+        assert!(!first_ten.limit_reached);
+        assert_eq!(first_ten.paths.len(), 10);
+        assert_eq!(store.active_book_count().unwrap(), 10);
+
+        // Re-importing an existing book does not trigger the cap.
+        let dup = import_paths_with_limit(&store, &books, &covers, None, &sources[..1], Some(10));
+        assert!(!dup.limit_reached);
+        assert_eq!(store.active_book_count().unwrap(), 10);
+
+        // Importing a new 11th book stops at the cap and flags limit_reached.
+        let blocked =
+            import_paths_with_limit(&store, &books, &covers, None, &sources[10..], Some(10));
+        assert!(blocked.limit_reached);
+        assert!(blocked.paths.is_empty());
+        assert_eq!(store.active_book_count().unwrap(), 10);
+
+        // Deleting one active book frees a slot so the 11th book can import.
+        let deleted_key = fingerprint(Path::new(&first_ten.paths[0])).unwrap();
+        store.delete_book(&deleted_key).unwrap();
+        assert_eq!(store.active_book_count().unwrap(), 9);
+        let after_delete =
+            import_paths_with_limit(&store, &books, &covers, None, &sources[10..], Some(10));
+        assert!(!after_delete.limit_reached);
+        assert_eq!(after_delete.paths.len(), 1);
+        assert_eq!(store.active_book_count().unwrap(), 10);
+
+        // Pro tier (None limit) allows importing past the free limit.
+        let extra = src_dir.join("book-pro.epub");
+        write_epub(&extra, "Book Pro", None);
+        let pro_res = import_paths_with_limit(
+            &store,
+            &books,
+            &covers,
+            None,
+            &[extra.to_string_lossy().into_owned()],
+            None,
+        );
+        assert!(!pro_res.limit_reached);
+        assert_eq!(pro_res.paths.len(), 1);
+        assert_eq!(store.active_book_count().unwrap(), 11);
+
         std::fs::remove_dir_all(root).ok();
     }
 }

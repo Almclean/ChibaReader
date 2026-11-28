@@ -170,26 +170,159 @@ pub async fn book_set_cover_file<R: tauri::Runtime>(
     key: String,
     path: String,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || set_cover(&app, &key, &read_image_file(&path)?))
-        .await
-        .map_err(err)?
+    let source = crate::import::path_from_picker(&path);
+    let temp = app.path().temp_dir().ok();
+    let cache = app.path().cache_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = read_image_file(&source).and_then(|bytes| set_cover(&app, &key, &bytes));
+        let in_scratch = temp
+            .as_deref()
+            .is_some_and(|d| crate::import::is_inside(&source, d))
+            || cache
+                .as_deref()
+                .is_some_and(|d| crate::import::is_inside(&source, d));
+        if in_scratch {
+            let _ = std::fs::remove_file(&source);
+        }
+        res
+    })
+    .await
+    .map_err(err)?
 }
 
-fn read_image_file(path: &str) -> Result<Vec<u8>, String> {
-    let p = Path::new(path);
-    let ok = p.extension().is_some_and(|e| {
-        ["jpg", "jpeg", "png", "webp", "gif"]
-            .iter()
-            .any(|x| e.eq_ignore_ascii_case(x))
-    });
+fn is_heic(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("heic") || e.eq_ignore_ascii_case("heif"))
+}
+
+fn read_image_file(path: &Path) -> Result<Vec<u8>, String> {
+    let heic = cfg!(target_os = "ios") && is_heic(path);
+    let ok = heic
+        || path.extension().is_some_and(|e| {
+            ["jpg", "jpeg", "png", "webp", "gif"]
+                .iter()
+                .any(|x| e.eq_ignore_ascii_case(x))
+        });
     if !ok {
-        return Err("Choose a JPEG, PNG, WebP or GIF image.".into());
+        return Err(if cfg!(target_os = "ios") {
+            "Choose a JPEG, PNG, WebP, GIF or HEIC image.".into()
+        } else {
+            "Choose a JPEG, PNG, WebP or GIF image.".into()
+        });
     }
-    let md = std::fs::metadata(p).map_err(err)?;
+    let md = std::fs::metadata(path).map_err(err)?;
     if md.len() > 32 * 1024 * 1024 {
         return Err("That image is too large.".into());
     }
-    std::fs::read(p).map_err(err)
+    let bytes = std::fs::read(path).map_err(err)?;
+    #[cfg(target_os = "ios")]
+    if heic {
+        return heic_to_jpeg(&bytes);
+    }
+    Ok(bytes)
+}
+
+#[cfg(target_os = "ios")]
+fn heic_to_jpeg(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    type CFTypeRef = *const c_void;
+    type CFMutableDataRef = *mut c_void;
+    type CFIndex = isize;
+
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: CFTypeRef);
+        fn CFDataCreate(allocator: CFTypeRef, bytes: *const u8, length: CFIndex) -> CFTypeRef;
+        fn CFDataCreateMutable(allocator: CFTypeRef, capacity: CFIndex) -> CFMutableDataRef;
+        fn CFDataGetLength(the_data: CFTypeRef) -> CFIndex;
+        fn CFDataGetBytePtr(the_data: CFTypeRef) -> *const u8;
+        fn CFStringCreateWithBytes(
+            alloc: CFTypeRef,
+            bytes: *const u8,
+            num_bytes: CFIndex,
+            encoding: u32,
+            is_external_representation: u8,
+        ) -> CFTypeRef;
+    }
+
+    #[link(name = "ImageIO", kind = "framework")]
+    unsafe extern "C" {
+        fn CGImageSourceCreateWithData(data: CFTypeRef, options: CFTypeRef) -> CFTypeRef;
+        fn CGImageSourceCreateImageAtIndex(
+            isrc: CFTypeRef,
+            index: usize,
+            options: CFTypeRef,
+        ) -> CFTypeRef;
+        fn CGImageDestinationCreateWithData(
+            data: CFMutableDataRef,
+            image_type: CFTypeRef,
+            count: usize,
+            options: CFTypeRef,
+        ) -> *mut c_void;
+        fn CGImageDestinationAddImage(idst: *mut c_void, image: CFTypeRef, properties: CFTypeRef);
+        fn CGImageDestinationFinalize(idst: *mut c_void) -> bool;
+    }
+
+    struct CfGuard(CFTypeRef);
+    impl Drop for CfGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    let len = CFIndex::try_from(bytes.len()).map_err(|_| "That image is too large.")?;
+    let src_data = CfGuard(unsafe { CFDataCreate(ptr::null(), bytes.as_ptr(), len) });
+    if src_data.0.is_null() {
+        return Err("That image couldn't be read.".into());
+    }
+    let source = CfGuard(unsafe { CGImageSourceCreateWithData(src_data.0, ptr::null()) });
+    if source.0.is_null() {
+        return Err("That image couldn't be read.".into());
+    }
+    let image = CfGuard(unsafe { CGImageSourceCreateImageAtIndex(source.0, 0, ptr::null()) });
+    if image.0.is_null() {
+        return Err("That image couldn't be read.".into());
+    }
+    let uti_bytes = b"public.jpeg";
+    let jpeg_uti = CfGuard(unsafe {
+        CFStringCreateWithBytes(
+            ptr::null(),
+            uti_bytes.as_ptr(),
+            uti_bytes.len() as CFIndex,
+            K_CF_STRING_ENCODING_UTF8,
+            0,
+        )
+    });
+    if jpeg_uti.0.is_null() {
+        return Err("That image couldn't be converted.".into());
+    }
+    let dst_data = CfGuard(unsafe { CFDataCreateMutable(ptr::null(), 0) }.cast_const());
+    if dst_data.0.is_null() {
+        return Err("That image couldn't be converted.".into());
+    }
+    let dest_ptr = unsafe {
+        CGImageDestinationCreateWithData(dst_data.0.cast_mut(), jpeg_uti.0, 1, ptr::null())
+    };
+    let dest = CfGuard(dest_ptr.cast_const());
+    if dest.0.is_null() {
+        return Err("That image couldn't be converted.".into());
+    }
+    unsafe { CGImageDestinationAddImage(dest_ptr, image.0, ptr::null()) };
+    if !unsafe { CGImageDestinationFinalize(dest_ptr) } {
+        return Err("That image couldn't be converted.".into());
+    }
+    let out_len = unsafe { CFDataGetLength(dst_data.0) };
+    let out_ptr = unsafe { CFDataGetBytePtr(dst_data.0) };
+    if out_len <= 0 || out_ptr.is_null() {
+        return Err("That image couldn't be converted.".into());
+    }
+    Ok(unsafe { std::slice::from_raw_parts(out_ptr, out_len as usize) }.to_vec())
 }
 
 /// The cover to serve: a custom cover if set, else the generated thumbnail.
@@ -283,7 +416,14 @@ mod tests {
         std::fs::write(dir.join("ab.custom.jpg"), b"mine").unwrap();
         assert_eq!(cover_path(&dir, "ab"), dir.join("ab.custom.jpg"));
         std::fs::write(dir.join("notes.txt"), b"x").unwrap();
-        assert!(read_image_file(&dir.join("notes.txt").to_string_lossy()).is_err());
+        assert!(read_image_file(&dir.join("notes.txt")).is_err());
+        let cover_src = dir.join("My Cover.png");
+        std::fs::write(&cover_src, b"pngbytes").unwrap();
+        let url = format!("file://{}", cover_src.to_string_lossy().replace(' ', "%20"));
+        assert_eq!(
+            read_image_file(&crate::import::path_from_picker(&url)).unwrap(),
+            b"pngbytes"
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 }

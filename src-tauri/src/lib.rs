@@ -9,10 +9,13 @@ mod lookup;
 #[cfg(target_os = "macos")]
 mod menu;
 mod openlibrary;
+mod pdf;
+mod pro;
 mod remove;
 mod search;
 mod shelves;
 mod speech;
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 mod speech_process;
 mod store;
 mod tint;
@@ -59,6 +62,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             app.manage(store::Store::open(&dir.join("library.db"))?);
+            pro::init(app.handle().clone());
             let covers = dir.join("covers");
             std::fs::create_dir_all(&covers)?;
             app.manage(library::CoverDir(covers));
@@ -71,6 +75,8 @@ pub fn run() {
             app.manage(import::ImportDir(imported));
             #[cfg(target_os = "macos")]
             menu::install(app)?;
+            #[cfg(target_os = "ios")]
+            speech::install_remote_events(app.handle().clone());
             let search = search::Search::open_or_recover(
                 &dir.join("search-index"),
                 &app.state::<store::Store>(),
@@ -124,7 +130,14 @@ pub fn run() {
             speech::tts_available,
             speech::tts_voices,
             speech::tts_speak,
+            speech::tts_speak_queue,
+            speech::tts_pause,
+            speech::tts_resume,
+            speech::tts_seek,
+            speech::tts_set_prefs,
+            speech::tts_state,
             speech::tts_stop,
+            speech::tts_now_playing,
             lookup::lookup_wikipedia,
             tint::cover_tint,
             shelves::shelves_list,
@@ -134,6 +147,9 @@ pub fn run() {
             shelves::shelf_set_book,
             window::backdrop_supported,
             window::set_backdrop,
+            pro::pro_status,
+            pro::pro_present_paywall,
+            pro::pro_restore_purchases,
             updates_supported
         ])
         .build(tauri::generate_context!())
@@ -144,19 +160,20 @@ pub fn run() {
             if let tauri::RunEvent::Opened { urls } = &_event {
                 import::open_from_system(_app, urls);
             }
-            // macOS file association: double-clicking an .epub sends an Opened event.
+            // macOS file association: double-clicking an .epub or .pdf sends an Opened event.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = _event {
                 use tauri::Emitter;
                 let path = urls
                     .iter()
                     .filter_map(|u| u.to_file_path().ok())
+                    .filter(|p| pdf::is_book_ext(p))
                     .map(|p| p.to_string_lossy().into_owned())
-                    .find(|p| p.to_lowercase().ends_with(".epub"));
+                    .next();
                 if let Some(path) = path {
                     // Queue it for initial_book in case the window is not listening yet,
                     // and tell an already-running window directly.
-                    *_app.state::<books::PendingOpen>().0.lock().unwrap() = Some(path.clone());
+                    _app.state::<books::PendingOpen>().set(path.clone());
                     let _ = _app.emit(OPEN_FILE_EVENT, path);
                 }
             }

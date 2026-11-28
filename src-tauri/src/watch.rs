@@ -23,7 +23,11 @@ pub struct Watchers(Mutex<HashMap<i64, Debouncer<RecommendedWatcher>>>);
 /// database. Thumbnail caches and other files are ignored.
 fn relevant(path: &Path) -> bool {
     match path.extension() {
-        Some(ext) => ext.eq_ignore_ascii_case("epub") || ext.eq_ignore_ascii_case("db"),
+        Some(ext) => {
+            ext.eq_ignore_ascii_case("epub")
+                || ext.eq_ignore_ascii_case("pdf")
+                || ext.eq_ignore_ascii_case("db")
+        }
         None => true,
     }
 }

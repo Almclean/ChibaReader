@@ -55,10 +55,20 @@
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   const pointers = new Map<number, { x: number; y: number }>();
   let pinch = 0;
+  let tapDown: { x: number; y: number } | null = null;
+  let tapMoved = false;
+  let lastTap: { time: number; x: number; y: number } | null = null;
   function down(e: PointerEvent) {
     turning = false;
     stage.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) {
+      tapDown = { x: e.clientX, y: e.clientY };
+      tapMoved = false;
+    } else {
+      tapDown = null;
+      tapMoved = true;
+    }
     if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];
       pinch = Math.hypot(a.x - b.x, a.y - b.y);
@@ -77,13 +87,29 @@
       }
       pinch = d;
     } else {
+      if (tapDown && Math.hypot(e.clientX - tapDown.x, e.clientY - tapDown.y) > 12) tapMoved = true;
       x += e.clientX - prev.x;
       y += e.clientY - prev.y;
     }
   }
   function up(e: PointerEvent) {
+    const singleTap = pointers.size === 1 && !tapMoved && e.pointerType === "touch";
     pointers.delete(e.pointerId);
     if (pointers.size < 2) pinch = 0;
+    tapDown = null;
+    if (singleTap) {
+      const now = e.timeStamp;
+      if (lastTap && now - lastTap.time < 300 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 28) {
+        lastTap = null;
+        if (scale > 1) reset();
+        else {
+          const [px, py] = centre(e);
+          zoomAt(2, px, py);
+        }
+      } else {
+        lastTap = { time: now, x: e.clientX, y: e.clientY };
+      }
+    }
   }
 
   function onKey(e: KeyboardEvent) {
@@ -194,14 +220,14 @@
   }
   img {
     max-width: 92vw;
-    max-height: calc(100vh - 90px);
+    max-height: calc(100dvh - 90px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     transform-origin: center;
     user-select: none;
     background: white;
   }
   /* A quarter turn swaps the picture's width and height on screen, so fit it the other way. */
   img.sideways {
-    max-width: calc(100vh - 90px);
+    max-width: calc(100dvh - 90px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     max-height: 92vw;
   }
   :global(html:not([data-motion="off"])) img.turning {
@@ -212,7 +238,12 @@
     justify-content: center;
     align-items: center;
     gap: 8px;
-    padding: 12px;
+    padding: 12px max(12px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom))
+      max(12px, env(safe-area-inset-left));
+  }
+  :global(html[data-touch="on"]) .bar button {
+    min-width: 44px;
+    height: 44px;
   }
   .bar button {
     min-width: 36px;

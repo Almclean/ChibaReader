@@ -20,9 +20,9 @@ for (const p of pagePalettes) {
 }
 
 test("no warmth leaves the palette untouched; full warmth visibly warms", () => {
-  const archivist = pagePalettes[0];
-  assert.equal(warm(archivist, 0), archivist);
-  assert.ok(blueness(warm(archivist, 1).page) < blueness(archivist.page) - 0.05);
+  const noir = pagePalettes[0];
+  assert.equal(warm(noir, 0), noir);
+  assert.ok(blueness(warm(noir, 1).page) < blueness(noir.page) - 0.05);
   const vellum = pagePalettes.find((p) => p.id === "vellum")!;
   assert.ok(blueness(warm(vellum, 1).page) < blueness(vellum.page));
 });

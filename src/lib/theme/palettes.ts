@@ -56,31 +56,17 @@ const LIGHT_HIGHLIGHTS: PagePalette["highlights"] = ["#f2c200", "#3cbf6a", "#3d8
 
 export const chromePalettes: ChromePalette[] = [
   {
-    id: "archivist",
-    name: "Archivist",
-    light: false,
-    bg: "#0b1020",
-    surface: "#0e1426",
-    raised: "#151c34",
-    line: "rgba(92,225,230,0.14)",
-    ui: "#d6dae6",
-    muted: "#8f97ad",
-    accent: "#5ce1e6",
-    accentB: "#c9a227",
-    glow: "#5ce1e6",
-  },
-  {
     id: "noir",
     name: "Neon Noir",
     light: false,
     bg: "#0a0a0f",
-    surface: "#0f0f16",
-    raised: "#17171f",
-    line: "rgba(255,46,136,0.22)",
-    ui: "#e2e0ea",
-    muted: "#9a97a8",
-    accent: "#00f0ff",
-    accentB: "#ff2e88",
+    surface: "#111119",
+    raised: "#1a1a26",
+    line: "rgba(255,255,255,0.09)",
+    ui: "#eceaf4",
+    muted: "#9895aa",
+    accent: "#ff2e88",
+    accentB: "#a855f7",
     glow: "#ff2e88",
   },
   {
@@ -135,9 +121,9 @@ export const chromePalettes: ChromePalette[] = [
     line: "rgba(17,22,42,0.12)",
     ui: "#1b2236",
     muted: "#5b6172",
-    accent: "#0d7076",
-    accentB: "#80600f",
-    glow: "#0e7c83",
+    accent: "#9f1239",
+    accentB: "#7c3aed",
+    glow: "#be185d",
   },
   {
     id: "paper",
@@ -183,7 +169,6 @@ const light = (p: Omit<PagePalette, "light" | "highlights" | "selection"> & { se
 });
 
 export const pagePalettes: PagePalette[] = [
-  dark({ id: "archivist", name: "Archivist", page: "#11162a", ink: "#e6dfcc", mutedInk: "#a7a291" }),
   dark({ id: "noir", name: "Neon Noir", page: "#16161d", ink: "#d8d4e4", mutedInk: "#9c98aa" }),
   dark({ id: "synth-dusk", name: "Synth Dusk", page: "#1f1628", ink: "#ecdccf", mutedInk: "#ab9c97" }),
   dark({ id: "ion-amber", name: "Ion Amber", page: "#151413", ink: "#efd9ab", mutedInk: "#a8977a" }),
@@ -197,17 +182,22 @@ export const pagePalettes: PagePalette[] = [
 
 export const presets: Preset[] = chromePalettes.map((c) => ({ id: c.id, name: c.name, chrome: c.id, page: c.id }));
 
-export const defaultChoice: ThemeChoice = { chrome: "archivist", page: "archivist" };
+export const defaultChoice: ThemeChoice = { chrome: "noir", page: "noir" };
 
-export const chromeById = (id: string) => chromePalettes.find((c) => c.id === id) ?? chromePalettes[0];
+const LEGACY_ID_MAP: Record<string, string> = { archivist: "noir" };
+const normalizePaletteId = (id: string): string => LEGACY_ID_MAP[id] ?? id;
+
+export const chromeById = (id: string) =>
+  chromePalettes.find((c) => c.id === normalizePaletteId(id)) ?? chromePalettes[0];
 
 /** Resolve a choice against built-in and custom page palettes; unknown ids fall back. */
 export const resolveTheme = (choice: ThemeChoice, customPages: PagePalette[] = []) => {
   const base = chromeById(choice.chrome);
   const chrome: ChromePalette =
     choice.accent && isHex(choice.accent) ? { ...base, accent: choice.accent, glow: choice.accent } : base;
+  const pageId = normalizePaletteId(choice.page);
   const page =
-    [...pagePalettes, ...customPages].find((p) => p.id === choice.page) ??
+    [...pagePalettes, ...customPages].find((p) => p.id === pageId) ??
     pagePalettes.find((p) => p.id === base.id) ??
     pagePalettes[0];
   return { chrome, page };
@@ -215,11 +205,18 @@ export const resolveTheme = (choice: ThemeChoice, customPages: PagePalette[] = [
 
 /** Preferences saved by v0.1.0 stored a theme id string; read both shapes. */
 export const parseChoice = (raw: unknown): ThemeChoice => {
-  if (typeof raw === "string") return { chrome: raw, page: raw };
+  if (typeof raw === "string") {
+    const id = normalizePaletteId(raw);
+    return { chrome: id, page: id };
+  }
   if (raw && typeof raw === "object") {
     const r = raw as Record<string, unknown>;
     if (typeof r.chrome === "string" && typeof r.page === "string")
-      return { chrome: r.chrome, page: r.page, ...(isHex(r.accent) ? { accent: r.accent } : {}) };
+      return {
+        chrome: normalizePaletteId(r.chrome),
+        page: normalizePaletteId(r.page),
+        ...(isHex(r.accent) ? { accent: r.accent } : {}),
+      };
   }
   return defaultChoice;
 };

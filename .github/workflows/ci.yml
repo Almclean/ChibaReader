@@ -154,6 +154,11 @@ jobs:
       - run: npm run build
       - run: npm run lint:rust
       - run: npm run test:rust
+      - name: Check iOS Rust target
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-ios
+          cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios
       - run: npx tauri build --debug --no-bundle
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'

@@ -50,6 +50,7 @@
     saveProgress,
   } from "$lib/books";
   import { scanRefresher } from "$lib/library";
+  import { getProStatus, onProStatusChanged, presentPaywall, restorePurchases, type ProStatus } from "$lib/pro";
   import { fontById, fontFaceCss } from "$lib/fonts";
   import {
     applyTheme,
@@ -86,6 +87,7 @@
   import Library from "$lib/components/Library.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import {
     breakDue,
     defaultComfort,
@@ -139,6 +141,7 @@
     nativeSpeechAvailable,
     NativeSpeechEngine,
     saveSpeechPrefs,
+    setNowPlaying,
     speechAvailable,
     voicesFor,
     WebSpeechEngine,
@@ -172,7 +175,7 @@
   let compact = $state<"narrow" | "short" | undefined>();
   /** Space above and below the text, where the desktop page has a 48px margin. On a phone it sits inside the safe area. */
   const pageMargin = $derived(compact ? 16 : 40);
-  const isMac = navigator.platform.startsWith("Mac");
+  const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
   const modifier = isMac ? "⌘" : "Ctrl+";
   const comma = isMac ? "," : "comma";
   let scan = $state<ScanProgress | null>(null);
@@ -247,12 +250,17 @@
   /** E2E builds swap in a silent engine (CI machines may have no voices). */
   let makeEngine = (): SpeechEngine =>
     useNative
-      ? new NativeSpeechEngine(speech, allVoices)
+      ? new NativeSpeechEngine(speech, allVoices, importMode)
       : new WebSpeechEngine(speech, allVoices as SpeechSynthesisVoice[]);
 
   async function openPlayer() {
     playerOpen = true;
     if (allVoices.length) return;
+    if (importMode && nativeSpeech) {
+      useNative = true;
+      allVoices = await listNativeVoices();
+      return;
+    }
     const web = await listVoices();
     useNative = !web.length && nativeSpeech;
     allVoices = useNative ? await listNativeVoices() : web;
@@ -281,6 +289,23 @@
     reader?.stopReading();
     playerOpen = false;
   }
+
+  // Keep iOS Lock Screen / Control Center Now Playing in sync with read aloud.
+  $effect(() => {
+    if (!importMode || !nativeSpeech) return;
+    if (info && (playerOpen || readAloud !== "stopped")) {
+      const title = location?.tocLabel ? `${info.title} — ${location.tocLabel}` : info.title;
+      setNowPlaying({
+        title,
+        author: info.authors.join(", "),
+        key: bookKey,
+        playing: readAloud === "playing",
+        rate: speech.rate,
+      });
+    } else {
+      setNowPlaying(null);
+    }
+  });
   const bookmarkHere = $derived(
     location && reader ? (reader.bookmarksOnPage(bookmarks.map((b) => b.cfi))[0] ?? null) : null,
   );
@@ -420,10 +445,10 @@
         reader?.setTypography(typography(settings));
       });
     };
-    const switched = appliedPeriod !== undefined && period !== appliedPeriod;
+    const switched = appliedPeriod != null && period != null && period !== appliedPeriod;
     appliedPeriod = period;
     const vt = (document as Document & { startViewTransition?: (cb: () => void) => unknown }).startViewTransition;
-    if (switched && vt && document.documentElement.dataset.motion !== "off") vt.call(document, apply);
+    if (!touch && switched && vt && document.documentElement.dataset.motion !== "off") vt.call(document, apply);
     else apply();
   });
   const typography = (s: ReadingSettings): Partial<Typography> => ({
@@ -439,12 +464,33 @@
     selection: theme.page.selection,
     link: theme.page.ink,
   });
+  const pdfFilter = $derived.by(() => {
+    if (settings.pdfOriginalColors) return "none";
+    const warmth = Math.min(1, Math.max(0, comfort.warmth / 100));
+    const warmPreset = theme.page.id === "sepia" || theme.page.id === "vellum" ? 0.28 : 0;
+    const sepia = Math.max(warmth * 0.38, warmPreset);
+    if (!theme.page.light) {
+      return sepia > 0
+        ? `invert(0.92) hue-rotate(180deg) contrast(0.95) sepia(${sepia.toFixed(2)})`
+        : "invert(0.92) hue-rotate(180deg) contrast(0.95)";
+    }
+    return sepia > 0 ? `sepia(${sepia.toFixed(2)})` : "none";
+  });
   let columnCount = $state(1);
   /** Justified text opens wide word gaps once a line holds fewer than about 45 characters. */
   const narrowColumn = $derived(stageWidth > 0 && (stageWidth * 0.9) / columnCount / (settings.fontSize * 0.5) < 45);
   $effect(() => {
     void narrowColumn;
     untrack(() => reader?.setTypography(typography(settings)));
+  });
+  $effect(() => {
+    const opts = {
+      zoom: settings.pdfZoom,
+      flow: settings.scrolled ? ("scrolled" as const) : ("paginated" as const),
+      spread: settings.spread,
+      filter: pdfFilter,
+    };
+    if (info?.fixedLayout) reader?.setPdfOptions(opts);
   });
   // Folding or unfolding a phone can change the page margin while a book is open.
   $effect(() => {
@@ -524,9 +570,30 @@
         const annotation = annotations.find((a) => a.cfi === cfi);
         if (annotation) selection = { cfi, text: annotation.text ?? "", rect, annotation };
       });
+      reader.addEventListener("external-link", (e) => {
+        const { href } = (e as CustomEvent<{ href: string }>).detail;
+        if (/^https?:|^mailto:/i.test(href)) {
+          e.preventDefault();
+          openUrl(href).catch(() => {});
+        }
+      });
       reader.addEventListener("keydown", (e) => onKey((e as CustomEvent<KeyboardEvent>).detail));
       reader.addEventListener("wheel", (e) => onWheel((e as CustomEvent<WheelEvent>).detail));
+      reader.setPdfOptions({
+        zoom: settings.pdfZoom,
+        flow: settings.scrolled ? "scrolled" : "paginated",
+        spread: settings.spread,
+        filter: pdfFilter,
+      });
       info = await reader.open(url, book.saved?.cfi ?? undefined);
+      if (info.fixedLayout) {
+        reader.setPdfOptions({
+          zoom: settings.pdfZoom,
+          flow: settings.scrolled ? "scrolled" : "paginated",
+          spread: settings.spread,
+          filter: pdfFilter,
+        });
+      }
       retrieving = true;
       annotations = await annotationsList(book.key).catch(() => []);
       reader.setFocusMode({ dim: comfort.dim, ruler: comfort.ruler });
@@ -634,13 +701,27 @@
   }
 
   async function importFromDrop(files: FileList | undefined) {
-    const epubs = [...(files ?? [])].filter((f) => f.name.toLowerCase().endsWith(".epub"));
-    if (!epubs.length) return;
+    const dropped = [...(files ?? [])].filter((f) => /\.(epub|pdf)$/i.test(f.name));
+    if (!dropped.length) return;
+    if (pro.supported && !pro.isPro && library.length >= pro.freeBookLimit) {
+      await presentPaywall().catch(() => {});
+      return;
+    }
     try {
       let last: string | undefined;
-      for (const file of epubs) last = (await importDropped(file)).paths.at(-1);
+      let hitLimit = false;
+      for (const file of dropped) {
+        const res = await importDropped(file);
+        if (res.paths.length) last = res.paths.at(-1);
+        if (res.limitReached) {
+          hitLimit = true;
+          break;
+        }
+      }
       await refreshRecent();
-      if (epubs.length === 1 && last && !info) openPath(last);
+      if (hitLimit) {
+        await presentPaywall().catch(() => {});
+      } else if (dropped.length === 1 && last && !info) openPath(last);
     } catch (e) {
       error = friendly(e);
     }
@@ -828,14 +909,21 @@
     return msg;
   };
 
+  let pro = $state<ProStatus>({ isPro: true, supported: false, freeBookLimit: 10, activeBooks: 0 });
+
   async function importFiles() {
+    if (pro.supported && !pro.isPro && library.length >= pro.freeBookLimit) {
+      await presentPaywall().catch(() => {});
+      return;
+    }
     const picked = await pickBooksToImport();
     if (!picked.length) return;
     try {
-      const { paths, errors } = await importBooks(picked);
+      const { paths, errors, limitReached } = await importBooks(picked);
       await refreshRecent();
+      if (limitReached) await presentPaywall().catch(() => {});
       if (errors.length) error = errors.join(" ");
-      else if (paths.length === 1) await openPath(paths[0]);
+      else if (!limitReached && paths.length === 1) await openPath(paths[0]);
     } catch (e) {
       error = friendly(e);
     }
@@ -1011,19 +1099,42 @@
       else if (p.type === "leave") dragging = false;
       else if (p.type === "drop") {
         dragging = false;
-        const epub = p.paths.find((path) => path.toLowerCase().endsWith(".epub"));
-        if (epub) openPath(epub);
-        else if (p.paths.length) error = "Drop an .epub file to open it.";
+        const book = p.paths.find((path) => /\.(epub|pdf)$/i.test(path));
+        if (book) openPath(book);
+        else if (p.paths.length) error = "Drop an .epub or .pdf file to open it.";
       }
     });
     // macOS: the OS asks a running app to open a double-clicked .epub (see lib.rs).
     const unlistenOpen = listen<string>("open-file", (event) => openPath(event.payload));
     const unlistenMenu = listen<string>("menu", (event) => runCommand(event.payload));
+    const unlistenRemoteTts = listen<string>("tts-remote", (event) => {
+      if (!reader || !info) return;
+      if (event.payload === "play") {
+        if (readAloud === "paused") reader.resumeReading();
+        else if (readAloud === "stopped") void playPause();
+      } else if (event.payload === "pause") {
+        if (readAloud === "playing") reader.pauseReading();
+      } else if (event.payload === "toggle") {
+        void playPause();
+      } else if (event.payload === "next") {
+        reader.skipReading(1);
+      } else if (event.payload === "prev") {
+        reader.skipReading(-1);
+      }
+    });
     const unlistenScan = onScanProgress(onScan);
     const unlistenText = onFulltextProgress((s) => (textIndex = s));
+    const unlistenPro = onProStatusChanged(({ isPro }) => {
+      pro = { ...pro, isPro };
+    });
+    getProStatus()
+      .then((s) => (pro = s))
+      .catch(() => {});
+    let destroyed = false;
+    const touchCleanups: (() => void)[] = [];
     usesImport().then((v) => {
       importMode = v;
-      if (!v) return;
+      if (!v || destroyed) return;
       document.documentElement.dataset.touch = "on";
       // Panels stop above the on-screen keyboard, which covers the page without resizing it.
       const viewport = window.visualViewport;
@@ -1034,21 +1145,54 @@
       };
       viewport?.addEventListener("resize", fitKeyboard);
       viewport?.addEventListener("scroll", fitKeyboard);
+      touchCleanups.push(() => {
+        viewport?.removeEventListener("resize", fitKeyboard);
+        viewport?.removeEventListener("scroll", fitKeyboard);
+      });
       const fitSpace = () => {
         compact = innerWidth < 600 ? "narrow" : innerHeight < 500 ? "short" : undefined;
         if (compact) document.documentElement.dataset.compact = compact;
         else delete document.documentElement.dataset.compact;
       };
       window.addEventListener("resize", fitSpace);
+      touchCleanups.push(() => window.removeEventListener("resize", fitSpace));
       fitSpace();
       fitTextSize();
       document.addEventListener("visibilitychange", fitTextSize);
+      touchCleanups.push(() => document.removeEventListener("visibilitychange", fitTextSize));
       (window as unknown as { __chibaCommand: typeof runCommand }).__chibaCommand = runCommand;
       // EPUBs dragged in from Files or another app.
-      window.addEventListener("dragover", (e) => e.preventDefault());
-      window.addEventListener("drop", (e) => {
+      const onDragOver = (e: DragEvent) => e.preventDefault();
+      const onDrop = (e: DragEvent) => {
         e.preventDefault();
         void importFromDrop(e.dataTransfer?.files);
+      };
+      window.addEventListener("dragover", onDragOver);
+      window.addEventListener("drop", onDrop);
+      touchCleanups.push(() => {
+        window.removeEventListener("dragover", onDragOver);
+        window.removeEventListener("drop", onDrop);
+      });
+      // Keep the native edit menu (Copy/Paste) active while editing fields with a hardware keyboard.
+      const isEditable = (el: EventTarget | null) =>
+        el instanceof HTMLElement && el.matches("input, textarea, [contenteditable=''], [contenteditable='true']");
+      const sendEditing = (editing: boolean) =>
+        (
+          window as unknown as {
+            webkit?: { messageHandlers?: { chibaEditing?: { postMessage(b: boolean): void } } };
+          }
+        ).webkit?.messageHandlers?.chibaEditing?.postMessage(editing);
+      const onFocusIn = (e: FocusEvent) => {
+        if (isEditable(e.target)) sendEditing(true);
+      };
+      const onFocusOut = (e: FocusEvent) => {
+        if (!isEditable(e.relatedTarget)) sendEditing(false);
+      };
+      document.addEventListener("focusin", onFocusIn, true);
+      document.addEventListener("focusout", onFocusOut, true);
+      touchCleanups.push(() => {
+        document.removeEventListener("focusin", onFocusIn, true);
+        document.removeEventListener("focusout", onFocusOut, true);
       });
     });
     fulltextStatus()
@@ -1077,7 +1221,10 @@
       .then((s) => (speed = parseSpeed(s)))
       .catch(() => {});
     const onVisibility = () => {
-      if (document.visibilityState === "visible") pageOpenedAt = performance.now();
+      if (document.visibilityState === "visible") {
+        pageOpenedAt = performance.now();
+        void reader?.syncReading();
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
     // Schedules (#50): the clock ticks each minute; the system's dark mode is followed live.
@@ -1231,11 +1378,15 @@
       });
 
     return () => {
+      destroyed = true;
+      for (const cleanup of touchCleanups) cleanup();
       unlisten.then((fn) => fn());
       unlistenOpen.then((fn) => fn());
       unlistenMenu.then((fn) => fn());
+      unlistenRemoteTts.then((fn) => fn());
       unlistenScan.then((fn) => fn());
       unlistenText.then((fn) => fn());
+      unlistenPro.then((fn) => fn());
       ro.disconnect();
       reduced.removeEventListener("change", onReduced);
       document.removeEventListener("visibilitychange", onVisibility);
@@ -1327,7 +1478,11 @@
         class="icon glow-hover"
         hidden={touch && !info}
         aria-label="Read aloud"
-        title={canSpeak ? "Read aloud" : "Read aloud needs system voices (on Linux, install speech-dispatcher)"}
+        title={canSpeak
+          ? "Read aloud"
+          : touch
+            ? "Read aloud needs system voices"
+            : "Read aloud needs system voices (on Linux, install speech-dispatcher)"}
         aria-pressed={playerOpen}
         disabled={!info || !canSpeak}
         onclick={() => (playerOpen ? closePlayer() : playPause())}
@@ -1349,7 +1504,7 @@
         data-testid="settings-button"><Icon name="settings" size={18} /></button
       >
       <button class="open glow-hover" hidden={touch && !!info} onclick={chooseFile} data-testid="open-button"
-        ><Icon name="folder" size={18} />{touch ? "Import…" : "Open EPUB…"}</button
+        ><Icon name="folder" size={18} />{touch ? "Import…" : "Open book…"}</button
       >
     </div>
   </header>
@@ -1443,7 +1598,12 @@
           {#if panel === "search" && reader}
             <SearchPanel {reader} path={bookPath} onclose={() => (panel = "none")} />
           {:else if panel === "typography"}
-            <TypographyPanel {settings} onchange={changeSettings} onclose={() => (panel = "none")}>
+            <TypographyPanel
+              {settings}
+              fixedLayout={!!info?.fixedLayout}
+              onchange={changeSettings}
+              onclose={() => (panel = "none")}
+            >
               {#if touch}
                 <div class="aa-themes" role="radiogroup" aria-label="Theme">
                   {#each presets as p (p.id)}
@@ -1488,7 +1648,10 @@
       <AnnotationsPanel
         {annotations}
         colors={theme.page.highlights}
-        onjump={(cfi) => reader?.goTo(cfi)}
+        onjump={(cfi) => {
+          reader?.goTo(cfi);
+          if (compact) notesOpen = false;
+        }}
         ondelete={removeAnnotation}
         onexport={exportNotes}
         onclose={() => (notesOpen = false)}
@@ -1545,6 +1708,10 @@
     ontextpause={(p) => fulltextPause(p).then((s) => (textIndex = s))}
     onfullscreen={touch ? undefined : toggleFullscreen}
     version={appVersion}
+    {pro}
+    bookCount={library.length}
+    onupgrade={() => presentPaywall().catch(() => {})}
+    onrestore={restorePurchases}
     onopentheme={() => {
       settingsOpen = false;
       panel = "theme";
@@ -1732,6 +1899,36 @@
   main[data-touch="on"] > header :global(button) {
     min-height: 44px;
   }
+  main[data-touch="on"] .back {
+    top: calc(64px + env(safe-area-inset-top));
+    left: max(14px, env(safe-area-inset-left));
+    min-height: 44px;
+    padding: 0 14px 0 10px;
+    font-size: 14px;
+  }
+  main[data-touch="on"] .note {
+    bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+  main[data-touch="on"] .note .icon {
+    width: 44px;
+    height: 44px;
+  }
+  main[data-touch="on"] .note .link {
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 14px;
+  }
+  main[data-touch="on"] .error {
+    bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+  :global(html[data-touch="on"]) .nudge {
+    bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+  :global(html[data-touch="on"]) .nudge button {
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 14px;
+  }
   /* Touch has room for this label, and Settings refers to the button by name. */
   main[data-touch="on"] .open {
     gap: 8px;
@@ -1851,6 +2048,9 @@
   main[data-compact="narrow"][data-reading="true"] > footer {
     height: calc(104px + env(safe-area-inset-bottom));
     padding-bottom: calc(52px + env(safe-area-inset-bottom));
+  }
+  main[data-compact="narrow"][data-reading="true"] .note {
+    bottom: calc(116px + env(safe-area-inset-bottom));
   }
   /* Sheets and full-screen drawers cover the toolbars, and have their own close buttons. */
   main[data-compact]:has(.body.sheet) > header {
@@ -2086,8 +2286,8 @@
   :global(html, body) {
     margin: 0;
     height: 100%;
-    background: var(--bg, #0b1020);
-    color: var(--ui, #d6dae6);
+    background: var(--bg, #0a0a0f);
+    color: var(--ui, #eceaf4);
     font-family: "Space Grotesk Variable", "Segoe UI", system-ui, sans-serif;
   }
   :global(button:focus-visible) {
@@ -2127,17 +2327,31 @@
     gap: 4px;
   }
   .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
     margin-left: 8px;
-    letter-spacing: 0.32em;
-    font-size: 12px;
-    font-weight: 600;
+    letter-spacing: 0.16em;
+    font-size: 13px;
+    font-weight: 700;
     white-space: nowrap;
   }
+  .brand::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--glow, var(--accent));
+    flex: none;
+  }
   .b {
-    color: var(--accentB);
+    color: var(--ui);
+    font-weight: 700;
   }
   .c {
-    color: var(--accent);
+    color: var(--muted);
+    font-weight: 500;
   }
   .title {
     flex: 1;
@@ -2160,7 +2374,15 @@
     color: var(--muted);
     cursor: pointer;
   }
-  .icon:hover:not(:disabled),
+  @media (hover: hover) {
+    .icon:hover:not(:disabled) {
+      background: var(--raised);
+      color: var(--accent);
+    }
+    .tool:hover {
+      background: var(--raised);
+    }
+  }
   .icon[aria-pressed="true"] {
     background: var(--raised);
     color: var(--accent);
@@ -2183,7 +2405,6 @@
     font-size: 13px;
     cursor: pointer;
   }
-  .tool:hover,
   .tool[aria-pressed="true"] {
     background: var(--raised);
   }
@@ -2199,13 +2420,14 @@
     align-items: center;
     gap: 8px;
     margin-left: 6px;
-    padding: 0 12px;
-    border: 1px solid var(--accent);
-    border-radius: 8px;
-    background: transparent;
-    color: var(--accent);
+    padding: 0 14px;
+    border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--accent) 18%, var(--raised));
+    color: var(--ui);
     font: inherit;
     font-size: 13px;
+    font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
   }
@@ -2244,7 +2466,7 @@
     position: absolute;
     width: 16px;
     height: 16px;
-    border: 0 solid var(--accentB);
+    border: 0 solid var(--line);
     opacity: 0.7;
     pointer-events: none;
     z-index: 1;
@@ -2289,7 +2511,12 @@
     cursor: pointer;
     transition: opacity 0.15s;
   }
-  .turn:hover,
+  @media (hover: hover) {
+    .turn:hover {
+      opacity: 1;
+      color: var(--accent);
+    }
+  }
   .turn:focus-visible {
     opacity: 1;
     color: var(--accent);

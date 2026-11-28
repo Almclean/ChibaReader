@@ -12,6 +12,7 @@
   },
   "license": "MIT",
   "dependencies": {
-    "hyphen": "^1.14.1"
+    "hyphen": "^1.14.1",
+    "pdfjs-dist": "^6.5.438"
   }
 }

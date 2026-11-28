@@ -36,15 +36,23 @@ export async function registerBook(path: string): Promise<{ book: OpenedBook; ur
   return { book, url: convertFileSrc(book.protocolPath, "book") };
 }
 
-/** Ask the user for an EPUB. Resolves to null when cancelled. */
+/** Ask the user for an EPUB or PDF. Resolves to null when cancelled. */
 export async function pickBookPath(): Promise<string | null> {
-  const picked = await open({ multiple: false, directory: false, filters: [{ name: "EPUB", extensions: ["epub"] }] });
+  const picked = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name: "Books (EPUB, PDF)", extensions: ["epub", "pdf"] }],
+  });
   return typeof picked === "string" ? picked : null;
 }
 
-/** Ask the user for EPUBs to import (iPad). Resolves to an empty list when cancelled. */
+/** Ask the user for EPUBs or PDFs to import (iPad/iPhone). Resolves to an empty list when cancelled. */
 export async function pickBooksToImport(): Promise<string[]> {
-  const picked = await open({ multiple: true, directory: false, filters: [{ name: "EPUB", extensions: ["epub"] }] });
+  const picked = await open({
+    multiple: true,
+    directory: false,
+    filters: [{ name: "Books (EPUB, PDF)", extensions: ["epub", "pdf"] }],
+  });
   return picked ?? [];
 }
 
@@ -108,6 +116,8 @@ export interface ImportResult {
   /** The app's own copy of each imported book. */
   paths: string[];
   errors: string[];
+  /** True when importing stopped at the free-tier library limit on iOS. */
+  limitReached?: boolean;
 }
 
 /** iPad: books are imported into app storage, because there are no folders to read in place. */
@@ -172,10 +182,14 @@ export const editBook = (key: string, fields: EditFields) => invoke("book_edit",
 export const resetBook = (key: string) => invoke("book_edit_reset", { key });
 
 export async function chooseCover(key: string): Promise<boolean> {
+  const extensions =
+    document.documentElement.dataset.touch === "on"
+      ? ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif"]
+      : ["jpg", "jpeg", "png", "webp", "gif"];
   const path = await open({
     multiple: false,
     directory: false,
-    filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "gif"] }],
+    filters: [{ name: "Images", extensions }],
   });
   if (typeof path !== "string") return false;
   // Rust reads the file itself: the image never crosses the IPC bridge.

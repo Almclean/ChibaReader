@@ -22,6 +22,10 @@ export interface ReadingSettings {
   spread: boolean;
   /** Continuous vertical scrolling instead of pages (#15). */
   scrolled: boolean;
+  /** Fixed-layout / PDF zoom mode ("fit-page", "fit-width", or explicit scale multiplier). */
+  pdfZoom: "fit-page" | "fit-width" | number;
+  /** Keep PDFs un-tinted / un-inverted even when a dark or warm theme is active. */
+  pdfOriginalColors: boolean;
 }
 
 export const defaultSettings: ReadingSettings = {
@@ -34,6 +38,8 @@ export const defaultSettings: ReadingSettings = {
   publisherStyles: true,
   spread: true,
   scrolled: false,
+  pdfZoom: "fit-page",
+  pdfOriginalColors: false,
 };
 
 export const limits = {

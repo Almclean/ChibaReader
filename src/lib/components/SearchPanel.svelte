@@ -100,7 +100,13 @@
       <section>
         <h3>{g.label || "Untitled section"} <span class="n">{g.matches.length}</span></h3>
         {#each g.matches as m (m.cfi)}
-          <button class="hit" onclick={() => reader.goTo(m.cfi)}>{m.pre}<mark>{m.match}</mark>{m.post}</button>
+          <button
+            class="hit"
+            onclick={() => {
+              reader.goTo(m.cfi);
+              if (document.documentElement.dataset.compact) onclose();
+            }}>{m.pre}<mark>{m.match}</mark>{m.post}</button
+          >
         {/each}
       </section>
     {/each}
@@ -174,8 +180,21 @@
   }
   .opts label {
     display: inline-flex;
-    gap: 5px;
     align-items: center;
+    gap: 6px;
+  }
+  :global(html[data-touch="on"]) input[type="search"] {
+    height: 44px;
+    font-size: 16px;
+  }
+  :global(html[data-touch="on"]) .go,
+  :global(html[data-touch="on"]) .icon {
+    width: 44px;
+    height: 44px;
+  }
+  :global(html[data-touch="on"]) .opts label {
+    min-height: 44px;
+    font-size: 14px;
   }
   .opts input {
     accent-color: var(--accent);
@@ -236,7 +255,11 @@
     text-align: left;
     cursor: pointer;
   }
-  .hit:hover,
+  @media (hover: hover) {
+    .hit:hover {
+      background: var(--surface);
+    }
+  }
   .hit:focus-visible {
     background: var(--surface);
   }

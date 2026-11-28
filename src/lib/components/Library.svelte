@@ -17,6 +17,7 @@
     filters,
     FINISHED,
     highlight,
+    isPdfPath,
     onShelf,
     parseRule,
     seriesLabel,
@@ -161,8 +162,8 @@
   function placeMenu(x: number, y: number, book: LibraryBook) {
     deleting = false;
     menu = {
-      x: Math.min(x, innerWidth - 240),
-      y: Math.max(12, Math.min(y, innerHeight - (importMode ? 340 : 260))),
+      x: Math.max(12, Math.min(x, innerWidth - 240)),
+      y: Math.max(56, Math.min(y, innerHeight - (importMode ? 360 : 260))),
       book,
     };
   }
@@ -470,8 +471,12 @@
             {#each continueReading as b (b.key)}
               <button
                 class="mini glow-hover"
-                onclick={() => onopen(b.path)}
+                onclick={() => openCard(b)}
                 oncontextmenu={(e) => openMenu(e, b)}
+                ontouchstart={(e) => holdStart(e, b)}
+                ontouchmove={holdEnd}
+                ontouchend={holdEnd}
+                ontouchcancel={holdEnd}
                 aria-haspopup="menu"
                 title={displayTitle(b)}
               >
@@ -534,23 +539,25 @@
         {:else}
           <p class="kicker">BUILD YOUR LIBRARY</p>
           {#if importMode}
-            <p class="muted">Import DRM-free EPUBs. ChibaReader keeps its own copy of each book.</p>
+            <p class="muted">Import DRM-free EPUBs and PDFs. ChibaReader keeps its own copy of each book.</p>
             <div class="cta">
               <button class="open glow-hover" onclick={onimport} data-testid="import-first"
-                ><Icon name="library" />Import EPUBs…</button
+                ><Icon name="library" />Import books…</button
               >
             </div>
           {:else}
             <p class="muted">
-              Add a folder of DRM-free EPUBs. ChibaReader indexes it and keeps watching for new books.
+              Add a folder of DRM-free EPUBs and PDFs. ChibaReader indexes it and keeps watching for new books.
             </p>
             <div class="cta">
               <button class="open glow-hover" onclick={onaddfolder} data-testid="add-folder"
                 ><Icon name="library" />Add a folder…</button
               >
-              <button class="tool glow-hover" onclick={onopenfile}><Icon name="book" size={18} />Open one EPUB</button>
+              <button class="tool glow-hover" onclick={onopenfile}><Icon name="book" size={18} />Open a book</button>
             </div>
-            <p class="keys">Or drop an EPUB anywhere · {navigator.platform.startsWith("Mac") ? "⌘O" : "Ctrl + O"}</p>
+            <p class="keys">
+              Or drop an EPUB or PDF anywhere · {navigator.platform.startsWith("Mac") ? "⌘O" : "Ctrl + O"}
+            </p>
           {/if}
         {/if}
       </div>
@@ -584,6 +591,7 @@
                   ontouchstart={(e) => holdStart(e, b)}
                   ontouchmove={holdEnd}
                   ontouchend={holdEnd}
+                  ontouchcancel={holdEnd}
                   aria-haspopup="menu"
                 >
                   <span class="cover" class:holo={view === "grid"}>
@@ -593,6 +601,9 @@
                       <span class="ph"
                         ><span class="pht">{displayTitle(b)}</span><span class="pha">{b.author ?? ""}</span></span
                       >
+                    {/if}
+                    {#if view === "grid" && isPdfPath(b.path)}
+                      <span class="pdfbadge" aria-label="PDF document">PDF</span>
                     {/if}
                     {#if view === "grid" && b.fraction > 0}
                       <svg class="ring" viewBox="0 0 28 28" aria-hidden="true">
@@ -618,19 +629,17 @@
                   </span>
                   {#if view === "list"}<span class="lpct">{b.fraction > 0 ? `${pct(b.fraction)}%` : ""}</span>{/if}
                 </button>
-                {#if !importMode}
-                  <!-- Right-click finds the same menu, but nothing on screen says so; a missing
-                       book's card is disabled and gets no right-click at all. -->
-                  <button
-                    class="more"
-                    tabindex="-1"
-                    data-testid="book-more"
-                    aria-label="More options for {displayTitle(b)}"
-                    aria-haspopup="menu"
-                    aria-expanded={menu?.book.key === b.key}
-                    onclick={(e) => openMenuFrom(e.currentTarget, b)}><Icon name="more" size={16} /></button
-                  >
-                {/if}
+                <!-- Right-click/long-press finds the same menu, but a visible trigger makes it discoverable;
+                     on desktop a missing book's card is disabled and gets no right-click at all. -->
+                <button
+                  class="more"
+                  tabindex="-1"
+                  data-testid="book-more"
+                  aria-label="More options for {displayTitle(b)}"
+                  aria-haspopup="menu"
+                  aria-expanded={menu?.book.key === b.key}
+                  onclick={(e) => openMenuFrom(e.currentTarget, b)}><Icon name="more" size={16} /></button
+                >
               </div>
             {/each}
             {#if view === "grid"}<span class="shelf" aria-hidden="true"></span>{/if}
@@ -655,7 +664,7 @@
     >
       <p class="mtitle">{displayTitle(book)}</p>
       {#if deleting && importMode}
-        <p class="mconfirm">Delete this book and its highlights and notes from this iPad?</p>
+        <p class="mconfirm">Delete this book and its highlights and notes from this device?</p>
         <button
           role="menuitem"
           class="danger"
@@ -767,8 +776,18 @@
   }
   /* iPad: shelves and filters share a row, and the toolbar sits closer to the top. */
   :global(html[data-touch="on"]) .menu {
-    max-height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     overflow-y: auto;
+  }
+  :global(html[data-touch="on"]) .more {
+    opacity: 0.9;
+    width: 32px;
+    height: 32px;
+  }
+  :global(html[data-touch="on"]) .more::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
   }
   :global(html[data-touch="on"]) .menu button {
     min-height: 44px;
@@ -891,15 +910,13 @@
   }
   .kicker {
     margin: 0;
-    font:
-      500 12px "JetBrains Mono Variable",
-      ui-monospace,
-      monospace;
-    letter-spacing: 0.3em;
-    color: var(--accent);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    color: var(--muted);
   }
   .kicker.small {
-    letter-spacing: 0.24em;
+    letter-spacing: 0.14em;
     margin-bottom: 10px;
   }
   .count {
@@ -977,8 +994,11 @@
     cursor: pointer;
   }
   .open {
-    border-color: var(--accent);
-    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--accent) 18%, var(--raised));
+    color: var(--ui);
+    font-weight: 600;
     height: 42px;
     padding: 0 18px;
     font-size: 15px;
@@ -1076,9 +1096,9 @@
   }
   .shelves > button[aria-checked="true"] {
     color: var(--ui);
-    border-color: var(--line);
-    background: var(--surface);
-    box-shadow: inset 0 -2px 0 var(--accentB);
+    border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+    background: var(--raised);
+    font-weight: 600;
   }
   .smart {
     color: var(--accentB);
@@ -1163,7 +1183,11 @@
     font-size: 13px;
     text-align: left;
   }
-  .menu button:hover,
+  @media (hover: hover) {
+    .menu button:hover {
+      background: var(--surface);
+    }
+  }
   .menu button:focus-visible {
     background: var(--surface);
   }
@@ -1201,7 +1225,8 @@
     cursor: pointer;
   }
   .chips button[aria-checked="true"] {
-    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
     color: var(--ui);
   }
   .n {
@@ -1258,8 +1283,9 @@
     width: 290px;
     padding: 10px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: 12px;
     background: var(--surface);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
     color: var(--ui);
     font: inherit;
     text-align: left;
@@ -1449,14 +1475,18 @@
     opacity: 0;
     transition: opacity 0.12s ease;
   }
-  .cell:hover .more,
+  @media (hover: hover) {
+    .cell:hover .more {
+      opacity: 1;
+    }
+    .more:hover {
+      background: var(--surface);
+    }
+  }
   .cell:focus-within .more,
   .more[aria-expanded="true"],
   .card:disabled + .more {
     opacity: 1;
-  }
-  .more:hover {
-    background: var(--surface);
   }
   .more:focus-visible {
     outline: 2px solid var(--accent);
@@ -1496,7 +1526,11 @@
       inset 3px 0 0 color-mix(in srgb, #000 25%, transparent);
     transition: transform 0.18s ease;
   }
-  :global(html[data-motion="full"]) .rows.grid .card:hover .cover,
+  @media (hover: hover) {
+    :global(html[data-motion="full"]) .rows.grid .card:hover .cover {
+      transform: translateY(-6px) perspective(600px) rotateY(-6deg);
+    }
+  }
   :global(html[data-motion="full"]) .rows.grid .card:focus-visible .cover {
     transform: translateY(-6px) perspective(600px) rotateY(-6deg);
   }
@@ -1506,6 +1540,22 @@
     object-fit: cover;
     display: block;
   }
+  .pdfbadge {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--surface) 84%, transparent);
+    border: 1px solid var(--line);
+    color: var(--accent);
+    font:
+      600 10px/1.2 "JetBrains Mono Variable",
+      ui-monospace,
+      monospace;
+    letter-spacing: 0.08em;
+    pointer-events: none;
+  }
   .ph {
     position: absolute;
     inset: 0;
@@ -1513,13 +1563,13 @@
     flex-direction: column;
     justify-content: space-between;
     padding: 18px 12px 14px 16px;
-    background: linear-gradient(160deg, var(--raised), var(--surface));
-    border-left: 4px solid var(--accentB);
+    background: linear-gradient(155deg, color-mix(in srgb, var(--accentB) 22%, var(--raised)), var(--surface));
+    border-top: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
     box-sizing: border-box;
   }
   .ph.small {
     padding: 6px;
-    border-left-width: 2px;
+    border-top-width: 2px;
     font:
       600 12px/1.2 "Literata Variable",
       Georgia,
@@ -1544,7 +1594,7 @@
       ui-monospace,
       monospace;
     letter-spacing: 0.08em;
-    color: var(--accent);
+    color: var(--muted);
     text-transform: uppercase;
   }
   .ring {
@@ -1576,13 +1626,11 @@
     position: absolute;
     left: -12px;
     right: -12px;
-    top: calc(var(--card-h, 210px) + 2px);
-    height: 8px;
-    border-radius: 2px;
-    background: linear-gradient(var(--raised), var(--surface));
-    box-shadow:
-      0 1px 0 color-mix(in srgb, var(--accent) 35%, transparent),
-      0 6px 16px color-mix(in srgb, var(--glow, var(--accent)) 14%, transparent);
+    top: calc(var(--card-h, 210px) + 6px);
+    height: 1px;
+    border-radius: 1px;
+    background: var(--line);
+    box-shadow: none;
     z-index: -1;
   }
   /* List view */
@@ -1595,7 +1643,14 @@
     padding: 4px 8px;
     border-radius: 6px;
   }
-  .rows.list .card:hover,
+  :global(html[data-touch="on"]) .rows.list .card {
+    padding-right: 48px;
+  }
+  @media (hover: hover) {
+    .rows.list .card:hover {
+      background: var(--surface);
+    }
+  }
   .rows.list .card:focus-visible {
     background: var(--surface);
   }

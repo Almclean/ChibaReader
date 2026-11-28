@@ -4,11 +4,32 @@
 // pauses and resumes on the same sentence. The visual reading position stays in sync because
 // each sentence is scrolled into view as it is spoken.
 
+export interface SpeechQueueCallbacks {
+  onStart(index: number): void;
+  onState?(paused: boolean): void;
+}
+
+export interface SpeechQueueState {
+  index: number;
+  paused: boolean;
+  active: boolean;
+}
+
 export interface SpeechEngine {
   /** Speak and resolve when done (or when stopped). */
   speak(text: string, lang?: string): Promise<void>;
   /** Stop speaking now. */
   stop(): void;
+  /** Speak an entire chapter queue natively; resolves when finished or stopped. */
+  speakQueue?(texts: string[], lang: string | undefined, cb: SpeechQueueCallbacks): Promise<void>;
+  /** Pause the active native queue without cancelling it. */
+  pause?(): void;
+  /** Resume the active native queue. */
+  resume?(): void;
+  /** Seek within the active native queue; returns true if handled natively. */
+  seek?(delta: number): boolean;
+  /** Read current native queue state (e.g. after returning from Lock Screen). */
+  sync?(): Promise<SpeechQueueState | null>;
 }
 
 export interface Segment {

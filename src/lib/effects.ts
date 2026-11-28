@@ -19,7 +19,7 @@ export interface Effects {
 export const defaultEffects: Effects = {
   motion: "full",
   grain: true,
-  grid: true,
+  grid: false,
   glow: true,
   mica: false,
   tint: true,

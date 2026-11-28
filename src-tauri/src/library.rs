@@ -623,12 +623,7 @@ fn epubs_in(root: &Path) -> Vec<PathBuf> {
         .follow_links(false)
         .into_iter()
         .filter_map(Result::ok)
-        .filter(|e| {
-            e.file_type().is_file()
-                && e.path()
-                    .extension()
-                    .is_some_and(|x| x.eq_ignore_ascii_case("epub"))
-        })
+        .filter(|e| e.file_type().is_file() && crate::pdf::is_book_ext(e.path()))
         .map(|e| e.into_path())
         .collect()
 }
@@ -656,13 +651,23 @@ pub fn index_file(store: &Store, covers: &Path, folder_id: Option<i64>, path: &P
     let Ok(key) = fingerprint(path) else {
         return false;
     };
-    // Not a readable EPUB (damaged or mislabelled): it would never open, so it stays out.
-    let Ok((meta, cover)) = read_epub(path) else {
-        return false;
+    let cover_jpg = covers.join(format!("{key}.jpg"));
+    let (meta, has_cover) = if crate::pdf::looks_like_pdf(path).unwrap_or(false) {
+        let Ok(meta) = crate::pdf::read_pdf_meta(path) else {
+            return false;
+        };
+        let has_cover = crate::pdf::write_pdf_cover(path, &cover_jpg);
+        (meta, has_cover)
+    } else {
+        // Not a readable EPUB (damaged or mislabelled): it would never open, so it stays out.
+        let Ok((meta, cover)) = read_epub(path) else {
+            return false;
+        };
+        let has_cover = cover
+            .as_deref()
+            .is_some_and(|bytes| write_thumbnail(bytes, &cover_jpg));
+        (meta, has_cover)
     };
-    let has_cover = cover
-        .as_deref()
-        .is_some_and(|bytes| write_thumbnail(bytes, &covers.join(format!("{key}.jpg"))));
     store
         .upsert_indexed(&Indexed {
             key,

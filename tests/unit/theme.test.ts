@@ -35,13 +35,14 @@ for (const c of chromePalettes) {
   });
 }
 
-test("every launch palette from the PRD exists, plus Sepia and E-ink pages", () => {
+test("every cyberpunk and light palette exists, plus Sepia and E-ink pages", () => {
   const chrome = chromePalettes.map((c) => c.id);
-  for (const id of ["archivist", "noir", "synth-dusk", "ion-amber", "phosphor", "vellum", "paper", "crystal"])
+  for (const id of ["noir", "synth-dusk", "ion-amber", "phosphor", "vellum", "paper", "crystal"])
     assert.ok(chrome.includes(id), id);
+  assert.ok(!chrome.includes("archivist"), "Tauri-like archivist palette retired");
   const pages = pagePalettes.map((p) => p.id);
   for (const id of [...chrome, "sepia", "eink"]) assert.ok(pages.includes(id), id);
-  assert.equal(presets[0].id, "archivist", "Archivist is the flagship default");
+  assert.equal(presets[0].id, "noir", "Neon Noir is the flagship default");
 });
 
 test("neon and glaring inks are rejected", () => {
@@ -56,14 +57,16 @@ test("chrome and page palettes mix freely, with an accent override", () => {
   assert.equal(chrome.id, "noir");
   assert.equal(chrome.accent, "#ff8800");
   assert.equal(page.id, "sepia");
-  // Unknown ids fall back rather than crash.
-  assert.equal(resolveTheme({ chrome: "nope", page: "nope" }).chrome.id, "archivist");
+  // Unknown and legacy ids fall back rather than crash.
+  assert.equal(resolveTheme({ chrome: "nope", page: "nope" }).chrome.id, "noir");
+  assert.equal(resolveTheme({ chrome: "archivist", page: "archivist" }).chrome.id, "noir");
 });
 
 test("v0.1.0 theme preferences (a bare id) still load", () => {
   assert.deepEqual(parseChoice("vellum"), { chrome: "vellum", page: "vellum" });
+  assert.deepEqual(parseChoice("archivist"), { chrome: "noir", page: "noir" });
   assert.deepEqual(parseChoice({ chrome: "noir", page: "eink" }), { chrome: "noir", page: "eink" });
-  assert.deepEqual(parseChoice(42), { chrome: "archivist", page: "archivist" });
+  assert.deepEqual(parseChoice(42), { chrome: "noir", page: "noir" });
 });
 
 test("imported page palettes are validated and comfort-checked", () => {

@@ -63,9 +63,13 @@
 
   async function exportPalette(p: PagePalette) {
     const { name, page, ink, mutedInk } = p;
-    await navigator.clipboard.writeText(JSON.stringify({ name, page, ink, mutedInk }, null, 2));
-    copied = true;
-    setTimeout(() => (copied = false), 1500);
+    try {
+      await navigator.clipboard.writeText(JSON.stringify({ name, page, ink, mutedInk }, null, 2));
+      copied = true;
+      setTimeout(() => (copied = false), 1500);
+    } catch {
+      // Clipboard unavailable.
+    }
   }
 
   function importPalette() {
@@ -281,7 +285,7 @@
   }
   .tabs {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     border: 1px solid var(--line);
     border-radius: 8px;
     overflow: hidden;
@@ -433,6 +437,10 @@
     border-radius: 6px;
     background: transparent;
     cursor: pointer;
+  }
+  :global(html[data-touch="on"]) input[type="color"] {
+    width: 44px;
+    height: 44px;
   }
   .editor {
     display: flex;

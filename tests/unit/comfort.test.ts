@@ -24,7 +24,7 @@ test("a break of five minutes or more starts a new session", () => {
 });
 
 test("scheduled themes: system mode follows dark mode; set times wrap past midnight", () => {
-  const s = { mode: "times" as const, day: "vellum", night: "archivist", dayFrom: "07:00", nightFrom: "20:00" };
+  const s = { mode: "times" as const, day: "vellum", night: "noir", dayFrom: "07:00", nightFrom: "20:00" };
   const at = (h: number, m = 0) => new Date(2026, 10, 8, h, m);
   assert.equal(scheduledPeriod(s, at(6, 59), false), "night");
   assert.equal(scheduledPeriod(s, at(7, 0), false), "day");
@@ -41,7 +41,7 @@ test("schedules are validated", () => {
   assert.deepEqual(parseSchedule({ mode: "times", dayFrom: "25:00", nightFrom: "nope" }), {
     mode: "times",
     day: "vellum",
-    night: "archivist",
+    night: "noir",
     dayFrom: "07:00",
     nightFrom: "20:00",
   });

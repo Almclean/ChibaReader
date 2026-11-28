@@ -44,7 +44,7 @@ try {
       console.log(`saved ${p.id}.png`);
     }
     // Panels, in the flagship theme.
-    await app.exec(`window.__chibaTest.setTheme({ chrome: "archivist", page: "archivist" })`);
+    await app.exec(`window.__chibaTest.setTheme({ chrome: "noir", page: "noir" })`);
     const panelShot = async (name: string, clicks: string[]) => {
       for (const sel of clicks) await app.exec(`document.querySelector(${JSON.stringify(sel)}).click()`);
       await new Promise((r) => setTimeout(r, 500));

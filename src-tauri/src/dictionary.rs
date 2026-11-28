@@ -189,13 +189,17 @@ pub async fn dictionary_define(app: tauri::AppHandle, word: String) -> Vec<Sense
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Dictionary>();
         let dict = state.0.get_or_init(|| {
-            let path = app
-                .path()
-                .resolve(
-                    "resources/dictionary-en.tsv.gz",
-                    tauri::path::BaseDirectory::Resource,
-                )
-                .ok()?;
+            let path = [
+                "resources/dictionary-en.tsv.gz",
+                "assets/resources/dictionary-en.tsv.gz",
+            ]
+            .into_iter()
+            .find_map(|rel| {
+                app.path()
+                    .resolve(rel, tauri::path::BaseDirectory::Resource)
+                    .ok()
+                    .filter(|p| p.is_file())
+            })?;
             Dict::load(&path).ok()
         });
         dict.as_ref().map(|d| d.define(&word)).unwrap_or_default()

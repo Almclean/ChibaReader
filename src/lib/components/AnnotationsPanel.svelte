@@ -137,8 +137,10 @@
     cursor: pointer;
     min-width: 0;
   }
-  .body:hover {
-    background: var(--raised);
+  @media (hover: hover) {
+    .body:hover {
+      background: var(--raised);
+    }
   }
   .meta {
     display: flex;
@@ -186,6 +188,10 @@
     background: transparent;
     color: var(--muted);
     cursor: pointer;
+  }
+  :global(html[data-touch="on"]) .del {
+    width: 44px;
+    height: 44px;
   }
   .empty {
     padding: 18px 10px;

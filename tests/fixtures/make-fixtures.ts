@@ -440,3 +440,125 @@ for (const spec of fixtures) {
 const basic = makeEpub(fixtures[0]);
 writeFileSync(`${outDir}malformed.epub`, basic.slice(0, Math.floor(basic.length * 0.6)));
 console.log("fixture: malformed.epub");
+
+const pdfEsc = (s: string) => s.replace(/([()\\])/g, "\\$1");
+
+const makePdf = (
+  title: string,
+  author: string,
+  pages: { heading: string; lines: string[]; link?: string }[],
+): Buffer => {
+  const objects: string[] = [];
+  const addObj = (body: string): number => {
+    objects.push(body);
+    return objects.length;
+  };
+
+  // Reserve 1..4: Catalog, Pages, Font, Outlines
+  addObj(""); // 1: Catalog
+  addObj(""); // 2: Pages
+  const fontObj = addObj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"); // 3
+  addObj(""); // 4: Outlines
+
+  const pageObjs: number[] = [];
+  const outlineObjs: number[] = [];
+
+  for (const p of pages) {
+    const streamLines = [
+      "BT",
+      "/F1 20 Tf",
+      "72 720 Td",
+      `(${pdfEsc(p.heading)}) Tj`,
+      "/F1 12 Tf",
+      "0 -28 Td",
+      "18 TL",
+      ...p.lines.map((line) => `(${pdfEsc(line)}) Tj T*`),
+      "ET",
+    ].join("\n");
+    const contentObj = addObj(
+      `<< /Length ${Buffer.byteLength(streamLines, "utf8")} >>\nstream\n${streamLines}\nendstream`,
+    );
+    const annotEntry = p.link
+      ? ` /Annots [${addObj(
+          `<< /Type /Annot /Subtype /Link /Rect [72 680 240 700] /Border [0 0 0] /A << /S /URI /URI (${pdfEsc(p.link)}) >> >>`,
+        )} 0 R]`
+      : "";
+    const pageObj = addObj(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontObj} 0 R >> >> /Contents ${contentObj} 0 R${annotEntry} >>`,
+    );
+    pageObjs.push(pageObj);
+  }
+
+  const firstOutline = objects.length + 1;
+  pages.forEach((p, idx) => {
+    const num = firstOutline + idx;
+    const prev = idx > 0 ? `/Prev ${num - 1} 0 R ` : "";
+    const next = idx < pages.length - 1 ? `/Next ${num + 1} 0 R ` : "";
+    outlineObjs.push(
+      addObj(`<< /Title (${pdfEsc(p.heading)}) /Parent 4 0 R ${prev}${next}/Dest [${pageObjs[idx]} 0 R /Fit] >>`),
+    );
+  });
+
+  const infoObj = addObj(`<< /Title (${pdfEsc(title)}) /Author (${pdfEsc(author)}) >>`);
+
+  objects[0] = "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R /PageMode /UseOutlines >>";
+  objects[1] = `<< /Type /Pages /Kids [${pageObjs.map((n) => `${n} 0 R`).join(" ")}] /Count ${pageObjs.length} >>`;
+  objects[3] = `<< /Type /Outlines /First ${outlineObjs[0]} 0 R /Last ${outlineObjs[outlineObjs.length - 1]} 0 R /Count ${outlineObjs.length} >>`;
+
+  const chunks: Buffer[] = [Buffer.from("%PDF-1.4\n", "utf8")];
+  const offsets: number[] = [0];
+  let cursor = chunks[0].length;
+  objects.forEach((body, idx) => {
+    offsets.push(cursor);
+    const entry = Buffer.from(`${idx + 1} 0 obj\n${body}\nendobj\n`, "utf8");
+    chunks.push(entry);
+    cursor += entry.length;
+  });
+
+  const xrefOffset = cursor;
+  const xrefLines = [
+    `xref`,
+    `0 ${objects.length + 1}`,
+    `0000000000 65535 f `,
+    ...offsets.slice(1).map((off) => `${String(off).padStart(10, "0")} 00000 n `),
+    `trailer`,
+    `<< /Size ${objects.length + 1} /Root 1 0 R /Info ${infoObj} 0 R >>`,
+    `startxref`,
+    `${xrefOffset}`,
+    `%%EOF\n`,
+  ];
+  chunks.push(Buffer.from(xrefLines.join("\n"), "utf8"));
+  return Buffer.concat(chunks);
+};
+
+writeFileSync(
+  `${outDir}sample.pdf`,
+  makePdf("Field Notes on Digital Paper", "ChibaReader Fixtures", [
+    {
+      heading: "Page 1: Introduction",
+      link: "https://chibareader.dev",
+      lines: [
+        "Quiet archival light settles across digital paper like ink on vellum.",
+        "Every margin holds space for careful reading and calm concentration.",
+        "This first page introduces the ChibaReader PDF layout engine.",
+      ],
+    },
+    {
+      heading: "Page 2: Typography and Fit",
+      lines: [
+        "Fixed-layout documents scale crisply to fit width or full page.",
+        "A brass lantern illuminates the amber desk beside open notebooks.",
+        "Pinch or choose a zoom preset to inspect fine technical diagrams.",
+      ],
+    },
+    {
+      heading: "Page 3: Search and Read Aloud",
+      lines: [
+        "Invisible selectable text tracks spoken narration word by word.",
+        "Full-text search locates citations anywhere across the whole manuscript.",
+        "Final closing paragraph on page three completes the sample document.",
+      ],
+    },
+  ]),
+);
+console.log("fixture: sample.pdf");

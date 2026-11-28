@@ -27,9 +27,8 @@ use crate::store::Store;
 pub const PROGRESS_EVENT: &str = "fulltext-progress";
 /// Books per commit: progress is saved (and searchable) in batches.
 const BATCH: usize = 20;
-/// Threads extracting book text while indexing: enough to keep the writer busy, few enough to
-/// leave the machine responsive while it runs in the background.
-const EXTRACT_WORKERS: usize = 4;
+/// Threads extracting book text while indexing: tuned down on mobile to keep memory in bounds.
+const EXTRACT_WORKERS: usize = if cfg!(mobile) { 2 } else { 4 };
 const MAX_HITS: usize = 40;
 
 /// A book waiting for its text to be indexed: key, path and file mtime.
@@ -196,6 +195,9 @@ fn open_spine(path: &Path) -> Option<OpenSpine> {
 
 /// The text of every chapter, in spine order (index = foliate's section index).
 pub fn section_texts(path: &Path) -> Option<Vec<String>> {
+    if crate::pdf::looks_like_pdf(path).unwrap_or(false) {
+        return crate::pdf::extract_pdf_pages(path);
+    }
     let (mut zip, docs) = open_spine(path)?;
     Some(
         docs.iter()
@@ -210,6 +212,11 @@ pub fn section_texts(path: &Path) -> Option<Vec<String>> {
 }
 
 fn section_text(path: &Path, section: usize) -> Option<String> {
+    if crate::pdf::looks_like_pdf(path).unwrap_or(false) {
+        return crate::pdf::extract_pdf_pages(path)?
+            .into_iter()
+            .nth(section);
+    }
     let (mut zip, docs) = open_spine(path)?;
     read_entry(&mut zip, docs.get(section)?.as_deref()?).map(|h| html_text(&h))
 }
@@ -428,7 +435,11 @@ impl Search {
     }
 
     fn from_index(index: Index, fields: Fields, enabled: bool) -> tantivy::Result<Self> {
-        let writer = index.writer(40_000_000)?;
+        let writer = if cfg!(mobile) {
+            index.writer_with_num_threads(1, 15_000_000)?
+        } else {
+            index.writer(40_000_000)?
+        };
         let reader = index.reader()?;
         Ok(Self {
             index,

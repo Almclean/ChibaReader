@@ -137,3 +137,60 @@ test("clicking a picture in the book offers it to the lightbox (#44)", async ({ 
   });
   expect(image.src).toMatch(/^blob:/);
 });
+
+test("tapping an existing highlight in touch mode opens the annotation", async ({ page }) => {
+  await open(page, "/books/fixtures/basic.epub", { touch: true, layout: { animated: false, maxColumnCount: 1 } });
+  const result = await page.evaluate(async () => {
+    const reader = window.harness.reader!;
+    const { sectionIndex, doc } = reader.contents()[0];
+    const p = [...doc.querySelectorAll("p")].find((el) => (el.textContent ?? "").length > 80)!;
+    const text = p.firstChild!;
+    const range = doc.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 40);
+    const cfi = reader.view.getCFI(sectionIndex, range);
+    reader.setHighlights([{ cfi, color: "rgba(255, 220, 100, 0.4)" }]);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+    let tapped = false;
+    let annotationCfi: string | null = null;
+    reader.addEventListener("tap", () => (tapped = true));
+    reader.addEventListener("annotation", (e) => (annotationCfi = (e as CustomEvent<{ cfi: string }>).detail.cfi), {
+      once: true,
+    });
+
+    const rect = range.getClientRects()[0];
+    const touch = { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+    p.dispatchEvent(Object.assign(new Event("touchstart", { bubbles: true }), { touches: [touch] }));
+    p.dispatchEvent(Object.assign(new Event("touchend", { bubbles: true }), { changedTouches: [touch] }));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
+    return { cfi, annotationCfi, tapped };
+  });
+  expect(result.annotationCfi).toBe(result.cfi);
+  expect(result.tapped).toBe(false);
+});
+
+test("clicking an external link emits a cancelable external-link event", async ({ page }) => {
+  await open(page, "/books/fixtures/basic.epub", { layout: { animated: false } });
+  const href = await page.evaluate(async () => {
+    const reader = window.harness.reader!;
+    const got = new Promise<string>((resolve) =>
+      reader.addEventListener(
+        "external-link",
+        (e) => {
+          e.preventDefault();
+          resolve((e as CustomEvent<{ href: string }>).detail.href);
+        },
+        { once: true },
+      ),
+    );
+    const { doc } = reader.contents()[0];
+    const a = doc.createElement("a");
+    a.href = "https://example.com";
+    a.textContent = "External";
+    doc.body.append(a);
+    a.click();
+    return got;
+  });
+  expect(href).toBe("https://example.com");
+});

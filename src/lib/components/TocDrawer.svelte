@@ -90,8 +90,10 @@
     text-align: left;
     cursor: pointer;
   }
-  .entry:hover {
-    background: var(--raised);
+  @media (hover: hover) {
+    .entry:hover {
+      background: var(--raised);
+    }
   }
   .entry.current {
     border-left-color: var(--accent);
@@ -114,7 +116,9 @@
     color: var(--muted);
     cursor: pointer;
   }
-  .icon:hover {
-    background: var(--raised);
+  @media (hover: hover) {
+    .icon:hover {
+      background: var(--raised);
+    }
   }
 </style>

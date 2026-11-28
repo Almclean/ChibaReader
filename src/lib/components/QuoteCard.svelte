@@ -14,20 +14,23 @@
     onclose,
   }: { content: CardContent; chrome: ChromePalette; page: PagePalette; onclose: () => void } = $props();
 
+  const touch = document.documentElement.dataset.touch === "on";
   let canvas: HTMLCanvasElement;
   let drawn = $state(false);
+  let pngBytes = $state<Uint8Array | null>(null);
   let status = $state("");
 
   onMount(async () => {
     await document.fonts.ready;
     drawCard(content, chrome, page, canvas);
     drawn = true;
+    pngBytes = await cardPng(canvas);
   });
 
   async function copy() {
-    if (!drawn) return;
+    if (!drawn || !pngBytes) return;
     try {
-      const blob = new Blob([new Uint8Array(await cardPng(canvas))], { type: "image/png" });
+      const blob = new Blob([new Uint8Array(pngBytes)], { type: "image/png" });
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
       status = "Copied";
     } catch {
@@ -36,8 +39,9 @@
   }
 
   async function save() {
-    if (!drawn) return;
-    if (await saveExport(`${fileSafe(content.title)} - quote.png`, "png", await cardPng(canvas))) status = "Saved";
+    if (!drawn || !pngBytes) return;
+    if (await saveExport(`${fileSafe(content.title)} - quote.png`, "png", pngBytes))
+      status = touch ? "Shared" : "Saved";
   }
 </script>
 
@@ -56,7 +60,7 @@
   <div class="actions">
     <span class="status" role="status">{status}</span>
     <button onclick={copy}><Icon name="copy" size={16} />Copy</button>
-    <button class="primary" onclick={save}>Save PNG…</button>
+    <button class="primary" onclick={save}>{touch ? "Share…" : "Save PNG…"}</button>
     <button aria-label="Close" onclick={onclose}><Icon name="close" size={16} /></button>
   </div>
 </div>
@@ -69,12 +73,15 @@
     background: rgba(0, 0, 0, 0.5);
   }
   .dialog {
+    box-sizing: border-box;
     position: fixed;
     z-index: 31;
     left: 50%;
     top: 50%;
     transform: translate(-50%, -50%);
     width: min(640px, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -86,9 +93,17 @@
   }
   .preview {
     width: 100%;
+    max-height: 60dvh;
+    object-fit: contain;
     height: auto;
     border-radius: 8px;
     display: block;
+  }
+  :global(html[data-touch="on"]) button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 14px;
+    font-size: 14px;
   }
   .actions {
     display: flex;

@@ -33,7 +33,13 @@ export { buildBookCss, columnWidth, defaultTypography, type Typography } from ".
 export { SOFT_HYPHEN, type HyphenationMode } from "./hyphenation";
 export type { ImageDetail, SearchGroup, SearchMatch, SearchOptions, SearchUpdate } from "./interactions";
 export type { Selection } from "./annotations";
-export { segments, type ReadAloudState, type SpeechEngine } from "./read-aloud";
+export {
+  segments,
+  type ReadAloudState,
+  type SpeechEngine,
+  type SpeechQueueCallbacks,
+  type SpeechQueueState,
+} from "./read-aloud";
 
 export type BookSource = Blob | File | string;
 export type Flow = "paginated" | "scrolled";
@@ -58,6 +64,21 @@ export const defaultLayout: LayoutOptions = {
   gap: 6,
   margin: 48,
   animated: true,
+};
+
+export interface PdfOptions {
+  zoom: "fit-page" | "fit-width" | number;
+  flow: Flow;
+  spread: boolean;
+  /** CSS filter string applied to the fixed-layout page iframe (`none` or theme filter). */
+  filter: string;
+}
+
+export const defaultPdfOptions: PdfOptions = {
+  zoom: "fit-page",
+  flow: "paginated",
+  spread: true,
+  filter: "none",
 };
 
 export interface TocItem {
@@ -112,6 +133,8 @@ export type ReaderEvents = {
   ruler: CustomEvent<Selection["rect"] | null>;
   /** Clicked an existing highlight (#42), with where it is on screen. */
   annotation: CustomEvent<{ cfi: string; rect: Selection["rect"] }>;
+  /** Clicked an external link in the book (cancelable: call preventDefault() to handle yourself). */
+  "external-link": CustomEvent<{ href: string }>;
   /** The mouse moved over the book (for showing hidden chrome, #48). */
   activity: Event;
   /** Read aloud started, paused or stopped (#52). */
@@ -145,10 +168,13 @@ export class Reader extends EventTarget {
   readonly view: View;
   #layout: LayoutOptions;
   #typography: Typography;
+  #pdf: PdfOptions = { ...defaultPdfOptions };
+  #filterStyle: HTMLStyleElement | null = null;
   #location: ReaderLocation | null = null;
   #info: BookInfo | null = null;
   #extraCss: string;
   #touch: boolean;
+  #lastTouchImageAt = -Infinity;
   #forceHyphenationFallback: boolean;
   #rangeFile: RangeFile | null = null;
 
@@ -188,6 +214,36 @@ export class Reader extends EventTarget {
     this.view.style.width = "100%";
     this.view.style.height = "100%";
     container.append(this.view);
+    if (this.#touch) {
+      let pinchDist = 0;
+      let pinchBase = 1;
+      const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+      this.view.addEventListener(
+        "touchstart",
+        (e) => {
+          if (!this.view.isFixedLayout || e.touches.length !== 2) return;
+          pinchDist = dist(e.touches);
+          pinchBase = typeof this.#pdf.zoom === "number" ? this.#pdf.zoom : 1;
+        },
+        { passive: true },
+      );
+      this.view.addEventListener(
+        "touchmove",
+        (e) => {
+          if (!this.view.isFixedLayout || !pinchDist || e.touches.length !== 2) return;
+          const next = Math.min(3.5, Math.max(0.5, +(pinchBase * (dist(e.touches) / pinchDist)).toFixed(2)));
+          this.setPdfOptions({ zoom: next });
+        },
+        { passive: true },
+      );
+      this.view.addEventListener(
+        "touchend",
+        () => {
+          pinchDist = 0;
+        },
+        { passive: true },
+      );
+    }
     this.view.addEventListener("relocate", (e) => this.#onRelocate((e as CustomEvent<FoliateRelocateDetail>).detail));
     this.view.addEventListener("load", (e) => {
       const { doc, index } = (e as CustomEvent<{ doc: Document; index: number }>).detail;
@@ -200,6 +256,8 @@ export class Reader extends EventTarget {
       doc.addEventListener("click", (c) => {
         // A click that ends a text selection is not a click on a picture.
         if (!doc.getSelection()?.isCollapsed) return;
+        // Touch already handled the image tap in #watchTouch; avoid emitting twice on synthesized click.
+        if (performance.now() - this.#lastTouchImageAt < 500) return;
         const image = imageFromClick(c);
         if (image) this.dispatchEvent(new CustomEvent("image", { detail: image }));
       });
@@ -244,6 +302,11 @@ export class Reader extends EventTarget {
         // Couldn't render the note: follow the link instead.
         this.view.goTo((e as CustomEvent<{ href: string }>).detail.href);
       });
+    });
+    this.view.addEventListener("external-link", (e) => {
+      const { href_ } = (e as CustomEvent<{ a: HTMLAnchorElement; href_: string }>).detail;
+      const ev = new CustomEvent("external-link", { detail: { href: href_ }, cancelable: true });
+      if (!this.dispatchEvent(ev)) e.preventDefault();
     });
     this.#footnotes.addEventListener("before-render", (e) => {
       const { view } = (e as CustomEvent<{ view: View }>).detail;
@@ -421,6 +484,8 @@ export class Reader extends EventTarget {
   #speech: { engine: SpeechEngine; lang?: string } | null = null;
   #speechRun = 0;
   #speechState: ReadAloudState = "stopped";
+  #queueActive = false;
+  #syncQueuePosition: ((index: number) => void) | null = null;
   #ttsCfi: string | null = null;
   /** The sentence being read, which foliate marks with a real text selection. */
   #ttsRange: Range | null = null;
@@ -472,6 +537,11 @@ export class Reader extends EventTarget {
 
   pauseReading(): void {
     if (this.#speechState !== "playing") return;
+    if (this.#queueActive && this.#speech?.engine.pause) {
+      this.#speech.engine.pause();
+      this.#setSpeechState("paused");
+      return;
+    }
     this.#speechRun++;
     this.#speech?.engine.stop();
     this.#setSpeechState("paused");
@@ -480,18 +550,37 @@ export class Reader extends EventTarget {
   /** Carry on from the sentence that was being read. */
   resumeReading(): void {
     if (this.#speechState !== "paused" || !this.view.tts) return;
+    if (this.#queueActive && this.#speech?.engine.resume) {
+      this.#speech.engine.resume();
+      this.#setSpeechState("playing");
+      return;
+    }
     this.#speakFrom(this.view.tts.resume());
   }
 
-  /** Skip to the next (or previous) paragraph. */
+  /** Skip to the next (or previous) paragraph, or sentence in native queue mode. */
   skipReading(delta: 1 | -1): void {
     if (this.#speechState === "stopped" || !this.view.tts) return;
+    if (this.#queueActive && this.#speech?.engine.seek?.(delta)) return;
     this.#speech?.engine.stop();
     this.#speakFrom(delta > 0 ? this.view.tts.next() : this.view.tts.prev());
   }
 
+  /** Re-sync highlight and playback state from a native queue (e.g. after returning from Lock Screen). */
+  async syncReading(): Promise<void> {
+    if (!this.#queueActive || !this.#speech?.engine.sync) return;
+    const st = await this.#speech.engine.sync();
+    if (!st || !this.#queueActive) return;
+    if (st.active && st.index >= 0) {
+      this.#syncQueuePosition?.(st.index);
+      this.#setSpeechState(st.paused ? "paused" : "playing");
+    }
+  }
+
   stopReading(): void {
     this.#speechRun++;
+    this.#queueActive = false;
+    this.#syncQueuePosition = null;
     this.#speech?.engine.stop();
     if (this.#ttsCfi) this.view.deleteAnnotation({ value: this.#ttsCfi });
     this.#ttsCfi = null;
@@ -526,6 +615,64 @@ export class Reader extends EventTarget {
           ssml = this.view.tts!.start();
         }
         if (!ssml) return this.stopReading();
+        continue;
+      }
+      if (speech.engine.speakQueue) {
+        const items: { blockOffset: number; mark: string | null; text: string }[] = [];
+        const pushBlock = (blockSsml: string, blockOffset: number) => {
+          for (const seg of segments(blockSsml)) {
+            if (seg.text) items.push({ blockOffset, mark: seg.mark, text: seg.text });
+          }
+        };
+        pushBlock(ssml, 0);
+        let steps = 0;
+        while (true) {
+          const nextSsml = this.view.tts!.next();
+          if (!nextSsml) break;
+          steps++;
+          pushBlock(nextSsml, steps);
+        }
+        for (let i = 0; i < steps; i++) this.view.tts!.prev();
+
+        let curBlock = 0;
+        const moveTo = (i: number) => {
+          const item = items[i];
+          if (!item || !this.view.tts) return;
+          while (curBlock < item.blockOffset) {
+            this.view.tts.next();
+            curBlock++;
+          }
+          while (curBlock > item.blockOffset) {
+            this.view.tts.prev();
+            curBlock--;
+          }
+          if (item.mark) this.view.tts.setMark(item.mark);
+        };
+
+        this.#queueActive = true;
+        this.#syncQueuePosition = moveTo;
+        if (items.length > 0) moveTo(0);
+        try {
+          await speech.engine.speakQueue(
+            items.map((x) => x.text),
+            speech.lang,
+            {
+              onStart: (i) => {
+                if (run === this.#speechRun) moveTo(i);
+              },
+              onState: (paused) => {
+                if (run === this.#speechRun) this.#setSpeechState(paused ? "paused" : "playing");
+              },
+            },
+          );
+        } finally {
+          if (run === this.#speechRun) {
+            this.#queueActive = false;
+            this.#syncQueuePosition = null;
+          }
+        }
+        if (run !== this.#speechRun) return;
+        ssml = undefined;
         continue;
       }
       for (const seg of segments(ssml)) {
@@ -681,6 +828,8 @@ export class Reader extends EventTarget {
   close(): void {
     this.stopReading();
     this.view.close();
+    this.#filterStyle?.remove();
+    this.#filterStyle = null;
     this.#location = null;
     this.#info = null;
   }
@@ -740,6 +889,14 @@ export class Reader extends EventTarget {
     this.#applyLayout();
   }
 
+  setPdfOptions(opts: Partial<PdfOptions>): void {
+    this.#pdf = { ...this.#pdf, ...opts };
+    if (this.view.isFixedLayout) {
+      this.#applyLayout();
+      this.#applyTypography(false);
+    }
+  }
+
   setTypography(typography: Partial<Typography>): void {
     const before = this.#typography;
     this.#typography = { ...before, ...typography };
@@ -792,6 +949,13 @@ export class Reader extends EventTarget {
       },
       { passive: true },
     );
+    doc.addEventListener(
+      "touchcancel",
+      () => {
+        start = null;
+      },
+      { passive: true },
+    );
     doc.addEventListener("touchend", (e) => {
       const begun = start;
       start = null;
@@ -800,11 +964,19 @@ export class Reader extends EventTarget {
       if (target?.closest?.("a[href], audio, video, button, input, select, textarea")) return;
       const image = imageFromClick(e);
       if (image) {
+        this.#lastTouchImageAt = performance.now();
         this.dispatchEvent(new CustomEvent("image", { detail: image }));
         return;
       }
+      const touch = e.changedTouches[0];
+      const entry = this.view.renderer?.getContents?.().find((c) => c.doc === doc);
+      const hit = entry?.overlayer?.hitTest({ x: touch.clientX, y: touch.clientY });
+      if (hit?.[0] && this.#highlights.has(hit[0]) && hit[1]) {
+        this.dispatchEvent(new CustomEvent("annotation", { detail: { cfi: hit[0], rect: rangeRect(hit[1]) } }));
+        return;
+      }
       // In the host window's coordinates: a page's iframe may be scrolled well off to one side.
-      const x = (doc.defaultView?.frameElement?.getBoundingClientRect().left ?? 0) + e.changedTouches[0].clientX;
+      const x = (doc.defaultView?.frameElement?.getBoundingClientRect().left ?? 0) + touch.clientX;
       // foliate settles the page on the frame after any touch, which would undo a turn begun before then.
       requestAnimationFrame(() =>
         requestAnimationFrame(() => this.dispatchEvent(new CustomEvent("tap", { detail: { x } }))),
@@ -819,7 +991,13 @@ export class Reader extends EventTarget {
 
   #applyLayout(): void {
     const r = this.view.renderer;
-    if (!r || this.view.isFixedLayout) return;
+    if (!r) return;
+    if (this.view.isFixedLayout) {
+      r.setAttribute("zoom", String(this.#pdf.zoom));
+      r.setAttribute("flow", this.#pdf.flow);
+      r.setAttribute("spread", this.#pdf.spread ? "auto" : "none");
+      return;
+    }
     const l = this.#layout;
     r.setAttribute("flow", l.flow);
     r.setAttribute("max-column-count", String(l.maxColumnCount));
@@ -830,7 +1008,18 @@ export class Reader extends EventTarget {
   }
 
   #applyTypography(recolour = true): void {
-    if (this.view.isFixedLayout) return;
+    if (this.view.isFixedLayout) {
+      if (!this.#filterStyle) {
+        this.#filterStyle = document.createElement("style");
+        this.view.parentElement?.append(this.#filterStyle);
+      }
+      this.#filterStyle.textContent =
+        this.#pdf.filter && this.#pdf.filter !== "none"
+          ? `foliate-view::part(filter) { filter: ${this.#pdf.filter}; }`
+          : "";
+      return;
+    }
+    if (this.#filterStyle) this.#filterStyle.textContent = "";
     this.view.renderer?.setStyles(this.#extraCss + buildBookCss(this.#typography) + focusCss);
     if (!recolour) return;
     const { ink, page } = this.#typography;
@@ -838,8 +1027,13 @@ export class Reader extends EventTarget {
   }
 
   /** foliate's paginator keeps a blank page before and after the text, so text pages are
-   *  1..pages-2. */
-  #sectionPage(): ReaderLocation["page"] {
+   *  1..pages-2. Fixed-layout books (PDFs) report section index + 1 / sectionCount. */
+  #sectionPage(d?: FoliateRelocateDetail): ReaderLocation["page"] {
+    if (this.view.isFixedLayout) {
+      const total = d?.section?.total ?? this.#info?.sectionCount ?? 1;
+      const current = Math.min(total, Math.max(1, (d?.section?.current ?? 0) + 1));
+      return { current, total };
+    }
     const r = this.view.renderer as unknown as { page?: number; pages?: number; scrolled?: boolean } | undefined;
     if (!r || r.scrolled || !r.pages || r.page === undefined) return undefined;
     const total = Math.max(1, r.pages - 2);
@@ -853,7 +1047,7 @@ export class Reader extends EventTarget {
       sectionIndex: d.section?.current ?? 0,
       sectionCount: d.section?.total ?? this.#info?.sectionCount ?? 0,
       tocLabel: d.tocItem?.label?.trim(),
-      page: this.#sectionPage(),
+      page: this.#sectionPage(d),
       minutesLeft: d.time ? { section: Math.ceil(d.time.section), book: Math.ceil(d.time.total) } : undefined,
       pageChars: d.range ? d.range.toString().replace(/\s+/g, " ").replaceAll("­", "").length : undefined,
     };
@@ -861,7 +1055,7 @@ export class Reader extends EventTarget {
     // WebKit applies the page scroll a frame after foliate reports the move, so the page number
     // read above can be one behind: check again next frame and correct it.
     requestAnimationFrame(() => {
-      const page = this.#sectionPage();
+      const page = this.#sectionPage(d);
       const loc = this.#location;
       if (page && loc?.cfi === d.cfi && page.current !== loc.page?.current) {
         this.#location = { ...loc, page };

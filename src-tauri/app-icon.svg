@@ -1,58 +1,61 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- ChibaReader app icon (#23). Source for `npx tauri icon src-tauri/app-icon.svg`.
-       An open book on archive navy, a holo-cyan lit spine, brass frame brackets. -->
+  <!-- ChibaReader Neon Noir emblem. Full-bleed background so iOS applies its own mask cleanly. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#18234a"/>
-      <stop offset="1" stop-color="#0b1020"/>
+      <stop offset="0" stop-color="#171226"/>
+      <stop offset="1" stop-color="#09090f"/>
     </linearGradient>
-    <linearGradient id="left" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#d8cfb9"/>
-      <stop offset="1" stop-color="#efe8d8"/>
+    <radialGradient id="aura" cx="50%" cy="48%" r="48%">
+      <stop offset="0" stop-color="#7c3aed" stop-opacity="0.26"/>
+      <stop offset="0.65" stop-color="#7c3aed" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="leftPage" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#dfd9eb"/>
+      <stop offset="0.82" stop-color="#f3effa"/>
+      <stop offset="1" stop-color="#cfc7de"/>
     </linearGradient>
-    <linearGradient id="right" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#f3ecdd"/>
-      <stop offset="1" stop-color="#dcd3bd"/>
+    <linearGradient id="rightPage" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#cfc7de"/>
+      <stop offset="0.18" stop-color="#f7f4fc"/>
+      <stop offset="1" stop-color="#e3deee"/>
     </linearGradient>
-    <!-- userSpaceOnUse: a vertical line has a zero-width bounding box, so a relative filter
-         region would be empty and the spine would not render. -->
-    <filter id="glow" filterUnits="userSpaceOnUse" x="420" y="240" width="184" height="610">
-      <feGaussianBlur stdDeviation="16" result="blur"/>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff2e88"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+    <filter id="spineGlow" filterUnits="userSpaceOnUse" x="430" y="210" width="164" height="620">
+      <feGaussianBlur stdDeviation="14" result="blur"/>
       <feMerge>
-        <feMergeNode in="blur"/>
         <feMergeNode in="blur"/>
         <feMergeNode in="SourceGraphic"/>
       </feMerge>
     </filter>
   </defs>
 
-  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#bg)"/>
-  <rect x="66" y="66" width="892" height="892" rx="206" fill="none" stroke="#5ce1e6" stroke-opacity="0.22" stroke-width="4"/>
+  <!-- Full-bleed obsidian backdrop + soft violet aura -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#aura)"/>
 
-  <!-- Pages -->
-  <path d="M506 338 C 432 292 326 284 236 304 L 236 712 C 326 694 432 702 506 748 Z" fill="url(#left)"/>
-  <path d="M518 338 C 592 292 698 284 788 304 L 788 712 C 698 694 592 702 518 748 Z" fill="url(#right)"/>
+  <!-- Open book pages -->
+  <path d="M506 310 C 424 260 304 252 198 278 L 198 730 C 304 706 424 714 506 764 Z" fill="url(#leftPage)"/>
+  <path d="M518 310 C 600 260 720 252 826 278 L 826 730 C 720 706 600 714 518 764 Z" fill="url(#rightPage)"/>
 
-  <!-- Lines of text -->
-  <g stroke="#11162a" stroke-opacity="0.32" stroke-width="16" stroke-linecap="round" fill="none">
-    <path d="M292 392 C 356 380 412 384 458 404"/>
-    <path d="M292 452 C 356 440 412 444 458 464"/>
-    <path d="M292 512 C 356 500 412 504 458 524"/>
-    <path d="M292 572 C 356 560 412 564 430 572"/>
-    <path d="M566 404 C 612 384 668 380 732 392"/>
-    <path d="M566 464 C 612 444 668 440 732 452"/>
-    <path d="M566 524 C 612 504 668 500 732 512"/>
-    <path d="M566 584 C 612 564 668 560 700 566"/>
+  <!-- Typography bars -->
+  <g stroke="#151220" stroke-opacity="0.24" stroke-width="14" stroke-linecap="round" fill="none">
+    <path d="M256 364 C 328 350 392 356 446 376"/>
+    <path d="M256 422 C 328 408 392 414 446 434"/>
+    <path d="M256 480 C 328 466 392 472 446 492"/>
+    <path d="M256 538 C 328 524 392 530 446 550"/>
+    <path d="M256 596 C 328 582 392 588 424 600"/>
+    <path d="M578 550 C 632 530 696 524 768 538"/>
+    <path d="M578 608 C 632 588 696 582 768 596"/>
+    <path d="M578 666 C 632 646 696 640 732 648"/>
   </g>
 
-  <!-- Lit spine -->
-  <line x1="512" y1="318" x2="512" y2="768" stroke="#5ce1e6" stroke-width="16" stroke-linecap="round" filter="url(#glow)"/>
+  <!-- Right-page bookmark ribbon -->
+  <path d="M644 266 L 716 266 L 716 498 L 680 468 L 644 498 Z" fill="url(#ribbon)"/>
 
-  <!-- Brass frame brackets -->
-  <g stroke="#c9a227" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" fill="none">
-    <path d="M196 264 V196 H264"/>
-    <path d="M760 196 H828 V264"/>
-    <path d="M828 760 V828 H760"/>
-    <path d="M264 828 H196 V760"/>
-  </g>
+  <!-- Magenta neon spine -->
+  <line x1="512" y1="290" x2="512" y2="782" stroke="#ff2e88" stroke-width="14" stroke-linecap="round" filter="url(#spineGlow)"/>
 </svg>

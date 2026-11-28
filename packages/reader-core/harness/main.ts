@@ -28,12 +28,15 @@ const harness = {
       startAt?: string | number;
       /** Insert soft hyphens even where the engine hyphenates natively (#20). */
       hyphenationFallback?: boolean;
+      /** Enable touch mode (#watchTouch) for iOS tap/highlight tests. */
+      touch?: boolean;
     } = {},
   ) {
     reader?.close();
     container.replaceChildren();
     reader = new Reader(container, opts.layout, opts.typography, {
       forceHyphenationFallback: opts.hyphenationFallback,
+      touch: opts.touch,
     });
     const relocated = new Promise((r) => reader!.addEventListener("relocate", r, { once: true }));
     const info = await reader.open(url, opts.startAt);

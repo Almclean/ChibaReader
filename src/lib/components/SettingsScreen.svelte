@@ -7,6 +7,7 @@
   import type { LibraryFolder } from "$lib/books";
   import { readingFonts } from "$lib/fonts";
   import { limits, loadOnlineLookup, saveOnlineLookup, type ReadingSettings } from "$lib/settings";
+  import type { ProStatus, RestoreResult } from "$lib/pro";
   import { RATES } from "$lib/speech";
   import { presets } from "$lib/theme/palettes";
   import Icon from "./Icon.svelte";
@@ -39,6 +40,10 @@
     ontextpause,
     onfullscreen,
     version,
+    pro,
+    bookCount = 0,
+    onupgrade,
+    onrestore,
     onopentheme,
     onclose,
   }: {
@@ -73,6 +78,10 @@
     /** Absent on touch, where the app is always full screen. */
     onfullscreen?: () => void;
     version: string;
+    pro?: ProStatus;
+    bookCount?: number;
+    onupgrade?: () => void;
+    onrestore?: () => Promise<RestoreResult>;
     onopentheme: () => void;
     onclose: () => void;
   } = $props();
@@ -104,6 +113,22 @@
   let root: HTMLDivElement;
   let scroller: HTMLDivElement;
   let online = $state(false);
+  let restoring = $state(false);
+  let restoreNotice = $state<{ text: string; bad: boolean } | null>(null);
+
+  async function restorePurchases() {
+    if (!onrestore || restoring) return;
+    restoring = true;
+    restoreNotice = null;
+    try {
+      const res = await onrestore();
+      restoreNotice = { text: res.message, bad: res.status === "failed" };
+    } catch (e) {
+      restoreNotice = { text: e instanceof Error ? e.message : String(e), bad: true };
+    } finally {
+      restoring = false;
+    }
+  }
 
   onMount(() => {
     root.focus();
@@ -448,14 +473,18 @@
             "Focus dimming",
             comfort.dim,
             () => oncomfort({ dim: !comfort.dim }),
-            "Fade every paragraph but the one you're reading. Up and down keys move it.",
+            importMode
+              ? "Fade every paragraph but the one you're reading. Move with ↑/↓ on a hardware keyboard."
+              : "Fade every paragraph but the one you're reading. Up and down keys move it.",
           )}
           {@render toggle(
             "ruler",
             "Reading ruler",
             comfort.ruler,
             () => oncomfort({ ruler: !comfort.ruler }),
-            "A band on the line you're reading. Up and down keys move it.",
+            importMode
+              ? "A band on the line you're reading. Move with ↑/↓ on a hardware keyboard."
+              : "A band on the line you're reading. Up and down keys move it.",
           )}
           {@render segment(
             "break",
@@ -477,12 +506,52 @@
             "Speed",
             options(RATES, rate, (r) => `${r}×`, onrate),
           )}
+          {#if importMode}
+            <p class="note">
+              For the most natural sound, download Enhanced or Premium voices in iOS Settings → Accessibility → Spoken
+              Content → Voices.
+            </p>
+          {/if}
           {#if !canSpeak}
-            <p class="note">Read aloud needs system voices. On Linux, install speech-dispatcher.</p>
+            <p class="note">
+              Read aloud needs system voices.{importMode ? "" : " On Linux, install speech-dispatcher."}
+            </p>
           {/if}
         {:else if active === "library"}
           {#if importMode}
-            <p class="note first">Use Import on the library screen to add EPUBs.</p>
+            {#if pro?.supported}
+              <div class="row" data-testid="pro-status-row">
+                <div class="text">
+                  <div class="label">{pro.isPro ? "ChibaReader Pro" : "Library plan"}</div>
+                  <div class="hint">
+                    {#if pro.isPro}
+                      Unlimited books unlocked · {bookCount} {bookCount === 1 ? "book" : "books"} in library.
+                    {:else}
+                      Free tier · {bookCount} of {pro.freeBookLimit} books. Unlock unlimited books with a one-time upgrade.
+                    {/if}
+                  </div>
+                </div>
+                <div class="control">
+                  {#if !pro.isPro && onupgrade}
+                    <button class="action accent" data-testid="upgrade-pro" onclick={onupgrade}>Upgrade to Pro</button>
+                  {/if}
+                  {#if onrestore}
+                    <button
+                      class="action"
+                      data-testid="restore-purchases"
+                      disabled={restoring}
+                      onclick={restorePurchases}
+                    >
+                      {restoring ? "Restoring…" : "Restore Purchases"}
+                    </button>
+                  {/if}
+                </div>
+              </div>
+              {#if restoreNotice}
+                <p class="note" class:bad={restoreNotice.bad} role="status">{restoreNotice.text}</p>
+              {/if}
+            {/if}
+            <p class="note first">Use Import on the library screen to add EPUBs and PDFs.</p>
           {:else}
             {#each folders as f (f.id)}
               <div class="row">
@@ -616,15 +685,29 @@
     border-bottom: 1px solid var(--line);
   }
   .brand {
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.32em;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+  }
+  .brand::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--glow, var(--accent));
+    flex: none;
   }
   .b {
-    color: var(--accentB);
+    color: var(--ui);
+    font-weight: 700;
   }
   .c {
-    color: var(--accent);
+    color: var(--muted);
+    font-weight: 500;
   }
   button {
     font: inherit;
@@ -687,11 +770,13 @@
     font-size: 15px;
     text-align: left;
   }
-  nav button:hover,
-  nav button[aria-current] {
-    background: var(--raised);
+  @media (hover: hover) {
+    nav button:hover {
+      background: var(--raised);
+    }
   }
   nav button[aria-current] {
+    background: var(--raised);
     color: var(--accent);
   }
   section {
@@ -755,8 +840,10 @@
     color: var(--ui);
     font-size: 14px;
   }
-  .segment:hover {
-    background: var(--raised);
+  @media (hover: hover) {
+    .segment:hover {
+      background: var(--raised);
+    }
   }
   .segment[aria-pressed="true"] {
     border-color: var(--accent);
@@ -881,6 +968,38 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     user-select: text;
+    -webkit-user-select: text;
+  }
+  @media (max-width: 840px) {
+    .layout {
+      gap: 16px;
+      padding-top: 16px;
+    }
+    nav {
+      flex: none;
+      width: 100%;
+      flex-direction: row;
+      overflow-x: auto;
+      gap: 6px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--line);
+      scrollbar-width: none;
+    }
+    nav::-webkit-scrollbar {
+      display: none;
+    }
+    .kicker {
+      display: none;
+    }
+    nav button {
+      flex: none;
+      white-space: nowrap;
+      padding: 0 14px;
+      border: 1px solid var(--line);
+    }
+    nav button[aria-current] {
+      border-color: var(--accent);
+    }
   }
   button:focus-visible,
   input:focus-visible,

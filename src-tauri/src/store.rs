@@ -262,6 +262,27 @@ impl Store {
         Ok(())
     }
 
+    pub fn active_book_count(&self) -> rusqlite::Result<usize> {
+        let count: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM books WHERE removed_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(count.max(0) as usize)
+    }
+
+    pub fn has_active_book(&self, key: &str) -> rusqlite::Result<bool> {
+        let found: Option<i64> = self
+            .conn()
+            .query_row(
+                "SELECT 1 FROM books WHERE key = ?1 AND removed_at IS NULL LIMIT 1",
+                [key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
     pub fn recent(&self, limit: u32) -> rusqlite::Result<Vec<RecentBook>> {
         let mut books: Vec<RecentBook> = {
             let conn = self.conn();

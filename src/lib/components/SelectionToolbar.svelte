@@ -150,8 +150,10 @@
     color: var(--ui);
     cursor: pointer;
   }
-  .tool:hover {
-    background: var(--surface);
+  @media (hover: hover) {
+    .tool:hover {
+      background: var(--surface);
+    }
   }
   /* iPad: comfortable touch targets. */
   /* iPad: docked at the foot of the screen, clear of the text being selected. */
@@ -240,6 +242,11 @@
     font: inherit;
     font-size: 12px;
     cursor: pointer;
+  }
+  :global(html[data-touch="on"]) .link {
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 14px;
   }
   .strong {
     color: var(--accent);

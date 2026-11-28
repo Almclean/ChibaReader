@@ -170,13 +170,14 @@
     background: rgba(0, 0, 0, 0.45);
   }
   .dialog {
+    box-sizing: border-box;
     position: fixed;
     z-index: 31;
     left: 50%;
     top: 50%;
     transform: translate(-50%, -50%);
     width: min(620px, calc(100vw - 32px));
-    max-height: calc(100vh - 64px);
+    max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--keyboard, 0px));
     overflow-y: auto;
     padding: 18px 20px;
     border: 1px solid var(--line);
@@ -184,6 +185,53 @@
     background: var(--raised);
     color: var(--ui);
     box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+  }
+  :global(html[data-touch="on"]) .dialog {
+    top: calc(50% - var(--keyboard, 0px) / 2);
+  }
+  :global(html[data-touch="on"]) input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  :global(html[data-touch="on"]) .primary {
+    min-height: 44px;
+    padding: 0 20px;
+    font-size: 14px;
+  }
+  :global(html[data-touch="on"]) .link {
+    min-height: 44px;
+    padding: 0 8px;
+    font-size: 14px;
+  }
+  :global(html[data-touch="on"]) .icon {
+    width: 44px;
+    height: 44px;
+  }
+  @media (max-width: 560px) {
+    .body {
+      flex-direction: column;
+      gap: 14px;
+    }
+    .cover img,
+    .ph {
+      width: 96px;
+      height: 144px;
+    }
+    .results {
+      grid-template-columns: 1fr;
+    }
+  }
+  :global(html[data-compact="narrow"]) .body {
+    flex-direction: column;
+    gap: 14px;
+  }
+  :global(html[data-compact="narrow"]) .cover img,
+  :global(html[data-compact="narrow"]) .ph {
+    width: 96px;
+    height: 144px;
+  }
+  :global(html[data-compact="narrow"]) .results {
+    grid-template-columns: 1fr;
   }
   header {
     display: flex;

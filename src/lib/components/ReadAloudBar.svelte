@@ -95,6 +95,9 @@
     box-shadow: 0 12px 34px rgba(0, 0, 0, 0.4);
     max-width: calc(100vw - 32px);
   }
+  :global(html[data-touch="on"]) .bar {
+    bottom: calc(env(safe-area-inset-bottom) + 64px);
+  }
   :global(html[data-touch="on"]) .tool {
     width: 44px;
     height: 44px;
@@ -147,8 +150,10 @@
     color: var(--ui);
     cursor: pointer;
   }
-  .tool:hover:not(:disabled) {
-    background: var(--surface);
+  @media (hover: hover) {
+    .tool:hover:not(:disabled) {
+      background: var(--surface);
+    }
   }
   .tool:disabled {
     opacity: 0.4;

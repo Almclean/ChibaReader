@@ -24,23 +24,62 @@
   } = $props();
 
   let rail: HTMLDivElement;
+  let dragging = $state(false);
+  let scrub = $state<number | null>(null);
+  let justScrubbed = false;
+  const shown = $derived(scrub ?? fraction);
   const pct = $derived(Math.round(fraction * 100));
+  const shownPct = $derived(Math.round(shown * 100));
   let hover = $state<{ x: number; label: string } | null>(null);
 
-  const at = (event: MouseEvent) => {
+  const at = (clientX: number) => {
     const r = rail.getBoundingClientRect();
-    return Math.min(1, Math.max(0, (event.clientX - r.left) / r.width));
+    return r.width > 0 ? Math.min(1, Math.max(0, (clientX - r.left) / r.width)) : 0;
   };
   /** The chapter containing a fraction: the last marker at or before it. */
   const chapterAt = (f: number) => markers.filter((m) => m.fraction <= f + 1e-9).at(-1)?.label ?? "";
 
   function seek(event: MouseEvent) {
-    onseek(at(event));
+    if (justScrubbed) {
+      justScrubbed = false;
+      return;
+    }
+    onseek(at(event.clientX));
   }
 
-  function preview(event: MouseEvent) {
-    const f = at(event);
+  function pointerDown(event: PointerEvent) {
+    if (event.button !== 0) return;
+    dragging = true;
+    rail.setPointerCapture(event.pointerId);
+    const f = at(event.clientX);
+    scrub = f;
     hover = { x: f * 100, label: chapterAt(f) };
+  }
+
+  function pointerMove(event: PointerEvent) {
+    const f = at(event.clientX);
+    if (dragging) {
+      scrub = f;
+      hover = { x: f * 100, label: chapterAt(f) };
+    } else if (event.pointerType !== "touch") {
+      hover = { x: f * 100, label: chapterAt(f) };
+    }
+  }
+
+  function pointerUp(event: PointerEvent) {
+    if (!dragging) return;
+    const f = scrub ?? at(event.clientX);
+    dragging = false;
+    scrub = null;
+    hover = null;
+    justScrubbed = true;
+    onseek(f);
+  }
+
+  function pointerCancel() {
+    dragging = false;
+    scrub = null;
+    hover = null;
   }
 
   function key(event: KeyboardEvent) {
@@ -90,19 +129,22 @@
     aria-label="Position in book"
     aria-valuemin={0}
     aria-valuemax={100}
-    aria-valuenow={pct}
-    aria-valuetext="{pct}% {chapter ?? ''}"
+    aria-valuenow={shownPct}
+    aria-valuetext="{shownPct}% {chapter ?? ''}"
     aria-keyshortcuts="PageUp PageDown Home End"
     onclick={seek}
     onkeydown={key}
-    onmousemove={preview}
-    onmouseleave={() => (hover = null)}
+    onpointerdown={pointerDown}
+    onpointermove={pointerMove}
+    onpointerup={pointerUp}
+    onpointercancel={pointerCancel}
+    onmouseleave={() => !dragging && (hover = null)}
   >
     {#each markers as m (m.fraction + m.label)}
       <span class="tick" style="left: {m.fraction * 100}%"></span>
     {/each}
-    <span class="fill" style="width: {fraction * 100}%"></span>
-    <span class="knob" style="left: {fraction * 100}%"></span>
+    <span class="fill" style="width: {shown * 100}%"></span>
+    <span class="knob" style="left: {shown * 100}%"></span>
     {#if hover?.label}
       <span class="preview" style="left: {hover.x}%" aria-hidden="true">{hover.label}</span>
     {/if}
@@ -149,11 +191,18 @@
     background: var(--line);
     cursor: pointer;
     margin: 4px 0;
+    touch-action: none;
   }
   .rail::before {
     content: "";
     position: absolute;
     inset: -8px 0;
+  }
+  :global(html[data-touch="on"]) .rail::before {
+    inset: -20px 0;
+  }
+  :global(html[data-compact="narrow"]) .readouts {
+    gap: 8px;
   }
   .rail:focus-visible {
     outline: 2px solid var(--accent);

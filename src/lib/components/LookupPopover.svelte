@@ -71,6 +71,8 @@
   {/each}
 {/snippet}
 
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="scrim" onclick={onclose}></div>
 <div
   class="pop"
   role="dialog"
@@ -120,6 +122,16 @@
 </div>
 
 <style>
+  .scrim {
+    display: none;
+  }
+  :global(html[data-touch="on"]) .scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 25;
+    background: rgba(0, 0, 0, 0.35);
+  }
   /* iPad: a bottom sheet, clear of the text being looked up. */
   :global(html[data-touch="on"]) .pop {
     top: auto !important;
@@ -132,7 +144,18 @@
     border-radius: 16px 16px 0 0;
     padding-bottom: calc(12px + env(safe-area-inset-bottom));
   }
+  :global(html[data-touch="on"]) .icon {
+    width: 44px;
+    height: 44px;
+  }
+  :global(html[data-touch="on"]) .link,
+  :global(html[data-touch="on"]) .primary {
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 14px;
+  }
   .pop {
+    box-sizing: border-box;
     position: fixed;
     z-index: 26;
     width: 380px;

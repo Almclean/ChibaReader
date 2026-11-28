@@ -2,7 +2,7 @@ name: chibareader
 options:
   bundleIdPrefix: dev.chibareader.app
   deploymentTarget:
-    iOS: 15.0
+    iOS: 26.0
 fileGroups: [../../src]
 configs:
   debug: debug
@@ -50,8 +50,11 @@ targets:
         LSRequiresIPhoneOS: true
         LSSupportsOpeningDocumentsInPlace: false
         ITSAppUsesNonExemptEncryption: false
+        CADisableMinimumFrameDurationOnPhone: true
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
+        UIBackgroundModes:
+          - audio
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:
@@ -63,21 +66,50 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.1.0
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: 1.0.0
+        CFBundleVersion: "15"
+        CFBundleDocumentTypes:
+          - CFBundleTypeExtensions:
+              - epub
+            LSItemContentTypes:
+              - org.idpf.epub-container
+            CFBundleTypeName: EPUB book
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Default
+          - CFBundleTypeExtensions:
+              - pdf
+            LSItemContentTypes:
+              - com.adobe.pdf
+            CFBundleTypeName: PDF document
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Default
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.idpf.epub-container
+            UTTypeDescription: EPUB e-book
+            UTTypeConformsTo:
+              - public.data
+              - public.composite-content
+              - public.archive
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - epub
+              public.mime-type:
+                - application/epub+zip
     entitlements:
       path: chibareader_iOS/chibareader_iOS.entitlements
     scheme:
+      storeKitConfiguration: ChibaReader.storekit
       environmentVariables:
         RUST_BACKTRACE: full
         RUST_LOG: info
     settings:
       base:
+        CODE_SIGN_STYLE: Automatic
         ENABLE_BITCODE: false
         DEVELOPMENT_TEAM: 4A9SDGY88J
+        SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
         ARCHS: [arm64]
-        VALID_ARCHS: arm64 
         LIBRARY_SEARCH_PATHS[arch=x86_64]: $(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
         LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
         ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: true
@@ -86,11 +118,17 @@ targets:
     dependencies:
       - framework: libapp.a
         embed: false
+      - sdk: AVFoundation.framework
       - sdk: CoreGraphics.framework
+      - sdk: ImageIO.framework
+      - sdk: MediaPlayer.framework
       - sdk: Metal.framework
       - sdk: MetalKit.framework
+      - sdk: PDFKit.framework
       - sdk: QuartzCore.framework
       - sdk: Security.framework
+      - sdk: StoreKit.framework
+      - sdk: SwiftUI.framework
       - sdk: UIKit.framework
       - sdk: WebKit.framework
     preBuildScripts:

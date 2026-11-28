@@ -38,7 +38,13 @@ html[data-grid="on"] .chrome-grid {
 html[data-glow="on"] .glow-hover {
   transition: box-shadow 0.18s ease;
 }
-html[data-glow="on"] .glow-hover:hover:not(:disabled),
+@media (hover: hover) {
+  html[data-glow="on"] .glow-hover:hover:not(:disabled) {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+      0 0 18px color-mix(in srgb, var(--glow, var(--accent)) 30%, transparent);
+  }
+}
 html[data-glow="on"] .glow-hover:focus-visible {
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
@@ -107,14 +113,18 @@ html[data-glow="on"] .holo::after {
   pointer-events: none;
   transition: opacity 0.2s ease;
 }
-html[data-glow="on"] .holo:hover::after,
-html[data-glow="on"] :hover > .holo::after,
 html[data-glow="on"] :focus-visible > .holo::after {
   opacity: 1;
 }
-html[data-glow="on"][data-motion="full"] .holo:hover::after,
-html[data-glow="on"][data-motion="full"] :hover > .holo::after {
-  animation: holo-sweep 1.2s ease-out;
+@media (hover: hover) {
+  html[data-glow="on"] .holo:hover::after,
+  html[data-glow="on"] :hover > .holo::after {
+    opacity: 1;
+  }
+  html[data-glow="on"][data-motion="full"] .holo:hover::after,
+  html[data-glow="on"][data-motion="full"] :hover > .holo::after {
+    animation: holo-sweep 1.2s ease-out;
+  }
 }
 @keyframes holo-sweep {
   from {

@@ -58,6 +58,20 @@ const serveBooks = (): Plugin => ({
       res.setHeader("Content-Length", size);
       createReadStream(file).pipe(res);
     });
+    const pdfjsRoot = resolve(root, "static/pdfjs");
+    server.middlewares.use("/pdfjs", (req, res, next) => {
+      const rel = decodeURIComponent((req.url ?? "").split("?")[0]).replace(/^\/+/, "");
+      const file = resolve(pdfjsRoot, rel);
+      if (!file.startsWith(pdfjsRoot + sep)) return next();
+      try {
+        const stat = statSync(file);
+        if (!stat.isFile()) return next();
+        res.setHeader("Content-Length", stat.size);
+        createReadStream(file).pipe(res);
+      } catch {
+        next();
+      }
+    });
   },
 });
 

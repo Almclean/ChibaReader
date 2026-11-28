@@ -38,7 +38,9 @@ export const sorts: { id: Sort; label: string }[] = [
   { id: "added", label: "Recently added" },
 ];
 
-const fileName = (p: string) => (p.split(/[\\/]/).pop() ?? p).replace(/\.epub$/i, "");
+const fileName = (p: string) => (p.split(/[\\/]/).pop() ?? p).replace(/\.(epub|pdf)$/i, "");
+
+export const isPdfPath = (p: string) => /\.pdf$/i.test(p);
 
 export const displayTitle = (b: Pick<ShelfBook, "title" | "path">) => b.title?.trim() || fileName(b.path);
 

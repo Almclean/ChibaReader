@@ -3,7 +3,8 @@
 // app speaks through speech-dispatcher instead (NativeSpeechEngine, #98). Neural voices are a Pro
 // feature (PRD §6.1).
 import { invoke } from "@tauri-apps/api/core";
-import type { SpeechEngine } from "@chibareader/reader-core";
+import { listen } from "@tauri-apps/api/event";
+import type { SpeechEngine, SpeechQueueCallbacks, SpeechQueueState } from "@chibareader/reader-core";
 
 export interface SpeechPrefs {
   /** 0.5–2, 1 is the voice's normal speed. */
@@ -62,13 +63,18 @@ export interface Voice {
   name: string;
   lang: string;
   default: boolean;
+  /** Native voice tier when known: 2 = Premium, 1 = Enhanced, 0 = Default. */
+  quality?: number;
 }
 
-/** Voices for a language, the system default first. */
+/** Voices for a language, highest quality and system default first. */
 export function voicesFor<V extends Voice>(all: V[], lang: string | undefined): V[] {
   const want = primary(lang);
   const match = want ? all.filter((v) => primary(v.lang) === want) : all;
-  return [...match].sort((a, b) => Number(b.default) - Number(a.default) || a.name.localeCompare(b.name));
+  return [...match].sort(
+    (a, b) =>
+      (b.quality ?? 0) - (a.quality ?? 0) || Number(b.default) - Number(a.default) || a.name.localeCompare(b.name),
+  );
 }
 
 /** The chosen voice if it is installed, else the best one for the language. */
@@ -125,34 +131,129 @@ export class WebSpeechEngine implements SpeechEngine {
 
 // Native speech (#98): speech-dispatcher on Linux, where WebKitGTK has no Web Speech voices.
 
-/** Whether the system speech service is there (Linux with speech-dispatcher). */
+/** Whether the system speech service is there (iOS AVSpeechSynthesizer or Linux speech-dispatcher). */
 export const nativeSpeechAvailable = () => invoke<boolean>("tts_available").catch(() => false);
 
 export async function listNativeVoices(): Promise<Voice[]> {
-  const voices = await invoke<{ id: string; name: string; lang: string }[]>("tts_voices").catch(() => []);
-  return voices.map((v) => ({ voiceURI: v.id, name: v.name, lang: v.lang, default: false }));
+  const voices = await invoke<{ id: string; name: string; lang: string; quality?: number; default?: boolean }[]>(
+    "tts_voices",
+  ).catch(() => []);
+  return voices.map((v) => ({
+    voiceURI: v.id,
+    name: v.name,
+    lang: v.lang,
+    default: v.default ?? false,
+    quality: v.quality ?? 0,
+  }));
 }
 
-export class NativeSpeechEngine implements SpeechEngine {
-  prefs: SpeechPrefs;
-  private voices: Voice[];
+export function setNowPlaying(
+  meta: { title: string; author: string; key?: string; playing: boolean; rate: number } | null,
+): void {
+  invoke("tts_now_playing", {
+    title: meta?.title ?? null,
+    author: meta?.author ?? null,
+    key: meta?.key ?? null,
+    playing: meta?.playing ?? false,
+    rate: meta?.rate ?? 1,
+  }).catch(() => {});
+}
 
-  constructor(prefs: SpeechPrefs, voices: Voice[]) {
-    this.prefs = prefs;
+let nextQueueId = 1;
+
+export class NativeSpeechEngine implements SpeechEngine {
+  private _prefs: SpeechPrefs;
+  private voices: Voice[];
+  private queueMode: boolean;
+  private activeLang?: string;
+  private activeQueueId = 0;
+
+  speakQueue?: SpeechEngine["speakQueue"];
+  pause?: SpeechEngine["pause"];
+  resume?: SpeechEngine["resume"];
+  seek?: SpeechEngine["seek"];
+  sync?: SpeechEngine["sync"];
+
+  constructor(prefs: SpeechPrefs, voices: Voice[], queueMode = false) {
+    this._prefs = prefs;
     this.voices = voices;
+    this.queueMode = queueMode;
+    if (queueMode) {
+      this.speakQueue = (texts, lang, cb) => this.#speakQueueImpl(texts, lang, cb);
+      this.pause = () => {
+        invoke("tts_pause").catch(() => {});
+      };
+      this.resume = () => {
+        invoke("tts_resume").catch(() => {});
+      };
+      this.seek = (delta) => {
+        invoke("tts_seek", { delta }).catch(() => {});
+        return true;
+      };
+      this.sync = () => this.#syncImpl();
+    }
+  }
+
+  get prefs(): SpeechPrefs {
+    return this._prefs;
+  }
+
+  set prefs(next: SpeechPrefs) {
+    this._prefs = next;
+    if (this.queueMode) {
+      const voice = pickVoice(this.voices, this.activeLang, next.voice);
+      invoke("tts_set_prefs", {
+        lang: voice?.lang ?? this.activeLang ?? null,
+        rate: next.rate,
+        voice: voice?.voiceURI ?? null,
+      }).catch(() => {});
+    }
   }
 
   async speak(text: string, lang?: string): Promise<void> {
-    const voice = pickVoice(this.voices, lang, this.prefs.voice);
+    const voice = pickVoice(this.voices, lang, this._prefs.voice);
     await invoke("tts_speak", {
       text,
       lang: voice?.lang ?? lang ?? null,
-      rate: this.prefs.rate,
+      rate: this._prefs.rate,
       voice: voice?.voiceURI ?? null,
     }).catch(() => {});
   }
 
   stop(): void {
+    this.activeQueueId = 0;
     invoke("tts_stop").catch(() => {});
+  }
+
+  async #speakQueueImpl(texts: string[], lang: string | undefined, cb: SpeechQueueCallbacks): Promise<void> {
+    const qid = nextQueueId++;
+    this.activeQueueId = qid;
+    this.activeLang = lang;
+    const voice = pickVoice(this.voices, lang, this._prefs.voice);
+    const unlisten = await listen<{ queueId: number; index: number; paused: boolean }>("tts-progress", (e) => {
+      if (e.payload.queueId !== qid || this.activeQueueId !== qid) return;
+      if (e.payload.index >= 0) cb.onStart(e.payload.index);
+      cb.onState?.(e.payload.paused);
+    });
+    try {
+      await invoke("tts_speak_queue", {
+        queueId: qid,
+        items: texts,
+        lang: voice?.lang ?? lang ?? null,
+        rate: this._prefs.rate,
+        voice: voice?.voiceURI ?? null,
+      }).catch(() => {});
+    } finally {
+      unlisten();
+      if (this.activeQueueId === qid) this.activeQueueId = 0;
+    }
+  }
+
+  async #syncImpl(): Promise<SpeechQueueState | null> {
+    const st = await invoke<{ queueId: number; index: number; paused: boolean; active: boolean }>("tts_state").catch(
+      () => null,
+    );
+    if (!st || !st.active || st.queueId !== this.activeQueueId) return null;
+    return { index: st.index, paused: st.paused, active: st.active };
   }
 }

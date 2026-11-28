@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 use serde::Serialize;
 use tauri::http::{Request, Response, StatusCode, header};
@@ -75,14 +75,11 @@ pub fn open_book(
     if !meta.is_file() {
         return Err(format!("“{name}” is not a file."));
     }
-    match looks_like_zip(&path) {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(format!(
-                "“{name}” is not an EPUB (it is not a zip archive)."
-            ));
-        }
-        Err(e) => return Err(format!("Could not read “{name}”: {e}")),
+    let is_zip = looks_like_zip(&path).map_err(|e| format!("Could not read “{name}”: {e}"))?;
+    let is_pdf =
+        crate::pdf::looks_like_pdf(&path).map_err(|e| format!("Could not read “{name}”: {e}"))?;
+    if !is_zip && !is_pdf {
+        return Err(format!("“{name}” is not a readable EPUB or PDF."));
     }
     let key = fingerprint(&path).map_err(|e| format!("Could not read “{name}”: {e}"))?;
     let saved = store
@@ -161,26 +158,122 @@ pub fn set_pref(key: String, value: String, store: State<'_, Store>) -> Result<(
     store.set_pref(&key, &value).map_err(db_err)
 }
 
-/// A book handed to the app by the OS before the window was ready to receive it (macOS
-/// delivers file-association opens as an `Opened` event, not a launch argument).
 #[derive(Default)]
-pub struct PendingOpen(pub Mutex<Option<String>>);
+struct PendingState {
+    path: Option<String>,
+    in_flight: usize,
+}
 
-/// The book the app was asked to open at launch: a pending OS open (macOS) or the first
+/// A book handed to the app by the OS before the window was ready to receive it (macOS and iOS
+/// deliver file-association opens as an `Opened` event, not a launch argument). Tracks in-flight
+/// iOS inbox imports so `initial_book` waits instead of racing a copy of a large EPUB.
+#[derive(Default)]
+pub struct PendingOpen {
+    state: Arc<(Mutex<PendingState>, Condvar)>,
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub struct PendingImportGuard {
+    state: Arc<(Mutex<PendingState>, Condvar)>,
+    done: bool,
+}
+
+#[cfg(any(target_os = "ios", test))]
+impl PendingImportGuard {
+    pub fn finish(mut self, path: Option<String>) {
+        let (lock, cv) = &*self.state;
+        let mut guard = lock.lock().unwrap();
+        if let Some(p) = path {
+            guard.path = Some(p);
+        }
+        guard.in_flight = guard.in_flight.saturating_sub(1);
+        self.done = true;
+        cv.notify_all();
+    }
+}
+
+#[cfg(any(target_os = "ios", test))]
+impl Drop for PendingImportGuard {
+    fn drop(&mut self) {
+        if !self.done {
+            let (lock, cv) = &*self.state;
+            let mut guard = lock.lock().unwrap();
+            guard.in_flight = guard.in_flight.saturating_sub(1);
+            cv.notify_all();
+        }
+    }
+}
+
+impl PendingOpen {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn set(&self, path: String) {
+        let (lock, cv) = &*self.state;
+        lock.lock().unwrap().path = Some(path);
+        cv.notify_all();
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub fn begin_import(&self) -> PendingImportGuard {
+        let (lock, _) = &*self.state;
+        lock.lock().unwrap().in_flight += 1;
+        PendingImportGuard {
+            state: Arc::clone(&self.state),
+            done: false,
+        }
+    }
+
+    pub async fn take_or_wait(&self) -> Option<String> {
+        {
+            let (lock, _) = &*self.state;
+            let mut guard = lock.lock().unwrap();
+            if let Some(p) = guard.path.take() {
+                return Some(p);
+            }
+            if guard.in_flight == 0 {
+                return None;
+            }
+        }
+        let state = Arc::clone(&self.state);
+        tauri::async_runtime::spawn_blocking(move || {
+            let (lock, cv) = &*state;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            let mut guard = lock.lock().unwrap();
+            loop {
+                if let Some(p) = guard.path.take() {
+                    return Some(p);
+                }
+                if guard.in_flight == 0 {
+                    return None;
+                }
+                let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                    return guard.path.take();
+                };
+                let (g, timed_out) = cv.wait_timeout(guard, rem).unwrap();
+                guard = g;
+                if timed_out.timed_out() {
+                    return guard.path.take();
+                }
+            }
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+}
+
+/// The book the app was asked to open at launch: a pending OS open (macOS/iOS) or the first
 /// `.epub` launch argument (Windows/Linux file association, CLI).
 #[tauri::command]
-pub fn initial_book(pending: State<'_, PendingOpen>) -> Option<String> {
-    pending
-        .0
-        .lock()
-        .unwrap()
-        .take()
-        .or_else(|| first_epub_arg(std::env::args().skip(1)))
+pub async fn initial_book(pending: State<'_, PendingOpen>) -> Result<Option<String>, String> {
+    Ok(pending
+        .take_or_wait()
+        .await
+        .or_else(|| first_epub_arg(std::env::args().skip(1))))
 }
 
 fn first_epub_arg(args: impl IntoIterator<Item = String>) -> Option<String> {
     args.into_iter()
-        .find(|a| !a.starts_with('-') && a.to_lowercase().ends_with(".epub"))
+        .find(|a| !a.starts_with('-') && crate::pdf::is_book_ext(std::path::Path::new(a)))
 }
 
 /// The book a second launch was asked to open (`argv` includes the program), made absolute
@@ -237,7 +330,11 @@ pub(crate) fn parse_range(header: &str, size: u64) -> Option<(u64, u64)> {
 /// Serve a book file, whole or one byte range (206), reading only the requested bytes.
 fn serve_file(path: &std::path::Path, range: Option<&str>) -> Response<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
-    const EPUB: &str = "application/epub+zip";
+    let mime = if crate::pdf::is_pdf_ext(path) {
+        "application/pdf"
+    } else {
+        "application/epub+zip"
+    };
     let Ok(mut file) = std::fs::File::open(path) else {
         return not_found();
     };
@@ -245,7 +342,7 @@ fn serve_file(path: &std::path::Path, range: Option<&str>) -> Response<Vec<u8>> 
     let Some((start, end)) = range.and_then(|r| parse_range(r, size)) else {
         let mut bytes = Vec::with_capacity(size as usize);
         return match file.read_to_end(&mut bytes) {
-            Ok(_) => respond(StatusCode::OK, bytes, EPUB),
+            Ok(_) => respond(StatusCode::OK, bytes, mime),
             Err(_) => not_found(),
         };
     };
@@ -254,7 +351,7 @@ fn serve_file(path: &std::path::Path, range: Option<&str>) -> Response<Vec<u8>> 
     if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut bytes).is_err() {
         return not_found();
     }
-    builder(StatusCode::PARTIAL_CONTENT, EPUB)
+    builder(StatusCode::PARTIAL_CONTENT, mime)
         .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"))
         .body(bytes)
         .unwrap()
@@ -395,6 +492,7 @@ mod tests {
         assert_eq!(first_epub_arg(["--x.epub".to_string()]), None);
     }
 
+    #[cfg(desktop)]
     #[test]
     fn second_launch_resolves_relative_books_against_its_directory() {
         let cwd = std::env::temp_dir();
@@ -474,5 +572,25 @@ mod tests {
         assert_eq!(percent_decode("a%20b"), "a b");
         assert_eq!(percent_decode("100%"), "100%");
         assert_eq!(percent_decode("x%2"), "x%2");
+    }
+
+    #[test]
+    fn pending_open_waits_for_in_flight_import() {
+        let pending = PendingOpen::default();
+        let guard = pending.begin_import();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            guard.finish(Some("/books/opened.epub".into()));
+        });
+        let got = tauri::async_runtime::block_on(pending.take_or_wait());
+        assert_eq!(got.as_deref(), Some("/books/opened.epub"));
+        assert_eq!(tauri::async_runtime::block_on(pending.take_or_wait()), None);
+
+        let dropped_guard = pending.begin_import();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            drop(dropped_guard);
+        });
+        assert_eq!(tauri::async_runtime::block_on(pending.take_or_wait()), None);
     }
 }

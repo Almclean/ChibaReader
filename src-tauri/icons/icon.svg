@@ -1,1 +1,61 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="#101c2b"/><polygon fill="#32b9b7" points="195,218 449,339 470,368 470,682 506,744 506,794 396,721 195,721"/><polygon fill="#32b9b7" points="553,368 574,339 828,218 828,721 627,721 518,794 518,744 553,682"/><polygon fill="#cda568" points="640,308 715,272 715,441 640,500"/><rect x="731.00" y="314" width="47.00" height="12" rx="6" fill="#101c2b"/><rect x="601.30" y="356" width="22.70" height="12" rx="6" fill="#101c2b"/><rect x="731.00" y="356" width="47.00" height="12" rx="6" fill="#101c2b"/><rect x="590.00" y="398" width="34.00" height="12" rx="6" fill="#101c2b"/><rect x="731.00" y="398" width="47.00" height="12" rx="6" fill="#101c2b"/><rect x="590.00" y="440" width="34.00" height="12" rx="6" fill="#101c2b"/><rect x="731.00" y="440" width="47.00" height="12" rx="6" fill="#101c2b"/><rect x="590.00" y="482" width="34.00" height="12" rx="6" fill="#101c2b"/><rect x="731.00" y="482" width="47.00" height="12" rx="6" fill="#101c2b"/><rect x="590.00" y="524" width="188.00" height="12" rx="6" fill="#101c2b"/><rect x="590.00" y="566" width="188.00" height="12" rx="6" fill="#101c2b"/><rect x="590.00" y="608" width="188.00" height="12" rx="6" fill="#101c2b"/><rect x="590.00" y="650" width="188.00" height="12" rx="6" fill="#101c2b"/><rect x="245.00" y="314" width="88.54" height="12" rx="6" fill="#101c2b"/><rect x="245.00" y="356" width="175.00" height="12" rx="6" fill="#101c2b"/><rect x="245.00" y="398" width="175.00" height="12" rx="6" fill="#101c2b"/><rect x="245.00" y="440" width="175.00" height="12" rx="6" fill="#101c2b"/><rect x="245.00" y="482" width="175.00" height="12" rx="6" fill="#101c2b"/><rect x="245.00" y="524" width="175.00" height="12" rx="6" fill="#101c2b"/><rect x="245.00" y="566" width="175.00" height="12" rx="6" fill="#101c2b"/><rect x="245.00" y="608" width="175.00" height="12" rx="6" fill="#101c2b"/><rect x="245.00" y="650" width="175.00" height="12" rx="6" fill="#101c2b"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- ChibaReader Neon Noir emblem. Full-bleed background so iOS applies its own mask cleanly. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#171226"/>
+      <stop offset="1" stop-color="#09090f"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="50%" cy="48%" r="48%">
+      <stop offset="0" stop-color="#7c3aed" stop-opacity="0.26"/>
+      <stop offset="0.65" stop-color="#7c3aed" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="leftPage" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#dfd9eb"/>
+      <stop offset="0.82" stop-color="#f3effa"/>
+      <stop offset="1" stop-color="#cfc7de"/>
+    </linearGradient>
+    <linearGradient id="rightPage" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#cfc7de"/>
+      <stop offset="0.18" stop-color="#f7f4fc"/>
+      <stop offset="1" stop-color="#e3deee"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff2e88"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+    <filter id="spineGlow" filterUnits="userSpaceOnUse" x="430" y="210" width="164" height="620">
+      <feGaussianBlur stdDeviation="14" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Full-bleed obsidian backdrop + soft violet aura -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#aura)"/>
+
+  <!-- Open book pages -->
+  <path d="M506 310 C 424 260 304 252 198 278 L 198 730 C 304 706 424 714 506 764 Z" fill="url(#leftPage)"/>
+  <path d="M518 310 C 600 260 720 252 826 278 L 826 730 C 720 706 600 714 518 764 Z" fill="url(#rightPage)"/>
+
+  <!-- Typography bars -->
+  <g stroke="#151220" stroke-opacity="0.24" stroke-width="14" stroke-linecap="round" fill="none">
+    <path d="M256 364 C 328 350 392 356 446 376"/>
+    <path d="M256 422 C 328 408 392 414 446 434"/>
+    <path d="M256 480 C 328 466 392 472 446 492"/>
+    <path d="M256 538 C 328 524 392 530 446 550"/>
+    <path d="M256 596 C 328 582 392 588 424 600"/>
+    <path d="M578 550 C 632 530 696 524 768 538"/>
+    <path d="M578 608 C 632 588 696 582 768 596"/>
+    <path d="M578 666 C 632 646 696 640 732 648"/>
+  </g>
+
+  <!-- Right-page bookmark ribbon -->
+  <path d="M644 266 L 716 266 L 716 498 L 680 468 L 644 498 Z" fill="url(#ribbon)"/>
+
+  <!-- Magenta neon spine -->
+  <line x1="512" y1="290" x2="512" y2="782" stroke="#ff2e88" stroke-width="14" stroke-linecap="round" filter="url(#spineGlow)"/>
+</svg>

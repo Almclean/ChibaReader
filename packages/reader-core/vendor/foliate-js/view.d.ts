@@ -39,9 +39,10 @@ export interface FoliateRelocateDetail {
 
 export interface FoliatePaginator extends HTMLElement {
   setStyles(styles: string | [string, string]): void;
-  getContents(): { index: number; doc: Document }[];
+  getContents(): { index: number; doc: Document; overlayer?: { hitTest(point: { x: number; y: number }): [string?, Range?] } }[];
   readonly page: number;
   readonly pages: number;
+  readonly index?: number;
   render(): void;
   /** Bring a range, element or fraction into view (`select` marks it as a selection move). */
   scrollToAnchor(anchor: Range | Element | number, select?: boolean): Promise<void>;
