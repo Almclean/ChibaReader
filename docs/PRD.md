@@ -22,8 +22,8 @@ in the library, HUD and controls. Body text always uses low-glare, comfortable c
 
 ### Non-goals
 
-- DRM'd books (DRM-free EPUB only).
-- PDF / comics in v1 (CBZ and fixed-layout EPUB may come later).
+- DRM'd books (DRM-free EPUB and PDF only).
+- Comics / CBZ in v1 (CBZ and fixed-layout refinements may come later).
 - A book store.
 
 ## 2. Platform & stack
@@ -68,17 +68,16 @@ mixed with warm, archival reading surfaces.
 
 ### Launch palettes (colour combinations)
 
-| Name                     | Chrome                                                    | Page                                                   | Feel                                                 |
-| ------------------------ | --------------------------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------- |
-| **Archivist**            | deep navy `#0B1020`, holo-cyan `#5CE1E6`, brass `#C9A227` | navy `#11162A`, warm parchment ink `#E6DFCC` (≈13.5:1) | Ancient archive lit by holograms (flagship, default) |
-| **Neon Noir**            | near-black `#0A0A0F`, magenta `#FF2E88`, cyan `#00F0FF`   | charcoal `#16161D`, soft lilac-grey ink                | Rain-slick cyberpunk city                            |
-| **Synth Dusk**           | violet `#1A1027`, amber `#FFB347`, rose `#FF6AA2`         | plum-grey, warm ink                                    | Synthwave sunset                                     |
-| **Ion Amber**            | graphite `#121212`, amber `#FFB000`                       | graphite, amber-tinted ink                             | Old terminal, very low blue light                    |
-| **Phosphor**             | black, green `#39FF88` accents                            | dark green-grey, soft green-white ink                  | Retro CRT (accents only — never green body text)     |
-| **Vellum** (light)       | cream `#F3EFE5`, teal `#0E7C83`, brass `#9A7412`          | cream `#FBF8F1`, ink `#2A2722`                         | Archivist by daylight (default light theme)          |
-| **Paper** (light)        | warm grey `#F1EEE8`, rust `#B4532A`                       | `#F6F1E7`, ink `#2B2622`                               | Quiet, bookish                                       |
-| **Crystal** (light)      | ice `#EEF2F7`, electric blue `#2F6BFF`, violet            | `#F7F9FC`, ink `#243047`                               | Daylight holo-lab                                    |
-| **Sepia / E-ink** (page) | —                                                         | classic                                                | Traditional page palettes for any chrome             |
+| Name                     | Chrome                                                    | Page                                              | Feel                                             |
+| ------------------------ | --------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------ |
+| **Neon Noir**            | near-black `#0A0A0F`, magenta `#FF2E88`, violet `#A855F7` | charcoal `#16161D`, soft lilac-grey ink `#D8D4E4` | Rain-slick cyberpunk archive (flagship, default) |
+| **Synth Dusk**           | violet `#1A1027`, amber `#FFB347`, rose `#FF6AA2`         | plum-grey, warm ink                               | Synthwave sunset                                 |
+| **Ion Amber**            | graphite `#121212`, amber `#FFB000`                       | graphite, amber-tinted ink                        | Old terminal, very low blue light                |
+| **Phosphor**             | black, green `#39FF88` accents                            | dark green-grey, soft green-white ink             | Retro CRT (accents only — never green body text) |
+| **Vellum** (light)       | cream `#F3EFE5`, rose `#9F1239`, violet `#7C3AED`         | cream `#FBF8F1`, ink `#2A2722`                    | Daylight archive (default light theme)           |
+| **Paper** (light)        | warm grey `#F1EEE8`, rust `#B4532A`                       | `#F6F1E7`, ink `#2B2622`                          | Quiet, bookish                                   |
+| **Crystal** (light)      | ice `#EEF2F7`, electric blue `#2F6BFF`, violet            | `#F7F9FC`, ink `#243047`                          | Daylight holo-lab                                |
+| **Sepia / E-ink** (page) | —                                                         | classic                                           | Traditional page palettes for any chrome         |
 
 ### Signature effects (all respect `prefers-reduced-motion` and a "motion intensity" setting)
 
@@ -206,8 +205,9 @@ in M10 · Distribution.
   that returns a "module not built in" error. The name, logo and icon are not covered by the MIT licence.
 - **Desktop (Windows, macOS, Linux):** free, distributed as signed installers on GitHub Releases with auto-update
   (#144), and later on Flathub (#145).
-- **iOS:** one paid app on the App Store, with no free version (#126). There is no trial; the free desktop app is
-  the way to try it. Anyone may still build the app from source for their own device.
+- **iOS:** free to download on the App Store for up to 10 books in the library, with an optional one-time
+  **ChibaReader Pro** non-consumable IAP (\$4.99, `dev.chibareader.app.pro_unlock`) via StoreKit 2 to unlock unlimited
+  books (no subscription, no server). Anyone may still build the app from source for their own device.
 - **Private Pro repo:** the real premium implementations (Kokoro TTS orchestration, sync, AI), one Tauri plugin crate
   per module, in a private repository checked out into a git-ignored `premium/` directory (#80). One Cargo feature
   per module swaps the stubs for the real plugin. Public CI builds with no module features and never needs the

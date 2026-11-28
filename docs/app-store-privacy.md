@@ -21,9 +21,18 @@ Rust, through `ureq` (rustls with ring, webpki roots), or from the desktop updat
 | `GET https://github.com/Almclean/ChibaReader/releases/latest/download/latest.json`, then the release asset | Nothing beyond the request itself                  | Desktop only: 8 s after launch at most daily (can be turned off), or "Check for updates"; download only on "Install" | No  |
 
 The `ureq` requests send `User-Agent: ChibaReader (https://github.com/Almclean/ChibaReader)` and no identifiers.
-"Read more" in the lookup popover opens Wikipedia in the system browser, which is outside the app. Read aloud uses the
-system's Web Speech voices. There are no analytics, crash reporting, advertising or third-party SDKs, and no
+"Read more" in the lookup popover opens Wikipedia in the system browser, which is outside the app. Read aloud uses
+native `AVSpeechSynthesizer` (with background playback and Lock Screen controls) on iOS and system Web Speech /
+`spd-say` voices on desktop. There are no analytics, crash reporting, advertising or third-party SDKs, and no
 developer-run server.
+
+### In-app purchase (StoreKit 2)
+
+ChibaReader on iOS offers an optional one-time non-consumable **ChibaReader Pro** purchase (`dev.chibareader.app.pro_unlock`)
+to remove the 10-book free library limit. Purchases and restores are handled by Apple's StoreKit 2 framework
+(`StoreManager.swift`), verified locally via `Transaction.currentEntitlements`, and cached in `UserDefaults` so Pro
+keeps working offline. No receipts, payment details, Apple Account identifiers, or telemetry are sent to any developer
+server.
 
 ## Privacy manifest
 

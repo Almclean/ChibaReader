@@ -2,7 +2,8 @@
 
 ## Cutting a release
 
-1. Set the version everywhere: `npm run version:set -- 1.0.0` (package.json, Cargo.toml and tauri.conf.json).
+1. Set the version everywhere: `npm run version:set -- 1.0.0` (`package.json`, `Cargo.toml`, `tauri.conf.json`,
+   `src-tauri/gen/apple/project.yml`, and `src-tauri/gen/apple/chibareader_iOS/Info.plist`).
 2. Merge that to `main` and wait for CI to pass.
 3. Tag the commit and push the tag: `git tag v1.0.0 && git push origin v1.0.0`.
 4. The **Release** workflow checks that the tag matches the app version, runs lint and type checks, builds every
@@ -15,11 +16,11 @@ artifacts (`ChibaReader-Windows`, `ChibaReader-macOS`, `ChibaReader-Linux`), and
 
 ## What gets built
 
-| Platform | Artifacts                                         | Notes                                                        |
-| -------- | ------------------------------------------------- | ------------------------------------------------------------ |
-| Windows  | NSIS `-setup.exe`, `.msi`                         | Per-user install, Start menu entry, `.epub` file association |
-| macOS    | `.dmg`, `.app` (universal: Apple silicon + Intel) | `.epub` file association (Open With)                         |
-| Linux    | `.AppImage`, `.deb`, `.rpm`, `.flatpak`           | Built on Ubuntu 22.04 so the AppImage runs on older distros  |
+| Platform | Artifacts                                         | Notes                                                            |
+| -------- | ------------------------------------------------- | ---------------------------------------------------------------- |
+| Windows  | NSIS `-setup.exe`, `.msi`                         | Per-user install, Start menu entry, `.epub` / `.pdf` file assoc. |
+| macOS    | `.dmg`, `.app` (universal: Apple silicon + Intel) | `.epub` / `.pdf` file association (Open With)                    |
+| Linux    | `.AppImage`, `.deb`, `.rpm`, `.flatpak`           | Built on Ubuntu 22.04 so the AppImage runs on older distros      |
 
 Opening an EPUB while ChibaReader is already running hands it to the open window instead of starting a second copy
 (#60).

@@ -14,7 +14,6 @@ built-in palette (`tests/unit/theme.test.ts`).
 
 | Page       | Background | Ink       | Contrast |
 | ---------- | ---------- | --------- | -------- |
-| Archivist  | `#11162a`  | `#e6dfcc` | 13.5:1   |
 | Neon Noir  | `#16161d`  | `#d8d4e4` | 12.4:1   |
 | Synth Dusk | `#1f1628`  | `#ecdccf` | 13.0:1   |
 | Ion Amber  | `#151413`  | `#efd9ab` | 13.3:1   |
@@ -30,11 +29,7 @@ built-in palette (`tests/unit/theme.test.ts`).
 Each preset pairs an interface palette with its matching page palette. Screenshots come from the real app
 (`npm run screenshots`) on the public-domain _Moby-Dick_ sample.
 
-### Archivist
-
-![Archivist theme](screenshots/themes/archivist.png)
-
-### Neon Noir
+### Neon Noir (default)
 
 ![Neon Noir theme](screenshots/themes/noir.png)
 

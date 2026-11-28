@@ -3,7 +3,7 @@
 <component type="desktop-application">
   <id>dev.chibareader.app</id>
   <name>ChibaReader</name>
-  <summary>A calm EPUB reader with a Neon Archive look</summary>
+  <summary>A calm EPUB and PDF reader with a Neon Archive look</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <developer id="dev.chibareader">
@@ -11,13 +11,13 @@
   </developer>
   <description>
     <p>
-      ChibaReader is a local-first reader for DRM-free EPUB books, built for long reading sessions:
+      ChibaReader is a local-first reader for DRM-free EPUB books and PDFs, built for long reading sessions:
       calm, beautifully typeset pages inside a futuristic interface.
     </p>
     <ul>
       <li>A library that watches your folders, with shelves, smart shelves and full-text search</li>
       <li>Typography that fits you: fonts, size, line length, spacing and hyphenation</li>
-      <li>Eight themes, warmth and day/night schedules</li>
+      <li>Seven themes, warmth and day/night schedules</li>
       <li>Highlights, notes, bookmarks, and Markdown or Readwise export</li>
       <li>Focus dimming, a reading ruler and break reminders</li>
     </ul>
@@ -27,13 +27,14 @@
   <provides>
     <binary>chibareader</binary>
     <mediatype>application/epub+zip</mediatype>
+    <mediatype>application/pdf</mediatype>
   </provides>
   <url type="homepage">https://github.com/Almclean/ChibaReader</url>
   <url type="bugtracker">https://github.com/Almclean/ChibaReader/issues</url>
   <screenshots>
     <screenshot type="default">
-      <caption>Reading in the Archivist theme</caption>
-      <image>https://raw.githubusercontent.com/Almclean/ChibaReader/main/docs/screenshots/themes/archivist.png</image>
+      <caption>Reading in the Neon Noir theme</caption>
+      <image>https://raw.githubusercontent.com/Almclean/ChibaReader/main/docs/screenshots/themes/noir.png</image>
     </screenshot>
     <screenshot>
       <caption>The Vellum light theme</caption>
@@ -46,6 +47,7 @@
     <category>Viewer</category>
   </categories>
   <releases>
+    <release version="1.0.0" date="2026-11-28" />
     <release version="0.1.0" date="2026-11-08" />
   </releases>
 </component>

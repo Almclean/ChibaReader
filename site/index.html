@@ -3,19 +3,159 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ChibaReader</title>
-    <meta name="description" content="A local-first EPUB reader for iPad, iPhone, Windows, macOS and Linux." />
+    <title>ChibaReader — Neon in the Chrome, Calm on the Page</title>
+    <meta
+      name="description"
+      content="A local-first EPUB and PDF reader for iPhone, iPad, Windows, macOS, and Linux. Zero accounts, zero tracking, comfort-checked typography."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://almclean.github.io/ChibaReader/" />
+    <meta property="og:title" content="ChibaReader — Neon in the Chrome, Calm on the Page" />
+    <meta
+      property="og:description"
+      content="Local-first EPUB & PDF reader for iPhone, iPad, Windows, macOS, and Linux. Free & MIT open-source on desktop; free up to 10 books on iOS with a one-time $4.99 Pro unlock."
+    />
+    <meta property="og:image" content="https://almclean.github.io/ChibaReader/preview.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="ChibaReader — Neon in the Chrome, Calm on the Page" />
+    <meta
+      name="twitter:description"
+      content="Local-first EPUB & PDF reader for iPhone, iPad, Windows, macOS, and Linux. Zero accounts, zero subscriptions."
+    />
+    <meta name="twitter:image" content="https://almclean.github.io/ChibaReader/preview.png" />
     <link rel="icon" href="favicon.png" />
     <link rel="stylesheet" href="style.css" />
   </head>
-  <body>
-    <main>
-      <h1>ChibaReader</h1>
-      <p>A local-first EPUB reader for iPad, iPhone, Windows, macOS and Linux.</p>
-      <ul>
-        <li><a href="privacy/">Privacy Policy</a></li>
-        <li><a href="https://github.com/Almclean/ChibaReader">Source and issues on GitHub</a></li>
-      </ul>
+  <body class="landing">
+    <main class="landing-main">
+      <header class="hero">
+        <div class="brand">
+          <img src="icon.png" alt="ChibaReader icon" width="44" height="44" class="brand-icon" />
+          <span class="brand-name">ChibaReader</span>
+          <span class="badge">v1.0.0 · Local-First</span>
+        </div>
+
+        <h1>Neon in the chrome,<br />calm on the page.</h1>
+        <p class="lead">
+          A fast, privacy-first EPUB and PDF reader for <strong>iPhone, iPad, Windows, macOS, and Linux</strong>. Built
+          for long reading sessions with comfort-checked contrast, zero accounts, and zero telemetry.
+        </p>
+
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/Almclean/ChibaReader/releases/latest" rel="noopener">
+            Download Desktop (Free · MIT)
+          </a>
+          <!-- Update href with final App Store campaign URL once listing is live -->
+          <a class="btn btn-secondary" href="#ios"> iPhone &amp; iPad (App Store) </a>
+          <a class="btn btn-ghost" href="https://github.com/Almclean/ChibaReader" rel="noopener"> Source on GitHub </a>
+        </div>
+        <p class="sub-note">
+          Desktop: Windows, macOS (Universal), Linux (AppImage, .deb, .rpm, Flatpak) · iOS: Free up to 10 books,
+          optional $4.99 one-time Pro unlock.
+        </p>
+      </header>
+
+      <figure class="showcase">
+        <img
+          src="preview.png"
+          alt="ChibaReader in the Neon Noir theme showing Moby-Dick in a two-page spread with the progress rail below"
+          loading="eager"
+        />
+        <figcaption>
+          Neon Noir default theme — comfort-checked 12.4:1 page contrast with unobtrusive HUD progress.
+        </figcaption>
+      </figure>
+
+      <section class="features" aria-labelledby="features-heading">
+        <h2 id="features-heading">Built for long reading sessions</h2>
+        <div class="grid">
+          <article class="card">
+            <h3>EPUB &amp; PDF</h3>
+            <p>
+              Paginated two-page spreads or continuous scroll, crisp typography controls (Literata, Source Serif 4,
+              Atkinson Hyperlegible), character-measured columns, and hyphenation.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Comfort-Checked Themes</h3>
+            <p>
+              Mix and match 7 interface &amp; page palettes (Neon Noir, Synth Dusk, Ion Amber, Phosphor, Vellum, Paper,
+              Crystal) plus Sepia, E-ink, warmth filter, and custom themes kept inside a 7:1–15:1 comfort band.
+            </p>
+          </article>
+          <article class="card">
+            <h3>The Stacks &amp; Calibre</h3>
+            <p>
+              Folder watching on desktop, instant full-text search across your entire library, custom &amp; smart
+              shelves, and read-only support for Calibre libraries.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Notes, Lookup &amp; Quote Cards</h3>
+            <p>
+              Highlights, bookmarks, notes, offline WordNet English dictionary, Obsidian-friendly Markdown round-trip
+              export, Readwise CSV, and shareable themed quote cards.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Read Aloud &amp; Focus Aids</h3>
+            <p>
+              Zero-chrome mode, focus dimming, reading ruler, 20-20-20 break reminders, and read aloud with sentence
+              highlighting — plus iOS background playback &amp; Lock Screen controls.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Strictly Local-First</h3>
+            <p>
+              No accounts, no cloud lock-in, no analytics, and no book scripts (blocked by CSP). Your library and notes
+              never leave your device unless you explicitly look up a word or cover.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section id="ios" class="split">
+        <div class="panel">
+          <h2>iPhone &amp; iPad</h2>
+          <p>
+            Free to download with your first <strong>10 books</strong> and every reading, theme, lookup, export, and
+            Lock Screen Read Aloud feature included.
+          </p>
+          <p>
+            Need a bigger shelf? Unlock unlimited books with <strong>ChibaReader Pro</strong> — a single
+            <strong>$4.99</strong> one-time purchase verified locally on your device via StoreKit 2. No subscriptions.
+          </p>
+          <!-- Update href once App Store listing is live -->
+          <p class="panel-note">
+            <a href="https://apps.apple.com/app/id6832300454" rel="noopener">View on the App Store</a> · Or build from
+            source for your own device under the MIT License.
+          </p>
+        </div>
+
+        <div class="panel">
+          <h2>Desktop Releases (Windows, macOS, Linux)</h2>
+          <p>
+            All desktop builds are 100% free and open-source on
+            <a href="https://github.com/Almclean/ChibaReader/releases/latest" rel="noopener">GitHub Releases</a>, with
+            cryptographically signed auto-updates.
+          </p>
+          <p class="panel-note">
+            <strong>First launch on unsigned installers:</strong><br />
+            macOS: Control-click <code>ChibaReader.app</code> → <strong>Open</strong>.<br />
+            Windows: Click <strong>More info</strong> → <strong>Run anyway</strong> in SmartScreen.
+          </p>
+        </div>
+      </section>
+
+      <footer class="landing-footer">
+        <a href="privacy/">Privacy Policy</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/Almclean/ChibaReader" rel="noopener">GitHub</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/Almclean/ChibaReader/issues" rel="noopener">Support &amp; Issues</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/Almclean/ChibaReader/blob/main/LICENSE" rel="noopener">MIT License</a>
+      </footer>
     </main>
   </body>
 </html>

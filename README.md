@@ -1,59 +1,63 @@
 # ChibaReader
 
-A cross-platform EPUB reader for **Windows, macOS and Linux**, built for long reading sessions — with a futuristic
-"Neon Archive" look: neon in the chrome, calm on the page.
+A cross-platform EPUB and PDF reader for **Windows, macOS, Linux, iPad and iPhone**, built for long reading
+sessions — with a futuristic "Neon Archive" look: neon in the chrome, calm on the page.
 
-Built with Tauri 2 (Rust), Svelte 5 and foliate-js. Every platform renders through its own system WebView, so every
-layout change is tested in both engines those WebViews use: **Chromium** and **WebKit**.
+Built with Tauri 2 (Rust), Svelte 5, foliate-js and PDF.js. Every platform renders through its own system WebView, so
+every layout change is tested in both engines those WebViews use: **Chromium** and **WebKit**.
 
-![ChibaReader in the Archivist theme: Moby-Dick in a two-page spread with the progress rail below](docs/screenshots/themes/archivist.png)
+![ChibaReader in the Neon Noir theme: Moby-Dick in a two-page spread with the progress rail below](docs/screenshots/themes/noir.png)
 
 - Product requirements: [docs/PRD.md](docs/PRD.md) · design notes: [docs/design/inspiration.md](docs/design/inspiration.md)
+- Website & Privacy Policy: [almclean.github.io/ChibaReader](https://almclean.github.io/ChibaReader/)
 - Roadmap: GitHub milestones and issues
 
-> Status: **in development.** The only tagged release is the **v0.1.0 preview** on the Releases page, which is the
-> bare reader: open a book, resume, typography and four themes. Everything else below is on `main` and not yet in a
-> release. iPad and iPhone builds are in TestFlight testing. Sync is not built.
+> Version **1.0.0** covers Windows, macOS, Linux, iPad and iPhone for DRM-free EPUBs and PDFs. Sync and neural-voice
+> read-aloud are planned post-v1.0.
 
 ## Features
 
-Everything is for DRM-free EPUBs. Items marked _(main)_ are newer than the v0.1.0 preview.
+Everything works offline for DRM-free EPUBs and PDFs.
 
 ### Reading
 
-- Open with a dialog (Ctrl+O), drag and drop, or a `.epub` file association
-- Paginated reading with an optional two-page spread, or continuous scroll _(main)_; keyboard, mouse wheel, touchpad
-  and on-screen page turns
+- Open with a dialog (Ctrl+O / ⌘O), drag and drop, or a `.epub` / `.pdf` file association
+- Paginated reading with an optional two-page spread, or continuous scroll; keyboard, mouse wheel, touchpad and
+  on-screen/swipe page turns
 - Reading position saved and restored, even when a file is moved or renamed
 - Typography panel: bundled Literata, Source Serif 4 and Atkinson Hyperlegible; size, line height, line length in
-  characters, justification, hyphenation, publisher styles; remembered per book
+  characters, justification, hyphenation, publisher styles; remembered per book (plus zoom and page controls for PDFs)
 - Contents drawer and a progress rail with chapter ticks
-- Footnote popovers, search inside the book, and an image lightbox with rotation _(main)_
-- Focus aids: zero-chrome mode, focus dimming, a reading ruler, break reminders and a session timer _(main)_
-- Read aloud with the system voices and sentence highlighting _(main)_
+- Footnote popovers, search inside the book, and an image lightbox with rotation
+- Focus aids: zero-chrome mode, focus dimming, a reading ruler, break reminders and a session timer
+- Read aloud with system voices and sentence highlighting (plus native `AVSpeechSynthesizer`, background playback and
+  Lock Screen controls on iOS)
 - Book scripts are always blocked by the content security policy
 
-### Library ("The Stacks") _(main)_
+### Library ("The Stacks")
 
-- Add folders; books are indexed with their covers and shown as a grid or a list, and folders are watched for changes
+- Add folders on desktop or import files on iOS; books are indexed with their covers and shown as a grid or a list,
+  and desktop folders are watched for changes
 - Shelves: your own collections, smart shelves and series labels
 - Full-text search across every book in the library
 - Edit a book's details, set a custom cover, or look one up on Open Library (opt-in)
 - Remove a book from the library, optionally moving its file to the bin
 - [Calibre libraries](#calibre-libraries) are recognised and their metadata used
 
-### Notes and lookup _(main)_
+### Notes and lookup
 
-- Highlights, notes and bookmarks, with export and shareable quote cards ([docs/annotations.md](docs/annotations.md))
+- Highlights, notes and bookmarks, with export (Markdown / Obsidian / Readwise) and shareable quote cards
+  ([docs/annotations.md](docs/annotations.md))
 - Offline English dictionary (WordNet); opt-in online word and Wikipedia lookup
 
 ### Themes
 
-- Interface and page palettes that mix freely, custom page palettes, and a comfort check on contrast
-  ([docs/themes.md](docs/themes.md)); a warmth filter and time-of-day themes _(main)_
-- A cover-derived ambient tint, and the Mica backdrop on Windows _(main)_
+- Seven built-in themes (**Neon Noir** default, Synth Dusk, Ion Amber, Phosphor, Vellum, Paper, Crystal) plus Sepia
+  and E-ink page palettes; interface and page palettes mix freely, with custom page palettes and a comfort check on
+  contrast ([docs/themes.md](docs/themes.md))
+- A warmth filter, time-of-day themes, cover-derived ambient tint, and the Mica backdrop on Windows
 
-### App _(main)_
+### App
 
 - Auto-update from signed GitHub releases, with an opt-out (Windows, macOS, Linux AppImage)
 - A full-window Settings screen
@@ -73,7 +77,7 @@ over. Formats other than EPUB are ignored.
 | **Theme mixer**                                       | **Typography panel**                                      |
 | ![Theme mixer open](docs/screenshots/theme-mixer.png) | ![Typography panel open](docs/screenshots/typography.png) |
 
-All eight themes: [docs/themes.md](docs/themes.md). Book text in the screenshots is _Moby-Dick_ (public domain), from
+All seven themes: [docs/themes.md](docs/themes.md). Book text in the screenshots is _Moby-Dick_ (public domain), from
 the IDPF EPUB 3 samples. Regenerate with `npm run screenshots`.
 
 ## Platforms
@@ -145,10 +149,15 @@ npm run test:e2e
 
 ## How ChibaReader is distributed
 
-- **Desktop (Windows, macOS, Linux) is free.** Installers are published on the Releases page.
-- **The iOS app is paid**, on the App Store. There is no free iOS version; the free desktop app is the way to try it.
-- **Optional paid modules are planned, sold one by one:** read-aloud with neural voices, sync, and the AI companion.
-  Their source will live in a separate private repository, not here. A build from this repo has every free feature.
+- **Desktop (Windows, macOS, Linux) is free.** Installers are published on the Releases page. Desktop installers are
+  currently unsigned / ad-hoc signed (on macOS, Control-click → **Open** on first launch; on Windows SmartScreen, click
+  **More info** → **Run anyway**), while auto-updates are cryptographically signed.
+- **iPhone & iPad (iOS) on the App Store is free to download** for up to **10 books** in your library, with an optional
+  one-time **ChibaReader Pro** in-app purchase (\$4.99, no subscription, verified locally via StoreKit 2) to unlock
+  unlimited books.
+- **Optional post-v1.0 paid modules are planned, sold one by one:** read-aloud with neural voices, sync, and the AI
+  companion. Their source will live in a separate private repository, not here. A build from this repo has every free
+  feature.
 - **You may build the app from source yourself,** for any platform including your own iOS device, under the MIT
   License.
 
