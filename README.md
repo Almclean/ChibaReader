@@ -8,8 +8,9 @@ every layout change is tested in both engines those WebViews use: **Chromium** a
 
 ![ChibaReader in the Neon Noir theme: Moby-Dick in a two-page spread with the progress rail below](docs/screenshots/themes/noir.png)
 
-- Product requirements: [docs/PRD.md](docs/PRD.md) · design notes: [docs/design/inspiration.md](docs/design/inspiration.md)
+- Download: [Desktop Releases (Windows, macOS, Linux — Free, MIT)](https://github.com/Almclean/ChibaReader/releases/latest) · [iPhone & iPad (App Store)](https://apps.apple.com/app/id6832300454)
 - Website & Privacy Policy: [almclean.github.io/ChibaReader](https://almclean.github.io/ChibaReader/)
+- Product requirements: [docs/PRD.md](docs/PRD.md) · design notes: [docs/design/inspiration.md](docs/design/inspiration.md)
 - Roadmap: GitHub milestones and issues
 
 > Version **1.0.0** covers Windows, macOS, Linux, iPad and iPhone for DRM-free EPUBs and PDFs. Sync and neural-voice
