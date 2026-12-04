@@ -168,9 +168,9 @@ npm run test:e2e
 
 ## How ChibaReader is distributed
 
-- **Desktop (Windows, macOS, Linux) is free.** Installers are published on the Releases page. Desktop installers are
-  currently unsigned / ad-hoc signed (on macOS, Control-click → **Open** on first launch; on Windows SmartScreen, click
-  **More info** → **Run anyway**), while auto-updates are cryptographically signed.
+- **Desktop (Windows, macOS, Linux) is free.** Installers are published on the Releases page. **macOS** builds are
+  Developer ID signed and Apple notarized (and auto-updates are cryptographically signed); **Windows** installers are
+  currently unsigned (SmartScreen: click **More info** → **Run anyway**).
 - **iPhone & iPad (iOS) on the App Store is free to download** for up to **10 books** in your library, with an optional
   one-time **ChibaReader Pro** in-app purchase (\$4.99, no subscription, verified locally via StoreKit 2) to unlock
   unlimited books.
