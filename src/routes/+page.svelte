@@ -412,7 +412,7 @@
 
   // Title bar colour and Mica follow the interface palette and the effects setting.
   $effect(() => {
-    applyBackdrop(effects.mica && micaSupported, !theme.chrome.light);
+    applyBackdrop(effects.mica && micaSupported, comfort.schedule.mode === "system" ? null : !theme.chrome.light);
   });
   let defaults = $state<ReadingSettings>({ ...defaultSettings });
   let settings = $state<ReadingSettings>({ ...defaultSettings });
@@ -945,18 +945,13 @@
   }
 
   function pickTheme(choice: ThemeChoice) {
-    // With a schedule running, picking a preset sets the current period's theme; anything else
-    // (a mix, an accent) is a manual choice and turns the schedule off.
-    if (period) {
-      const preset = choice.chrome === choice.page && !choice.accent && presets.some((p) => p.id === choice.chrome);
-      if (preset) {
-        changeComfort({ schedule: { ...comfort.schedule, [period]: choice.chrome } });
-        return;
-      }
-      changeComfort({ schedule: { ...comfort.schedule, mode: "off" } });
-    }
+    // Manual theme selection saves the choice and disables any active day/night schedule so
+    // macOS window-theme updates never fight the system appearance listener.
     themeChoice = choice;
     saveTheme(choice).catch(() => {});
+    if (comfort.schedule.mode !== "off") {
+      changeComfort({ schedule: { ...comfort.schedule, mode: "off" } });
+    }
   }
 
   function saveCustomPage(palette: PagePalette) {
@@ -1622,7 +1617,7 @@
             </TypographyPanel>
           {:else}
             <ThemePanel
-              choice={themeChoice}
+              choice={effectiveChoice}
               {customPages}
               {comfort}
               oncomfort={changeComfort}

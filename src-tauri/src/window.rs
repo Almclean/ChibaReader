@@ -23,12 +23,12 @@ pub fn backdrop_supported() -> bool {
     mica_supported()
 }
 
-/// Match the title bar to the theme and turn the Mica backdrop on or off. Returns whether the
-/// backdrop is now active.
+/// Match the title bar to the theme (or follow the OS when `dark` is `None`) and turn the Mica
+/// backdrop on or off. Returns whether the backdrop is now active.
 #[tauri::command]
-pub fn set_backdrop(window: WebviewWindow, mica: bool, dark: bool) -> Result<bool, String> {
+pub fn set_backdrop(window: WebviewWindow, mica: bool, dark: Option<bool>) -> Result<bool, String> {
     window
-        .set_theme(Some(if dark { Theme::Dark } else { Theme::Light }))
+        .set_theme(dark.map(|d| if d { Theme::Dark } else { Theme::Light }))
         .map_err(|e| e.to_string())?;
     if !mica_supported() {
         return Ok(false);

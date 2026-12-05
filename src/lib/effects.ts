@@ -65,7 +65,7 @@ export const backdropSupported = () => invoke<boolean>("backdrop_supported").cat
 
 /** Match the window's title bar to the theme and apply or remove Mica. The translucent styles
  *  switch on only if the backdrop is really active, so the desktop never shows through. */
-export async function applyBackdrop(mica: boolean, dark: boolean) {
+export async function applyBackdrop(mica: boolean, dark: boolean | null) {
   const active = await invoke<boolean>("set_backdrop", { mica, dark }).catch(() => false);
   if (active) document.documentElement.dataset.backdrop = "mica";
   else delete document.documentElement.dataset.backdrop;

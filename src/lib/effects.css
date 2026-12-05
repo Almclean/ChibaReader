@@ -54,6 +54,10 @@ html[data-motion="off"] .glow-hover {
   transition: none;
 }
 
+::view-transition {
+  pointer-events: none;
+}
+
 /* "Retrieve from archive": the page materialises when a book opens. Skippable by nature: it
    never blocks input, and it is off with reduced motion. Never scale the frame: foliate lays the
    book out while it opens and measures its box with transforms applied, so a scaled frame leaves
