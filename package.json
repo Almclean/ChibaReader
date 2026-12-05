@@ -1,6 +1,6 @@
 {
   "name": "chibareader",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Cross-platform EPUB and PDF reader for Windows, macOS, Linux, iPad and iPhone",
   "type": "module",
   "scripts": {
