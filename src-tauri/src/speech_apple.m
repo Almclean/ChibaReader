@@ -1,7 +1,10 @@
 #import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>
+#import <TargetConditionals.h>
+#if TARGET_OS_IOS
 #import <MediaPlayer/MediaPlayer.h>
 #import <UIKit/UIKit.h>
+#endif
 #import <objc/runtime.h>
 
 #include <stdbool.h>
@@ -22,12 +25,15 @@ static const void *kUttIndexKey = &kUttIndexKey;
 @property(nonatomic, strong) AVSpeechSynthesizer *synthesizer;
 @property(nonatomic, assign, nullable) ChibaSpeechDoneCallback pendingDoneCb;
 @property(nonatomic, assign, nullable) void *pendingDoneCtx;
+#if TARGET_OS_IOS
 @property(nonatomic, assign) BOOL sessionActive;
 @property(nonatomic, assign) BOOL commandsConfigured;
 @property(nonatomic, assign) BOOL commandsEnabled;
 @property(nonatomic, copy, nullable) NSString *cachedCoverPath;
 @property(nonatomic, strong, nullable) MPMediaItemArtwork *cachedArtwork;
 @property(nonatomic, copy, nullable) NSDictionary *lastNowPlayingInfo;
+@property(nonatomic, assign) BOOL wasPlayingBeforeInterruption;
+#endif
 
 @property(nonatomic, assign) uint64_t queueId;
 @property(nonatomic, assign) uint64_t speakEpoch;
@@ -36,7 +42,6 @@ static const void *kUttIndexKey = &kUttIndexKey;
 @property(nonatomic, assign) NSInteger nextEnqueueIndex;
 @property(nonatomic, assign) NSInteger inFlightCount;
 @property(nonatomic, assign) BOOL queuePaused;
-@property(nonatomic, assign) BOOL wasPlayingBeforeInterruption;
 @property(nonatomic, copy, nullable) NSString *queueLang;
 @property(nonatomic, copy, nullable) NSString *queueVoiceId;
 @property(nonatomic, assign) float queueRate;
@@ -59,10 +64,11 @@ static const void *kUttIndexKey = &kUttIndexKey;
   if (self) {
     _synthesizer = [[AVSpeechSynthesizer alloc] init];
     _synthesizer.delegate = self;
-    _synthesizer.usesApplicationAudioSession = YES;
     _currentIndex = -1;
     _queueRate = AVSpeechUtteranceDefaultSpeechRate;
     _displayRate = 1.0;
+#if TARGET_OS_IOS
+    _synthesizer.usesApplicationAudioSession = YES;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self
                selector:@selector(handleInterruption:)
@@ -72,6 +78,7 @@ static const void *kUttIndexKey = &kUttIndexKey;
                selector:@selector(handleRouteChange:)
                    name:AVAudioSessionRouteChangeNotification
                  object:nil];
+#endif
   }
   return self;
 }
@@ -90,6 +97,7 @@ static const void *kUttIndexKey = &kUttIndexKey;
   }
 }
 
+#if TARGET_OS_IOS
 - (void)activateAudioSession {
   AVAudioSession *session = [AVAudioSession sharedInstance];
   [session setCategory:AVAudioSessionCategoryPlayback
@@ -231,6 +239,7 @@ static const void *kUttIndexKey = &kUttIndexKey;
   center.nextTrackCommand.enabled = enabled;
   center.previousTrackCommand.enabled = enabled;
 }
+#endif
 
 - (void)resolvePending {
   ChibaSpeechDoneCallback cb = self.pendingDoneCb;
@@ -289,12 +298,16 @@ static const void *kUttIndexKey = &kUttIndexKey;
   self.speakEpoch += 1;
   self.inFlightCount = 0;
 
+#if TARGET_OS_IOS
   [self activateAudioSession];
+#endif
   [self.synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
 
   self.nextEnqueueIndex = clamped;
   [self fillLookahead];
+#if TARGET_OS_IOS
   [self updateNowPlayingRate];
+#endif
   [self emitProgress];
 }
 
@@ -304,7 +317,9 @@ static const void *kUttIndexKey = &kUttIndexKey;
   self.speakEpoch += 1;
   self.inFlightCount = 0;
   [self.synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+#if TARGET_OS_IOS
   [self updateNowPlayingRate];
+#endif
   [self emitProgress];
 }
 
@@ -332,7 +347,9 @@ static const void *kUttIndexKey = &kUttIndexKey;
   self.currentIndex = -1;
   self.nextEnqueueIndex = 0;
   self.queuePaused = NO;
+#if TARGET_OS_IOS
   self.wasPlayingBeforeInterruption = NO;
+#endif
   self.queueId = 0;
   [self resolvePending];
 }
@@ -372,7 +389,9 @@ static const void *kUttIndexKey = &kUttIndexKey;
   self.inFlightCount = MAX(0, self.inFlightCount - 1);
   if (self.inFlightCount == 0 && !self.queuePaused && self.queueItems.count > 0) {
     self.queuePaused = YES;
+#if TARGET_OS_IOS
     [self updateNowPlayingRate];
+#endif
     [self emitProgress];
   }
 }
@@ -383,7 +402,7 @@ static NSString *chibaNormalizeLang(NSString *lang) {
   return [[lang stringByReplacingOccurrencesOfString:@"_" withString:@"-"] lowercaseString];
 }
 
-char *chiba_ios_tts_voices_json(void) {
+char *chiba_apple_tts_voices_json(void) {
   @autoreleasepool {
     NSArray<AVSpeechSynthesisVoice *> *all = [AVSpeechSynthesisVoice speechVoices];
     NSString *preferred =
@@ -391,14 +410,14 @@ char *chiba_ios_tts_voices_json(void) {
     NSMutableArray<NSDictionary *> *out = [NSMutableArray arrayWithCapacity:all.count];
 
     for (AVSpeechSynthesisVoice *v in all) {
-      if (@available(iOS 17.0, *)) {
+      if (@available(iOS 17.0, macOS 14.0, *)) {
         if ((v.voiceTraits & AVSpeechSynthesisVoiceTraitIsNoveltyVoice) != 0) {
           continue;
         }
       }
       int quality = 0;
       NSString *displayName = v.name ?: @"Voice";
-      if (@available(iOS 16.0, *)) {
+      if (@available(iOS 16.0, macOS 13.0, *)) {
         if (v.quality == AVSpeechSynthesisVoiceQualityPremium) {
           quality = 2;
           if (![displayName localizedCaseInsensitiveContainsString:@"Premium"]) {
@@ -440,25 +459,25 @@ char *chiba_ios_tts_voices_json(void) {
   }
 }
 
-void chiba_ios_tts_free_str(char *s) {
+void chiba_apple_tts_free_str(char *s) {
   free(s);
 }
 
-void chiba_ios_tts_set_remote_callback(ChibaSpeechRemoteCallback cb) {
+void chiba_apple_tts_set_remote_callback(ChibaSpeechRemoteCallback cb) {
   gRemoteCallback = cb;
 }
 
-void chiba_ios_tts_set_progress_callback(ChibaSpeechProgressCallback cb) {
+void chiba_apple_tts_set_progress_callback(ChibaSpeechProgressCallback cb) {
   gProgressCallback = cb;
 }
 
-void chiba_ios_tts_rate_bounds(float *out_min, float *out_default, float *out_max) {
+void chiba_apple_tts_rate_bounds(float *out_min, float *out_default, float *out_max) {
   if (out_min) *out_min = AVSpeechUtteranceMinimumSpeechRate;
   if (out_default) *out_default = AVSpeechUtteranceDefaultSpeechRate;
   if (out_max) *out_max = AVSpeechUtteranceMaximumSpeechRate;
 }
 
-void chiba_ios_tts_speak_queue(
+void chiba_apple_tts_speak_queue(
     uint64_t queue_id,
     const char *items_json,
     const char *lang,
@@ -505,7 +524,7 @@ void chiba_ios_tts_speak_queue(
   });
 }
 
-void chiba_ios_tts_speak(
+void chiba_apple_tts_speak(
     const char *text,
     const char *lang,
     const char *voice_id,
@@ -517,28 +536,28 @@ void chiba_ios_tts_speak(
   NSData *data = [NSJSONSerialization dataWithJSONObject:arr options:0 error:nil];
   NSString *json =
       data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"[]";
-  chiba_ios_tts_speak_queue(0, json.UTF8String, lang, voice_id, av_rate, 1.0, done_cb, ctx);
+  chiba_apple_tts_speak_queue(0, json.UTF8String, lang, voice_id, av_rate, 1.0, done_cb, ctx);
 }
 
-void chiba_ios_tts_pause(void) {
+void chiba_apple_tts_pause(void) {
   dispatch_async(dispatch_get_main_queue(), ^{
     [[ChibaSpeechController shared] pauseNative];
   });
 }
 
-void chiba_ios_tts_resume(void) {
+void chiba_apple_tts_resume(void) {
   dispatch_async(dispatch_get_main_queue(), ^{
     [[ChibaSpeechController shared] resumeNative];
   });
 }
 
-void chiba_ios_tts_seek(int32_t delta) {
+void chiba_apple_tts_seek(int32_t delta) {
   dispatch_async(dispatch_get_main_queue(), ^{
     [[ChibaSpeechController shared] seekNative:delta];
   });
 }
 
-void chiba_ios_tts_set_prefs(
+void chiba_apple_tts_set_prefs(
     const char *lang, const char *voice_id, float av_rate, double display_rate) {
   NSString *nsLang = lang ? [NSString stringWithUTF8String:lang] : nil;
   NSString *nsVoiceId = voice_id ? [NSString stringWithUTF8String:voice_id] : nil;
@@ -551,12 +570,14 @@ void chiba_ios_tts_set_prefs(
     if (ctrl.queueItems.count > 0 && !ctrl.queuePaused) {
       [ctrl startFromIndex:MAX(0, ctrl.currentIndex)];
     } else {
+#if TARGET_OS_IOS
       [ctrl updateNowPlayingRate];
+#endif
     }
   });
 }
 
-void chiba_ios_tts_stop(void) {
+void chiba_apple_tts_stop(void) {
   dispatch_async(dispatch_get_main_queue(), ^{
     ChibaSpeechController *ctrl = [ChibaSpeechController shared];
     [ctrl clearQueueAndResolve];
@@ -564,7 +585,7 @@ void chiba_ios_tts_stop(void) {
   });
 }
 
-void chiba_ios_tts_state(
+void chiba_apple_tts_state(
     uint64_t *out_queue_id, int32_t *out_index, bool *out_paused, bool *out_active) {
   void (^readState)(void) = ^{
     ChibaSpeechController *ctrl = [ChibaSpeechController shared];
@@ -580,12 +601,13 @@ void chiba_ios_tts_state(
   }
 }
 
-void chiba_ios_tts_now_playing(
+void chiba_apple_tts_now_playing(
     const char *title,
     const char *author,
     const char *cover_path,
     bool playing,
     double rate) {
+#if TARGET_OS_IOS
   NSString *nsTitle = title ? [NSString stringWithUTF8String:title] : nil;
   NSString *nsAuthor = author ? [NSString stringWithUTF8String:author] : nil;
   NSString *nsCover = cover_path ? [NSString stringWithUTF8String:cover_path] : nil;
@@ -638,4 +660,11 @@ void chiba_ios_tts_now_playing(
     ctrl.lastNowPlayingInfo = [info copy];
     center.nowPlayingInfo = info;
   });
+#else
+  (void)title;
+  (void)author;
+  (void)cover_path;
+  (void)playing;
+  (void)rate;
+#endif
 }

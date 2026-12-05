@@ -1,9 +1,9 @@
-//! Read aloud (#52): on iOS via `AVSpeechSynthesizer` + background audio + Lock Screen controls
-//! (`speech_ios.m`); on Linux (#98) via speech-dispatcher's `spd-say` where WebKitGTK has no Web
-//! Speech voices. Elsewhere, `tts_available` is false and the app uses Web Speech.
+//! Read aloud (#52): on iOS and macOS via `AVSpeechSynthesizer` (`speech_apple.m`, with iOS
+//! background audio + Lock Screen controls); on Linux (#98) via speech-dispatcher's `spd-say` where
+//! WebKitGTK has no Web Speech voices. Elsewhere, `tts_available` is false and the app uses Web Speech.
 
 use std::path::PathBuf;
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "macos")))]
 use std::process::Command;
 
 use crate::speech_process;
@@ -25,7 +25,7 @@ pub struct NativeVoice {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "ios", target_os = "macos")), allow(dead_code))]
 pub struct NativeSpeechProgress {
     pub queue_id: u64,
     pub index: i32,
@@ -42,7 +42,7 @@ pub struct NativeSpeechState {
 }
 
 /// Map Web Speech rates (0.5–2, 1 normal) onto AVSpeechUtterance's rate scale.
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "ios", target_os = "macos")), allow(dead_code))]
 pub fn ios_speech_rate(rate: f64, min: f32, default: f32, max: f32) -> f32 {
     let min = min as f64;
     let default = default as f64;
@@ -54,22 +54,24 @@ pub fn ios_speech_rate(rate: f64, min: f32, default: f32, max: f32) -> f32 {
     }
 }
 
-#[cfg(target_os = "ios")]
-mod ios {
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+mod apple {
     use std::ffi::{CStr, CString, c_char, c_void};
     use std::sync::OnceLock;
 
-    use tauri::{Emitter, Manager};
+    use tauri::Emitter;
+    #[cfg(target_os = "ios")]
+    use tauri::Manager;
 
     use super::{NativeSpeechProgress, NativeSpeechState, NativeVoice, ios_speech_rate};
 
     unsafe extern "C" {
-        fn chiba_ios_tts_voices_json() -> *mut c_char;
-        fn chiba_ios_tts_free_str(s: *mut c_char);
-        fn chiba_ios_tts_set_remote_callback(cb: unsafe extern "C" fn(*const c_char));
-        fn chiba_ios_tts_set_progress_callback(cb: unsafe extern "C" fn(u64, i32, bool));
-        fn chiba_ios_tts_rate_bounds(out_min: *mut f32, out_default: *mut f32, out_max: *mut f32);
-        fn chiba_ios_tts_speak(
+        fn chiba_apple_tts_voices_json() -> *mut c_char;
+        fn chiba_apple_tts_free_str(s: *mut c_char);
+        fn chiba_apple_tts_set_remote_callback(cb: unsafe extern "C" fn(*const c_char));
+        fn chiba_apple_tts_set_progress_callback(cb: unsafe extern "C" fn(u64, i32, bool));
+        fn chiba_apple_tts_rate_bounds(out_min: *mut f32, out_default: *mut f32, out_max: *mut f32);
+        fn chiba_apple_tts_speak(
             text: *const c_char,
             lang: *const c_char,
             voice_id: *const c_char,
@@ -77,7 +79,7 @@ mod ios {
             done_cb: unsafe extern "C" fn(*mut c_void),
             ctx: *mut c_void,
         );
-        fn chiba_ios_tts_speak_queue(
+        fn chiba_apple_tts_speak_queue(
             queue_id: u64,
             items_json: *const c_char,
             lang: *const c_char,
@@ -87,23 +89,24 @@ mod ios {
             done_cb: unsafe extern "C" fn(*mut c_void),
             ctx: *mut c_void,
         );
-        fn chiba_ios_tts_pause();
-        fn chiba_ios_tts_resume();
-        fn chiba_ios_tts_seek(delta: i32);
-        fn chiba_ios_tts_set_prefs(
+        fn chiba_apple_tts_pause();
+        fn chiba_apple_tts_resume();
+        fn chiba_apple_tts_seek(delta: i32);
+        fn chiba_apple_tts_set_prefs(
             lang: *const c_char,
             voice_id: *const c_char,
             av_rate: f32,
             display_rate: f64,
         );
-        fn chiba_ios_tts_state(
+        fn chiba_apple_tts_state(
             out_queue_id: *mut u64,
             out_index: *mut i32,
             out_paused: *mut bool,
             out_active: *mut bool,
         );
-        fn chiba_ios_tts_stop();
-        fn chiba_ios_tts_now_playing(
+        fn chiba_apple_tts_stop();
+        #[cfg(target_os = "ios")]
+        fn chiba_apple_tts_now_playing(
             title: *const c_char,
             author: *const c_char,
             cover_path: *const c_char,
@@ -112,8 +115,11 @@ mod ios {
         );
     }
 
-    static REMOTE: OnceLock<Box<dyn Fn(&str) + Send + Sync>> = OnceLock::new();
-    static PROGRESS: OnceLock<Box<dyn Fn(NativeSpeechProgress) + Send + Sync>> = OnceLock::new();
+    type RemoteCallback = Box<dyn Fn(&str) + Send + Sync>;
+    type ProgressCallback = Box<dyn Fn(NativeSpeechProgress) + Send + Sync>;
+
+    static REMOTE: OnceLock<RemoteCallback> = OnceLock::new();
+    static PROGRESS: OnceLock<ProgressCallback> = OnceLock::new();
 
     unsafe extern "C" fn on_remote(action: *const c_char) {
         if action.is_null() {
@@ -152,13 +158,13 @@ mod ios {
             let _ = app.emit("tts-progress", progress);
         }));
         unsafe {
-            chiba_ios_tts_set_remote_callback(on_remote);
-            chiba_ios_tts_set_progress_callback(on_progress);
+            chiba_apple_tts_set_remote_callback(on_remote);
+            chiba_apple_tts_set_progress_callback(on_progress);
         }
     }
 
     pub fn voices() -> Vec<NativeVoice> {
-        let ptr = unsafe { chiba_ios_tts_voices_json() };
+        let ptr = unsafe { chiba_apple_tts_voices_json() };
         if ptr.is_null() {
             return vec![];
         }
@@ -167,7 +173,7 @@ mod ios {
             .ok()
             .and_then(|s| serde_json::from_str::<Vec<NativeVoice>>(s).ok())
             .unwrap_or_default();
-        unsafe { chiba_ios_tts_free_str(ptr) };
+        unsafe { chiba_apple_tts_free_str(ptr) };
         parsed
     }
 
@@ -184,7 +190,7 @@ mod ios {
         let mut min = 0.0f32;
         let mut default = 0.5f32;
         let mut max = 1.0f32;
-        unsafe { chiba_ios_tts_rate_bounds(&mut min, &mut default, &mut max) };
+        unsafe { chiba_apple_tts_rate_bounds(&mut min, &mut default, &mut max) };
         let av_rate = ios_speech_rate(rate, min, default, max);
 
         let c_text = clean_cstr(text);
@@ -193,7 +199,7 @@ mod ios {
         let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
         let ctx = Box::into_raw(Box::new(tx)).cast::<c_void>();
         unsafe {
-            chiba_ios_tts_speak(
+            chiba_apple_tts_speak(
                 c_text.as_ptr(),
                 c_lang.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                 c_voice.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
@@ -216,7 +222,7 @@ mod ios {
         let mut min = 0.0f32;
         let mut default = 0.5f32;
         let mut max = 1.0f32;
-        unsafe { chiba_ios_tts_rate_bounds(&mut min, &mut default, &mut max) };
+        unsafe { chiba_apple_tts_rate_bounds(&mut min, &mut default, &mut max) };
         let av_rate = ios_speech_rate(rate, min, default, max);
 
         let items_json = serde_json::to_string(items).map_err(|e| e.to_string())?;
@@ -226,7 +232,7 @@ mod ios {
         let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
         let ctx = Box::into_raw(Box::new(tx)).cast::<c_void>();
         unsafe {
-            chiba_ios_tts_speak_queue(
+            chiba_apple_tts_speak_queue(
                 queue_id,
                 c_items.as_ptr(),
                 c_lang.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
@@ -242,27 +248,27 @@ mod ios {
     }
 
     pub fn pause() {
-        unsafe { chiba_ios_tts_pause() };
+        unsafe { chiba_apple_tts_pause() };
     }
 
     pub fn resume() {
-        unsafe { chiba_ios_tts_resume() };
+        unsafe { chiba_apple_tts_resume() };
     }
 
     pub fn seek(delta: i32) {
-        unsafe { chiba_ios_tts_seek(delta) };
+        unsafe { chiba_apple_tts_seek(delta) };
     }
 
     pub fn set_prefs(lang: Option<&str>, rate: f64, voice: Option<&str>) {
         let mut min = 0.0f32;
         let mut default = 0.5f32;
         let mut max = 1.0f32;
-        unsafe { chiba_ios_tts_rate_bounds(&mut min, &mut default, &mut max) };
+        unsafe { chiba_apple_tts_rate_bounds(&mut min, &mut default, &mut max) };
         let av_rate = ios_speech_rate(rate, min, default, max);
         let c_lang = lang.filter(|l| !l.is_empty()).map(clean_cstr);
         let c_voice = voice.filter(|v| !v.is_empty()).map(clean_cstr);
         unsafe {
-            chiba_ios_tts_set_prefs(
+            chiba_apple_tts_set_prefs(
                 c_lang.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                 c_voice.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                 av_rate,
@@ -277,7 +283,7 @@ mod ios {
         let mut paused = false;
         let mut active = false;
         unsafe {
-            chiba_ios_tts_state(&mut queue_id, &mut index, &mut paused, &mut active);
+            chiba_apple_tts_state(&mut queue_id, &mut index, &mut paused, &mut active);
         }
         NativeSpeechState {
             queue_id,
@@ -288,9 +294,10 @@ mod ios {
     }
 
     pub fn stop() {
-        unsafe { chiba_ios_tts_stop() };
+        unsafe { chiba_apple_tts_stop() };
     }
 
+    #[cfg(target_os = "ios")]
     pub fn now_playing<R: tauri::Runtime>(
         app: &tauri::AppHandle<R>,
         title: Option<&str>,
@@ -307,7 +314,7 @@ mod ios {
             p.is_file().then(|| clean_cstr(&p.to_string_lossy()))
         });
         unsafe {
-            chiba_ios_tts_now_playing(
+            chiba_apple_tts_now_playing(
                 c_title.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                 c_author.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
                 cover_path.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
@@ -318,11 +325,11 @@ mod ios {
     }
 }
 
-#[cfg(target_os = "ios")]
-pub use ios::install_remote_events;
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+pub use apple::install_remote_events;
 
 /// The `spd-say` on PATH (Linux only).
-#[cfg_attr(target_os = "ios", allow(dead_code))]
+#[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))]
 fn spd_say() -> Option<PathBuf> {
     if !cfg!(target_os = "linux") {
         return None;
@@ -336,7 +343,7 @@ fn spd_say() -> Option<PathBuf> {
 
 /// Arguments for one utterance, read from stdin (`-e`) so text can't be mistaken for options;
 /// `-w` waits until it has been spoken. Web Speech rates (0.5–2, 1 normal) map to -100..100.
-#[cfg_attr(target_os = "ios", allow(dead_code))]
+#[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))]
 pub fn speak_args(lang: Option<&str>, rate: f64, voice: Option<&str>) -> Vec<String> {
     let mut args = vec!["-w".to_string(), "-e".to_string()];
     let rate = ((rate - 1.0) * 100.0).round().clamp(-100.0, 100.0) as i64;
@@ -353,7 +360,7 @@ pub fn speak_args(lang: Option<&str>, rate: f64, voice: Option<&str>) -> Vec<Str
 }
 
 /// Parse `spd-say -L`: a header line, then "NAME LANGUAGE VARIANT" columns.
-#[cfg_attr(target_os = "ios", allow(dead_code))]
+#[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))]
 pub fn parse_voices(output: &str) -> Vec<NativeVoice> {
     output
         .lines()
@@ -383,22 +390,29 @@ pub fn parse_voices(output: &str) -> Vec<NativeVoice> {
 }
 
 #[derive(Default)]
-pub struct Speaking(#[cfg_attr(target_os = "ios", allow(dead_code))] speech_process::Slot);
+pub struct Speaking(
+    #[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))] speech_process::Slot,
+);
 
 #[tauri::command]
 pub fn tts_available() -> bool {
-    cfg!(target_os = "ios") || spd_say().is_some()
+    cfg!(any(target_os = "ios", target_os = "macos")) || spd_say().is_some()
+}
+
+#[tauri::command]
+pub fn tts_queue_supported() -> bool {
+    cfg!(any(target_os = "ios", target_os = "macos"))
 }
 
 #[tauri::command]
 pub async fn tts_voices() -> Vec<NativeVoice> {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
     {
-        return tauri::async_runtime::spawn_blocking(ios::voices)
+        tauri::async_runtime::spawn_blocking(apple::voices)
             .await
-            .unwrap_or_default();
+            .unwrap_or_default()
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
     {
         let Some(spd) = spd_say() else { return vec![] };
         tauri::async_runtime::spawn_blocking(move || {
@@ -416,21 +430,22 @@ pub async fn tts_voices() -> Vec<NativeVoice> {
 /// Speak one sentence and resolve when it has been spoken, or stopped.
 #[tauri::command]
 pub async fn tts_speak(
-    #[cfg_attr(target_os = "ios", allow(unused_variables))] state: tauri::State<'_, Speaking>,
+    #[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(unused_variables))]
+    state: tauri::State<'_, Speaking>,
     text: String,
     lang: Option<String>,
     rate: f64,
     voice: Option<String>,
 ) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
     {
-        return tauri::async_runtime::spawn_blocking(move || {
-            ios::speak(&text, lang.as_deref(), rate, voice.as_deref())
+        tauri::async_runtime::spawn_blocking(move || {
+            apple::speak(&text, lang.as_deref(), rate, voice.as_deref())
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
     {
         let spd = spd_say().ok_or("speech-dispatcher (spd-say) isn't installed")?;
         let args = speak_args(lang.as_deref(), rate, voice.as_deref());
@@ -444,24 +459,44 @@ pub async fn tts_speak(
     }
 }
 
-/// Speak a queue of sentences natively on iOS and resolve when finished or stopped.
+/// Speak a queue of sentences natively on Apple platforms and resolve when finished or stopped.
 #[tauri::command]
 pub async fn tts_speak_queue(
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] queue_id: u64,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] items: Vec<String>,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] lang: Option<String>,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] rate: f64,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] voice: Option<String>,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "macos")),
+        allow(unused_variables)
+    )]
+    queue_id: u64,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "macos")),
+        allow(unused_variables)
+    )]
+    items: Vec<String>,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "macos")),
+        allow(unused_variables)
+    )]
+    lang: Option<String>,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "macos")),
+        allow(unused_variables)
+    )]
+    rate: f64,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "macos")),
+        allow(unused_variables)
+    )]
+    voice: Option<String>,
 ) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
     {
-        return tauri::async_runtime::spawn_blocking(move || {
-            ios::speak_queue(queue_id, &items, lang.as_deref(), rate, voice.as_deref())
+        tauri::async_runtime::spawn_blocking(move || {
+            apple::speak_queue(queue_id, &items, lang.as_deref(), rate, voice.as_deref())
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
     {
         Err("queue not supported".into())
     }
@@ -469,41 +504,59 @@ pub async fn tts_speak_queue(
 
 #[tauri::command]
 pub fn tts_pause() {
-    #[cfg(target_os = "ios")]
-    ios::pause();
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    apple::pause();
 }
 
 #[tauri::command]
 pub fn tts_resume() {
-    #[cfg(target_os = "ios")]
-    ios::resume();
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    apple::resume();
 }
 
 #[tauri::command]
-pub fn tts_seek(#[cfg_attr(not(target_os = "ios"), allow(unused_variables))] delta: i32) {
-    #[cfg(target_os = "ios")]
-    ios::seek(delta);
+pub fn tts_seek(
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "macos")),
+        allow(unused_variables)
+    )]
+    delta: i32,
+) {
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    apple::seek(delta);
 }
 
 #[tauri::command]
 pub fn tts_set_prefs(
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] lang: Option<String>,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] rate: f64,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] voice: Option<String>,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "macos")),
+        allow(unused_variables)
+    )]
+    lang: Option<String>,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "macos")),
+        allow(unused_variables)
+    )]
+    rate: f64,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "macos")),
+        allow(unused_variables)
+    )]
+    voice: Option<String>,
 ) {
-    #[cfg(target_os = "ios")]
-    ios::set_prefs(lang.as_deref(), rate, voice.as_deref());
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    apple::set_prefs(lang.as_deref(), rate, voice.as_deref());
 }
 
 #[tauri::command]
 pub async fn tts_state() -> NativeSpeechState {
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
     {
-        return tauri::async_runtime::spawn_blocking(ios::state)
+        tauri::async_runtime::spawn_blocking(apple::state)
             .await
-            .unwrap_or_default();
+            .unwrap_or_default()
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
     {
         NativeSpeechState::default()
     }
@@ -512,11 +565,12 @@ pub async fn tts_state() -> NativeSpeechState {
 /// Stop speaking now: end the waiting client and cancel what the native engine is saying.
 #[tauri::command]
 pub fn tts_stop(
-    #[cfg_attr(target_os = "ios", allow(unused_variables))] state: tauri::State<'_, Speaking>,
+    #[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(unused_variables))]
+    state: tauri::State<'_, Speaking>,
 ) {
-    #[cfg(target_os = "ios")]
-    ios::stop();
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    apple::stop();
+    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
     speech_process::stop(spd_say().as_deref(), &state.0);
 }
 
@@ -530,7 +584,7 @@ pub fn tts_now_playing<R: tauri::Runtime>(
     #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] rate: f64,
 ) {
     #[cfg(target_os = "ios")]
-    ios::now_playing(
+    apple::now_playing(
         &app,
         title.as_deref(),
         author.as_deref(),
@@ -594,7 +648,11 @@ mod tests {
 
     #[test]
     fn unavailable_off_linux() {
-        if !cfg!(any(target_os = "linux", target_os = "ios")) {
+        if !cfg!(any(
+            target_os = "linux",
+            target_os = "ios",
+            target_os = "macos"
+        )) {
             assert!(!tts_available());
         }
     }

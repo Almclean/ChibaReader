@@ -129,10 +129,13 @@ export class WebSpeechEngine implements SpeechEngine {
   }
 }
 
-// Native speech (#98): speech-dispatcher on Linux, where WebKitGTK has no Web Speech voices.
+// Native speech (#98): AVSpeechSynthesizer on iOS/macOS, and speech-dispatcher on Linux.
 
-/** Whether the system speech service is there (iOS AVSpeechSynthesizer or Linux speech-dispatcher). */
+/** Whether the system speech service is there (iOS/macOS AVSpeechSynthesizer or Linux speech-dispatcher). */
 export const nativeSpeechAvailable = () => invoke<boolean>("tts_available").catch(() => false);
+
+/** Whether the native backend handles a full chapter queue natively (iOS and macOS). */
+export const nativeQueueSupported = () => invoke<boolean>("tts_queue_supported").catch(() => false);
 
 export async function listNativeVoices(): Promise<Voice[]> {
   const voices = await invoke<{ id: string; name: string; lang: string; quality?: number; default?: boolean }[]>(

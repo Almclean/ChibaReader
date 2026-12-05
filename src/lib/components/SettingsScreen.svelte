@@ -25,6 +25,7 @@
     rate,
     onrate,
     canSpeak,
+    nativeQueue = false,
     folders,
     scanning,
     error,
@@ -59,6 +60,7 @@
     rate: number;
     onrate: (rate: number) => void;
     canSpeak: boolean;
+    nativeQueue?: boolean;
     folders: LibraryFolder[];
     scanning: boolean;
     error: string | null;
@@ -510,6 +512,11 @@
             <p class="note">
               For the most natural sound, download Enhanced or Premium voices in iOS Settings → Accessibility → Spoken
               Content → Voices.
+            </p>
+          {:else if nativeQueue}
+            <p class="note">
+              For higher-quality system voices, download Enhanced or Premium voices in System Settings → Accessibility →
+              Spoken Content → System Voice.
             </p>
           {/if}
           {#if !canSpeak}

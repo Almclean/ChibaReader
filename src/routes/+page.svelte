@@ -138,6 +138,7 @@
     listNativeVoices,
     listVoices,
     loadSpeechPrefs,
+    nativeQueueSupported,
     nativeSpeechAvailable,
     NativeSpeechEngine,
     saveSpeechPrefs,
@@ -237,9 +238,10 @@
   }
 
   // Read aloud with the system voices (#52) ------------------------------------------------------
-  // Web Speech where the webview has voices; speech-dispatcher on Linux otherwise (#98).
+  // AVSpeechSynthesizer on iOS/macOS, Web Speech on Windows, speech-dispatcher on Linux (#98).
   let canSpeak = $state(speechAvailable());
   let nativeSpeech = $state(false);
+  let nativeQueue = $state(false);
   let useNative = false;
   let speech = $state<SpeechPrefs>(loadSpeechPrefs());
   let readAloud = $state<ReadAloudState>("stopped");
@@ -250,13 +252,13 @@
   /** E2E builds swap in a silent engine (CI machines may have no voices). */
   let makeEngine = (): SpeechEngine =>
     useNative
-      ? new NativeSpeechEngine(speech, allVoices, importMode)
+      ? new NativeSpeechEngine(speech, allVoices, nativeQueue)
       : new WebSpeechEngine(speech, allVoices as SpeechSynthesisVoice[]);
 
   async function openPlayer() {
     playerOpen = true;
     if (allVoices.length) return;
-    if (importMode && nativeSpeech) {
+    if (nativeQueue && nativeSpeech) {
       useNative = true;
       allVoices = await listNativeVoices();
       return;
@@ -1232,6 +1234,9 @@
       nativeSpeech = available;
       if (available) canSpeak = true;
     });
+    nativeQueueSupported().then((supported) => {
+      nativeQueue = supported;
+    });
     getVersion()
       .then((v) => (appVersion = v))
       .catch(() => {});
@@ -1688,6 +1693,7 @@
     rate={speech.rate}
     onrate={(rate) => setSpeech({ rate })}
     {canSpeak}
+    {nativeQueue}
     {folders}
     scanning={!!scan && !scan.finished}
     {error}

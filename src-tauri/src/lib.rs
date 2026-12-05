@@ -15,7 +15,7 @@ mod remove;
 mod search;
 mod shelves;
 mod speech;
-#[cfg_attr(target_os = "ios", allow(dead_code))]
+#[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))]
 mod speech_process;
 mod store;
 mod tint;
@@ -75,7 +75,7 @@ pub fn run() {
             app.manage(import::ImportDir(imported));
             #[cfg(target_os = "macos")]
             menu::install(app)?;
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", target_os = "macos"))]
             speech::install_remote_events(app.handle().clone());
             let search = search::Search::open_or_recover(
                 &dir.join("search-index"),
@@ -128,6 +128,7 @@ pub fn run() {
             lookup::lookup_define,
             dictionary::dictionary_define,
             speech::tts_available,
+            speech::tts_queue_supported,
             speech::tts_voices,
             speech::tts_speak,
             speech::tts_speak_queue,
