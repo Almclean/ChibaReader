@@ -12,6 +12,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+#pragma clang diagnostic ignored "-Wunguarded-availability"
+
 typedef void (*ChibaSpeechDoneCallback)(void *ctx);
 typedef void (*ChibaSpeechRemoteCallback)(const char *action);
 typedef void (*ChibaSpeechProgressCallback)(uint64_t queue_id, int32_t index, bool paused);
@@ -410,24 +414,17 @@ char *chiba_apple_tts_voices_json(void) {
     NSMutableArray<NSDictionary *> *out = [NSMutableArray arrayWithCapacity:all.count];
 
     for (AVSpeechSynthesisVoice *v in all) {
-      if (@available(iOS 17.0, macOS 14.0, *)) {
+      if ([v respondsToSelector:@selector(voiceTraits)]) {
         if ((v.voiceTraits & AVSpeechSynthesisVoiceTraitIsNoveltyVoice) != 0) {
           continue;
         }
       }
       int quality = 0;
       NSString *displayName = v.name ?: @"Voice";
-      if (@available(iOS 16.0, macOS 13.0, *)) {
-        if (v.quality == AVSpeechSynthesisVoiceQualityPremium) {
-          quality = 2;
-          if (![displayName localizedCaseInsensitiveContainsString:@"Premium"]) {
-            displayName = [displayName stringByAppendingString:@" (Premium)"];
-          }
-        } else if (v.quality == AVSpeechSynthesisVoiceQualityEnhanced) {
-          quality = 1;
-          if (![displayName localizedCaseInsensitiveContainsString:@"Enhanced"]) {
-            displayName = [displayName stringByAppendingString:@" (Enhanced)"];
-          }
+      if (v.quality == AVSpeechSynthesisVoiceQualityPremium) {
+        quality = 2;
+        if (![displayName localizedCaseInsensitiveContainsString:@"Premium"]) {
+          displayName = [displayName stringByAppendingString:@" (Premium)"];
         }
       } else if (v.quality == AVSpeechSynthesisVoiceQualityEnhanced) {
         quality = 1;
@@ -668,3 +665,5 @@ void chiba_apple_tts_now_playing(
   (void)rate;
 #endif
 }
+
+#pragma clang diagnostic pop
