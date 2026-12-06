@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android_bridge;
 mod annotations;
 mod books;
 mod calibre;
@@ -15,7 +17,10 @@ mod remove;
 mod search;
 mod shelves;
 mod speech;
-#[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "ios", target_os = "macos", target_os = "android"),
+    allow(dead_code)
+)]
 mod speech_process;
 mod store;
 mod tint;
@@ -49,6 +54,8 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(watch::Watchers::default());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(android_bridge::init());
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -87,6 +94,8 @@ pub fn run() {
             library::start(app.handle());
             // Index the text of anything new or changed (#38).
             search::kick(app.handle());
+            #[cfg(target_os = "android")]
+            android_bridge::start(app.handle());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol(books::SCHEME, books::handle_protocol)
@@ -125,6 +134,7 @@ pub fn run() {
             annotations::annotation_save,
             annotations::annotation_delete,
             annotations::write_export,
+            annotations::share_export,
             lookup::lookup_define,
             dictionary::dictionary_define,
             speech::tts_available,
@@ -148,6 +158,8 @@ pub fn run() {
             shelves::shelf_set_book,
             window::backdrop_supported,
             window::set_backdrop,
+            window::platform_info,
+            window::set_system_bars,
             pro::pro_status,
             pro::pro_present_paywall,
             pro::pro_restore_purchases,

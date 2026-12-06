@@ -3,7 +3,7 @@
 
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::store::{Store, now};
 
@@ -129,21 +129,38 @@ pub fn annotation_delete(id: String, store: State<'_, Store>) -> Result<(), Stri
     store.delete_annotation(&id).map_err(err)
 }
 
+/// Extract raw bytes from an IPC request body. Desktop/iOS send `InvokeBody::Raw`, while Android
+/// falls back to `postMessage` where typed arrays arrive as `InvokeBody::Json(Array)`.
+pub(crate) fn request_bytes(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>, String> {
+    match body {
+        tauri::ipc::InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        tauri::ipc::InvokeBody::Json(serde_json::Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let b = item
+                    .as_u64()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .ok_or_else(|| "The export could not be read.".to_string())?;
+                out.push(b);
+            }
+            Ok(out)
+        }
+        _ => Err("The export could not be read.".into()),
+    }
+}
+
 /// Write an export or a quote card to a path the user chose in a save dialog. Only the file
 /// types ChibaReader exports are allowed. The contents arrive as the raw request body (a PNG as
 /// JSON would be an array of numbers) and the path, percent-encoded, in the `path` header.
 #[tauri::command]
 pub async fn write_export(request: tauri::ipc::Request<'_>) -> Result<(), String> {
-    let tauri::ipc::InvokeBody::Raw(contents) = request.body() else {
-        return Err("The export could not be read.".into());
-    };
+    let contents = request_bytes(request.body())?;
     let path = request
         .headers()
         .get("path")
         .and_then(|v| v.to_str().ok())
         .map(crate::books::percent_decode)
         .ok_or("The export has nowhere to go.")?;
-    let contents = contents.clone();
     tauri::async_runtime::spawn_blocking(move || export_to(&path, &contents))
         .await
         .map_err(err)?
@@ -160,6 +177,79 @@ fn export_to(path: &str, contents: &[u8]) -> Result<(), String> {
         return Err("Exports are saved as .md, .csv, .txt or .png files.".into());
     }
     std::fs::write(p, contents).map_err(err)
+}
+
+fn export_mime_type(ext: &str) -> Result<(&'static str, &'static str), String> {
+    match ext.to_ascii_lowercase().as_str() {
+        "md" => Ok(("md", "text/markdown")),
+        "csv" => Ok(("csv", "text/csv")),
+        "png" => Ok(("png", "image/png")),
+        "txt" => Ok(("txt", "text/plain")),
+        _ => Err("Exports are saved as .md, .csv, .txt or .png files.".into()),
+    }
+}
+
+fn sanitize_export_name(raw_name: Option<&str>, ext: &str) -> String {
+    let base = raw_name
+        .map(|s| s.replace('\0', ""))
+        .and_then(|s| {
+            let tail = s.rsplit(['/', '\\']).next().unwrap_or("");
+            std::path::Path::new(tail)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_owned)
+        })
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty() && s != "." && s != "..")
+        .unwrap_or_else(|| format!("export.{ext}"));
+    if std::path::Path::new(&base)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    {
+        base
+    } else {
+        format!("{base}.{ext}")
+    }
+}
+
+/// Write an export or quote card to `<cache_dir>/exports/<name>` and launch Android's share sheet.
+#[tauri::command]
+pub async fn share_export(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<bool, String> {
+    let contents = request_bytes(request.body())?;
+    let raw_ext = request
+        .headers()
+        .get("ext")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("Exports are saved as .md, .csv, .txt or .png files.")?;
+    let (ext, mime_type) = export_mime_type(raw_ext)?;
+    let raw_name = request
+        .headers()
+        .get("name")
+        .and_then(|v| v.to_str().ok())
+        .map(crate::books::percent_decode);
+    let file_name = sanitize_export_name(raw_name.as_deref(), ext);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let exports_dir = app.path().cache_dir().map_err(err)?.join("exports");
+        std::fs::create_dir_all(&exports_dir).map_err(err)?;
+        let dest = exports_dir.join(&file_name);
+        std::fs::write(&dest, &contents).map_err(err)?;
+        #[cfg(target_os = "android")]
+        {
+            crate::android_bridge::share_file(&dest, mime_type, Some(&file_name))
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = (&dest, mime_type);
+            let _ = std::fs::remove_file(&dest);
+            Err("Share export is only supported on Android.".into())
+        }
+    })
+    .await
+    .map_err(err)?
 }
 
 #[cfg(test)]
@@ -225,5 +315,28 @@ mod tests {
         b.cfi = "epubcfi(/6/2!/4)".into();
         assert!(valid(&b).is_err());
         assert!(export_to("C:/x/evil.exe", &[]).is_err());
+    }
+
+    #[test]
+    fn sanitizes_export_names_and_extracts_body_bytes() {
+        assert_eq!(
+            sanitize_export_name(Some("../../etc/My Notes.md"), "md"),
+            "My Notes.md"
+        );
+        assert_eq!(sanitize_export_name(Some("..\\quote"), "png"), "quote.png");
+        assert_eq!(sanitize_export_name(Some(".."), "csv"), "export.csv");
+        assert_eq!(sanitize_export_name(None, "txt"), "export.txt");
+        assert_eq!(export_mime_type("MD").unwrap(), ("md", "text/markdown"));
+        assert!(export_mime_type("exe").is_err());
+
+        assert_eq!(
+            request_bytes(&tauri::ipc::InvokeBody::Raw(vec![1, 2, 3])).unwrap(),
+            vec![1, 2, 3]
+        );
+        assert_eq!(
+            request_bytes(&tauri::ipc::InvokeBody::Json(serde_json::json!([10, 255]))).unwrap(),
+            vec![10, 255]
+        );
+        assert!(request_bytes(&tauri::ipc::InvokeBody::Json(serde_json::json!([256]))).is_err());
     }
 }

@@ -776,7 +776,7 @@
   }
   /* iPad: shelves and filters share a row, and the toolbar sits closer to the top. */
   :global(html[data-touch="on"]) .menu {
-    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 24px - var(--safe-top) - var(--safe-bottom));
     overflow-y: auto;
   }
   :global(html[data-touch="on"]) .more {

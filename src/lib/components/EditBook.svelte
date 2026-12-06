@@ -177,7 +177,7 @@
     top: 50%;
     transform: translate(-50%, -50%);
     width: min(620px, calc(100vw - 32px));
-    max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--keyboard, 0px));
+    max-height: calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom) - var(--keyboard, 0px));
     overflow-y: auto;
     padding: 18px 20px;
     border: 1px solid var(--line);

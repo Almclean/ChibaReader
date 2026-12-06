@@ -37,6 +37,7 @@
     autoUpdate,
     onautoupdate,
     importMode,
+    platform = "unknown",
     textIndex,
     ontextpause,
     onfullscreen,
@@ -75,6 +76,7 @@
     onautoupdate: (auto: boolean) => void;
     /** Mobile: books are imported into the app, so there are no folders to manage. */
     importMode: boolean;
+    platform?: string;
     textIndex: { indexed: number; total: number; paused: boolean } | null;
     ontextpause: (paused: boolean) => void;
     /** Absent on touch, where the app is always full screen. */
@@ -508,7 +510,12 @@
             "Speed",
             options(RATES, rate, (r) => `${r}×`, onrate),
           )}
-          {#if importMode}
+          {#if platform === "android"}
+            <p class="note">
+              For the most natural sound, install or choose a voice in Android Settings → Accessibility → Text-to-speech
+              output.
+            </p>
+          {:else if importMode}
             <p class="note">
               For the most natural sound, download Enhanced or Premium voices in iOS Settings → Accessibility → Spoken
               Content → Voices.
@@ -685,8 +692,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: calc(6px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 6px
-      max(20px, env(safe-area-inset-left));
+    padding: calc(6px + var(--safe-top)) max(20px, var(--safe-right)) 6px max(20px, var(--safe-left));
     box-sizing: border-box;
     background: var(--surface);
     border-bottom: 1px solid var(--line);
@@ -747,8 +753,7 @@
     gap: 32px;
     max-width: 1120px;
     margin: 0 auto;
-    padding: 32px max(24px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom))
-      max(24px, env(safe-area-inset-left));
+    padding: 32px max(24px, var(--safe-right)) calc(48px + var(--safe-bottom)) max(24px, var(--safe-left));
     box-sizing: border-box;
   }
   nav {

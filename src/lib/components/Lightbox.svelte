@@ -220,14 +220,14 @@
   }
   img {
     max-width: 92vw;
-    max-height: calc(100dvh - 90px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 90px - var(--safe-top) - var(--safe-bottom));
     transform-origin: center;
     user-select: none;
     background: white;
   }
   /* A quarter turn swaps the picture's width and height on screen, so fit it the other way. */
   img.sideways {
-    max-width: calc(100dvh - 90px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-width: calc(100dvh - 90px - var(--safe-top) - var(--safe-bottom));
     max-height: 92vw;
   }
   :global(html:not([data-motion="off"])) img.turning {
@@ -238,8 +238,7 @@
     justify-content: center;
     align-items: center;
     gap: 8px;
-    padding: 12px max(12px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom))
-      max(12px, env(safe-area-inset-left));
+    padding: 12px max(12px, var(--safe-right)) calc(12px + var(--safe-bottom)) max(12px, var(--safe-left));
   }
   :global(html[data-touch="on"]) .bar button {
     min-width: 44px;

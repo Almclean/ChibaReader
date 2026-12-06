@@ -96,7 +96,7 @@
     max-width: calc(100vw - 32px);
   }
   :global(html[data-touch="on"]) .bar {
-    bottom: calc(env(safe-area-inset-bottom) + 64px);
+    bottom: calc(var(--safe-bottom) + 64px);
   }
   :global(html[data-touch="on"]) .tool {
     width: 44px;
@@ -108,7 +108,7 @@
   :global(html[data-compact]) .bar {
     left: 12px;
     right: 12px;
-    bottom: calc(env(safe-area-inset-bottom) + 116px);
+    bottom: calc(var(--safe-bottom) + 116px);
     transform: none;
     flex-wrap: wrap;
     justify-content: center;
@@ -117,7 +117,7 @@
   :global(html[data-compact="short"]) .bar {
     left: 50%;
     right: auto;
-    bottom: calc(env(safe-area-inset-bottom) + 60px);
+    bottom: calc(var(--safe-bottom) + 60px);
     transform: translateX(-50%);
     flex-wrap: nowrap;
     width: max-content;

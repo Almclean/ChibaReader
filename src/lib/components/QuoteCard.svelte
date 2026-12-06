@@ -80,7 +80,7 @@
     top: 50%;
     transform: translate(-50%, -50%);
     width: min(640px, calc(100vw - 32px));
-    max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom));
     overflow-y: auto;
     display: flex;
     flex-direction: column;

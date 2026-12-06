@@ -18,6 +18,10 @@ node scripts/licences.mjs --print
 - **Svelte** and **SvelteKit** (compiled into the front end, with `devalue`, `esm-env` and `clsx`): MIT.
 - On Linux the app links dynamically to the system's WebKitGTK and GTK libraries (LGPL-2.1+). They are not bundled
   (the Flatpak takes them from the GNOME runtime).
+- On Android the APK bundles **AndroidX** and **Material** libraries (`androidx.core:core-ktx`, `androidx.appcompat:appcompat`,
+  `androidx.activity:activity-ktx`, `androidx.media:media`, `androidx.webkit:webkit`, `androidx.lifecycle:lifecycle-process`,
+  and `com.google.android.material:material`), all under the **Apache-2.0** license, as well as **Jackson**
+  (`com.fasterxml.jackson.*`, **Apache-2.0**), bundled via Tauri Android.
 
 ## Rust crates
 
@@ -43,10 +47,11 @@ rest are BSD-2/3-Clause, ISC, Zlib, Unlicense, 0BSD or CC0-1.0. The ones that ca
 - **foliate-js** by John Factotum: MIT License. Vendored at a pinned commit in
   `packages/reader-core/vendor/foliate-js` (see its `LICENSE` and `vendor/README.md` for local patches). Includes
   minified copies of `zip.js` (BSD-3-Clause) and `fflate` (MIT), whose licences follow.
-- **PDF.js** (`pdfjs-dist`): Apache-2.0 License, used for PDF rendering and in-book search across desktop and iOS.
-  `scripts/copy-pdfjs-assets.mjs` bundles only the permissive **Adobe CMaps** (`cmaps/`, BSD-3-Clause) and **Foxit
-  standard fonts** (`standard_fonts/`, BSD-3-Clause), explicitly excluding GPL-2 Liberation fonts. On macOS and iOS,
-  cover rendering and library text extraction also use Apple's system `PDFKit` and `CoreGraphics` frameworks.
+- **PDF.js** (`pdfjs-dist`): Apache-2.0 License, used for PDF rendering and in-book search across desktop, iOS and
+  Android. `scripts/copy-pdfjs-assets.mjs` bundles only the permissive **Adobe CMaps** (`cmaps/`, BSD-3-Clause) and
+  **Foxit standard fonts** (`standard_fonts/`, BSD-3-Clause), explicitly excluding GPL-2 Liberation fonts. On macOS and
+  iOS, cover rendering and library text extraction also use Apple's system `PDFKit` and `CoreGraphics` frameworks; on
+  Android, PDF cover thumbnails use Android's system `PdfRenderer`.
 - **hyphen** by Yevhen Tiurin: ISC License. Hyphenation for engines without dictionaries (WebView2). Its patterns
   were ported from the TeX hyphenation patterns on CTAN; the licence for each language's patterns is listed by the
   hyph-utf8 project (https://www.hyphenation.org). Only the patterns for an open book's language are loaded.

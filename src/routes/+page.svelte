@@ -49,6 +49,7 @@
     bookOpened,
     saveProgress,
   } from "$lib/books";
+  import { getPlatformInfo, setSystemBars } from "$lib/platform";
   import { scanRefresher } from "$lib/library";
   import { getProStatus, onProStatusChanged, presentPaywall, restorePurchases, type ProStatus } from "$lib/pro";
   import { fontById, fontFaceCss } from "$lib/fonts";
@@ -165,8 +166,13 @@
   let dragging = $state(false);
   let library = $state.raw<LibraryBook[]>([]);
   let folders = $state.raw<LibraryFolder[]>([]);
-  /** iPad: books are imported instead of read from folders. */
+  /** Mobile: books are imported instead of read from folders. */
   let importMode = $state(false);
+  let platformOs = $state("unknown");
+  let webviewNotice = $state(false);
+  let androidFontScale: number | null = null;
+  let nativeInsetsKeyboard = false;
+  let syncEditingHook: (() => void) | null = null;
   /** Mobile builds are touch-first. Desktop never turns this on, even on a touchscreen. */
   const touch = $derived(importMode);
   /**
@@ -414,7 +420,17 @@
 
   // Title bar colour and Mica follow the interface palette and the effects setting.
   $effect(() => {
+    if (platformOs === "android") return;
     applyBackdrop(effects.mica && micaSupported, comfort.schedule.mode === "system" ? null : !theme.chrome.light);
+  });
+  // Keep Android status and navigation bars aligned with chrome theme and auto-hidden reading mode.
+  $effect(() => {
+    if (platformOs === "android") {
+      void setSystemBars(
+        comfort.schedule.mode === "system" ? null : !theme.chrome.light,
+        Boolean(info && chromeHidden),
+      );
+    }
   });
   let defaults = $state<ReadingSettings>({ ...defaultSettings });
   let settings = $state<ReadingSettings>({ ...defaultSettings });
@@ -691,8 +707,19 @@
     commands[id]?.();
   }
 
-  /** iPad: panels and drawers follow the system's Larger Text setting. */
+  function applyFontScale(scale: number) {
+    if (!Number.isFinite(scale) || scale <= 0) return;
+    androidFontScale = scale;
+    const zoom = Math.min(1.4, Math.max(1, scale));
+    document.documentElement.style.setProperty("--text-zoom", zoom.toFixed(2));
+  }
+
+  /** Mobile: panels and drawers follow the system's text-size setting. */
   function fitTextSize() {
+    if (platformOs === "android" || androidFontScale !== null) {
+      if (androidFontScale !== null) applyFontScale(androidFontScale);
+      return;
+    }
     const probe = document.createElement("span");
     probe.style.font = "-apple-system-body";
     document.body.append(probe);
@@ -918,7 +945,7 @@
       await presentPaywall().catch(() => {});
       return;
     }
-    const picked = await pickBooksToImport();
+    const picked = await pickBooksToImport(platformOs === "android");
     if (!picked.length) return;
     try {
       const { paths, errors, limitReached } = await importBooks(picked);
@@ -1084,12 +1111,107 @@
     if (Math.abs(delta) < 4 || performance.now() < wheelLock) return;
     wheelLock = performance.now() + 350;
     // On iPad a two-finger trackpad swipe arrives with the opposite sign to a desktop touchpad.
-    const forward = touch ? delta < 0 : delta > 0;
+    const forward = touch && isMac ? delta < 0 : delta > 0;
     if (forward) reader.next();
     else reader.prev();
   }
 
   onMount(() => {
+    let destroyed = false;
+    const win = window as unknown as {
+      __chibaBack?: () => boolean;
+      __chibaSetInsets?: (insets: {
+        top?: number;
+        bottom?: number;
+        left?: number;
+        right?: number;
+        keyboard?: number;
+      }) => void;
+      __chibaSetFontScale?: (scale: number) => void;
+      __chibaCommand?: typeof runCommand;
+    };
+    win.__chibaSetInsets = ({ top, bottom, left, right, keyboard }) => {
+      const style = document.documentElement.style;
+      if (typeof top === "number" && Number.isFinite(top)) {
+        style.setProperty("--safe-top", `max(env(safe-area-inset-top, 0px), ${Math.max(0, Math.round(top))}px)`);
+      }
+      if (typeof bottom === "number" && Number.isFinite(bottom)) {
+        style.setProperty(
+          "--safe-bottom",
+          `max(env(safe-area-inset-bottom, 0px), ${Math.max(0, Math.round(bottom))}px)`,
+        );
+      }
+      if (typeof left === "number" && Number.isFinite(left)) {
+        style.setProperty("--safe-left", `max(env(safe-area-inset-left, 0px), ${Math.max(0, Math.round(left))}px)`);
+      }
+      if (typeof right === "number" && Number.isFinite(right)) {
+        style.setProperty("--safe-right", `max(env(safe-area-inset-right, 0px), ${Math.max(0, Math.round(right))}px)`);
+      }
+      if (typeof keyboard === "number" && Number.isFinite(keyboard)) {
+        nativeInsetsKeyboard = true;
+        style.setProperty("--keyboard", `${Math.max(0, Math.round(keyboard))}px`);
+      }
+    };
+    win.__chibaSetFontScale = applyFontScale;
+    const handleBack = (): boolean => {
+      if (image) {
+        image = null;
+        return true;
+      }
+      if (lookup) {
+        lookup = null;
+        return true;
+      }
+      if (card) {
+        card = null;
+        return true;
+      }
+      if (selection) {
+        endSelection();
+        return true;
+      }
+      if (footnote) {
+        footnote = null;
+        return true;
+      }
+      if (panel !== "none") {
+        panel = "none";
+        return true;
+      }
+      if (tocOpen) {
+        tocOpen = false;
+        return true;
+      }
+      if (notesOpen) {
+        notesOpen = false;
+        return true;
+      }
+      if (settingsOpen) {
+        void closeSettings();
+        return true;
+      }
+      if (info) {
+        void backToLibrary();
+        return true;
+      }
+      return false;
+    };
+    win.__chibaBack = (): boolean => {
+      const handled = handleBack();
+      if (handled) setTimeout(() => syncEditingHook?.(), 0);
+      return handled;
+    };
+    getPlatformInfo().then((p) => {
+      if (destroyed) return;
+      platformOs = p.os;
+      document.documentElement.dataset.platform = p.os;
+      if (p.os === "android" && p.webviewChromiumMajor != null && p.webviewChromiumMajor < 111) {
+        webviewNotice = true;
+      }
+      if (p.os === "android" && p.fontScale != null) {
+        applyFontScale(p.fontScale);
+      }
+    });
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
       const p = event.payload;
       if (p.type === "enter" || p.type === "over") dragging = true;
@@ -1117,6 +1239,8 @@
         reader.skipReading(1);
       } else if (event.payload === "prev") {
         reader.skipReading(-1);
+      } else if (event.payload === "stop") {
+        closePlayer();
       }
     });
     const unlistenScan = onScanProgress(onScan);
@@ -1127,7 +1251,6 @@
     getProStatus()
       .then((s) => (pro = s))
       .catch(() => {});
-    let destroyed = false;
     const touchCleanups: (() => void)[] = [];
     usesImport().then((v) => {
       importMode = v;
@@ -1136,7 +1259,7 @@
       // Panels stop above the on-screen keyboard, which covers the page without resizing it.
       const viewport = window.visualViewport;
       const fitKeyboard = () => {
-        if (!viewport) return;
+        if (!viewport || platformOs === "android" || nativeInsetsKeyboard) return;
         const covered = document.documentElement.clientHeight - viewport.height - viewport.offsetTop;
         document.documentElement.style.setProperty("--keyboard", `${Math.max(0, Math.round(covered))}px`);
       };
@@ -1157,7 +1280,7 @@
       fitTextSize();
       document.addEventListener("visibilitychange", fitTextSize);
       touchCleanups.push(() => document.removeEventListener("visibilitychange", fitTextSize));
-      (window as unknown as { __chibaCommand: typeof runCommand }).__chibaCommand = runCommand;
+      win.__chibaCommand = runCommand;
       // EPUBs dragged in from Files or another app.
       const onDragOver = (e: DragEvent) => e.preventDefault();
       const onDrop = (e: DragEvent) => {
@@ -1173,23 +1296,38 @@
       // Keep the native edit menu (Copy/Paste) active while editing fields with a hardware keyboard.
       const isEditable = (el: EventTarget | null) =>
         el instanceof HTMLElement && el.matches("input, textarea, [contenteditable=''], [contenteditable='true']");
-      const sendEditing = (editing: boolean) =>
-        (
-          window as unknown as {
-            webkit?: { messageHandlers?: { chibaEditing?: { postMessage(b: boolean): void } } };
-          }
-        ).webkit?.messageHandlers?.chibaEditing?.postMessage(editing);
+      let editingActive = false;
+      const sendEditing = (editing: boolean) => {
+        if (editing === editingActive) return;
+        editingActive = editing;
+        const w = window as unknown as {
+          webkit?: { messageHandlers?: { chibaEditing?: { postMessage(b: boolean): void } } };
+          ChibaAndroid?: { setEditing?(b: boolean): void };
+        };
+        w.webkit?.messageHandlers?.chibaEditing?.postMessage(editing);
+        w.ChibaAndroid?.setEditing?.(editing);
+      };
+      const syncEditing = () => {
+        if (editingActive && !isEditable(document.activeElement)) sendEditing(false);
+      };
       const onFocusIn = (e: FocusEvent) => {
         if (isEditable(e.target)) sendEditing(true);
       };
       const onFocusOut = (e: FocusEvent) => {
         if (!isEditable(e.relatedTarget)) sendEditing(false);
       };
+      const onDomAction = () => setTimeout(syncEditing, 0);
       document.addEventListener("focusin", onFocusIn, true);
       document.addEventListener("focusout", onFocusOut, true);
+      document.addEventListener("click", onDomAction, true);
+      document.addEventListener("submit", onDomAction, true);
+      syncEditingHook = syncEditing;
       touchCleanups.push(() => {
+        syncEditingHook = null;
         document.removeEventListener("focusin", onFocusIn, true);
         document.removeEventListener("focusout", onFocusOut, true);
+        document.removeEventListener("click", onDomAction, true);
+        document.removeEventListener("submit", onDomAction, true);
       });
     });
     fulltextStatus()
@@ -1379,6 +1517,16 @@
 
     return () => {
       destroyed = true;
+      const win = window as unknown as {
+        __chibaBack?: () => boolean;
+        __chibaSetInsets?: unknown;
+        __chibaSetFontScale?: unknown;
+        __chibaCommand?: unknown;
+      };
+      delete win.__chibaBack;
+      delete win.__chibaSetInsets;
+      delete win.__chibaSetFontScale;
+      delete win.__chibaCommand;
       for (const cleanup of touchCleanups) cleanup();
       unlisten.then((fn) => fn());
       unlistenOpen.then((fn) => fn());
@@ -1705,6 +1853,7 @@
     autoUpdate={updatePrefs?.auto ?? null}
     onautoupdate={setAutoUpdate}
     {importMode}
+    platform={platformOs}
     {textIndex}
     ontextpause={(p) => fulltextPause(p).then((s) => (textIndex = s))}
     onfullscreen={touch ? undefined : toggleFullscreen}
@@ -1739,6 +1888,17 @@
     oninstall={(onProgress) => installUpdate(update!, onProgress)}
     onlater={() => (update = null)}
   />
+{/if}
+{#if webviewNotice}
+  <div class="webview-notice" role="status" data-testid="webview-notice">
+    <div class="notice-text">
+      <strong>Update Android System WebView</strong>
+      <span>For the best reading experience, update “Android System WebView” in Google Play.</span>
+    </div>
+    <button class="icon" aria-label="Dismiss" onclick={() => (webviewNotice = false)}
+      ><Icon name="close" size={16} /></button
+    >
+  </div>
 {/if}
 {#if playerOpen && info}
   <ReadAloudBar
@@ -1790,6 +1950,46 @@
 {/if}
 
 <style>
+  :global(:root) {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+  }
+  .webview-notice {
+    position: fixed;
+    top: calc(60px + var(--safe-top));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 24;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: max-content;
+    max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right));
+    box-sizing: border-box;
+    padding: 10px 10px 10px 14px;
+    border: 1px solid var(--accentB);
+    border-radius: 12px;
+    background: var(--raised);
+    color: var(--ui);
+    font-size: 13px;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.4);
+  }
+  .webview-notice .notice-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .webview-notice .notice-text span {
+    color: var(--muted);
+  }
+  .webview-notice .icon {
+    flex: none;
+    width: 44px;
+    height: 44px;
+  }
   /* iPad: the page runs the full height of the screen and the toolbars float over it. */
   :global(html[data-touch="on"]) {
     -webkit-tap-highlight-color: transparent;
@@ -1826,13 +2026,13 @@
   main[data-touch="on"] > header {
     box-sizing: border-box;
     top: 0;
-    height: calc(52px + env(safe-area-inset-top));
-    padding-top: env(safe-area-inset-top);
+    height: calc(52px + var(--safe-top));
+    padding-top: var(--safe-top);
   }
   main[data-touch="on"] > footer {
     bottom: 0;
-    height: calc(52px + env(safe-area-inset-bottom));
-    padding-bottom: env(safe-area-inset-bottom);
+    height: calc(52px + var(--safe-bottom));
+    padding-bottom: var(--safe-bottom);
   }
   main[data-touch="on"][data-reading="false"] > footer {
     display: none;
@@ -1841,7 +2041,7 @@
     padding: 0 64px;
   }
   main[data-touch="on"] .reader {
-    inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    inset: var(--safe-top) 0 var(--safe-bottom);
   }
   /* The inner screen of a folding phone: too small to give up 128px to the margins. */
   @media (max-width: 999px) and (max-height: 999px) {
@@ -1851,11 +2051,11 @@
   }
   /* The drawers start and end clear of the floating toolbars. */
   main[data-touch="on"] .body > :global(aside.drawer) {
-    padding-top: calc(52px + env(safe-area-inset-top));
-    padding-bottom: calc(52px + env(safe-area-inset-bottom));
+    padding-top: calc(52px + var(--safe-top));
+    padding-bottom: calc(52px + var(--safe-bottom));
   }
   main[data-touch="on"] .empty {
-    inset: calc(52px + env(safe-area-inset-top)) 0 0 0;
+    inset: calc(52px + var(--safe-top)) 0 0 0;
   }
   /* The wordmark names the app in the library. While reading, the book's title has the space. */
   main[data-touch="on"][data-reading="false"] .brand {
@@ -1901,14 +2101,14 @@
     min-height: 44px;
   }
   main[data-touch="on"] .back {
-    top: calc(64px + env(safe-area-inset-top));
-    left: max(14px, env(safe-area-inset-left));
+    top: calc(64px + var(--safe-top));
+    left: max(14px, var(--safe-left));
     min-height: 44px;
     padding: 0 14px 0 10px;
     font-size: 14px;
   }
   main[data-touch="on"] .note {
-    bottom: calc(64px + env(safe-area-inset-bottom));
+    bottom: calc(64px + var(--safe-bottom));
   }
   main[data-touch="on"] .note .icon {
     width: 44px;
@@ -1920,10 +2120,10 @@
     font-size: 14px;
   }
   main[data-touch="on"] .error {
-    bottom: calc(64px + env(safe-area-inset-bottom));
+    bottom: calc(64px + var(--safe-bottom));
   }
   :global(html[data-touch="on"]) .nudge {
-    bottom: calc(64px + env(safe-area-inset-bottom));
+    bottom: calc(64px + var(--safe-bottom));
   }
   :global(html[data-touch="on"]) .nudge button {
     min-height: 44px;
@@ -1944,10 +2144,10 @@
      stop short of the bottom edge, and anything taller than the screen scrolls inside the panel. */
   main[data-touch="on"] .popover {
     position: fixed;
-    top: calc(56px + env(safe-area-inset-top));
+    top: calc(56px + var(--safe-top));
     left: 12px;
     right: 12px;
-    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--keyboard, 0px));
+    bottom: calc(max(12px, var(--safe-bottom)) + var(--keyboard, 0px));
     z-index: 30;
     display: flex;
     justify-content: flex-end;
@@ -2012,8 +2212,7 @@
     padding: 0;
   }
   main[data-compact] .reader {
-    inset: env(safe-area-inset-top) max(6px, env(safe-area-inset-right)) env(safe-area-inset-bottom)
-      max(6px, env(safe-area-inset-left));
+    inset: var(--safe-top) max(6px, var(--safe-right)) var(--safe-bottom) max(6px, var(--safe-left));
   }
   /* Taps on the page turn it here, so the arrows are for VoiceOver only. */
   main[data-compact] .turn,
@@ -2022,16 +2221,16 @@
     pointer-events: none;
   }
   main[data-compact] > header {
-    padding-left: max(8px, env(safe-area-inset-left));
-    padding-right: max(8px, env(safe-area-inset-right));
+    padding-left: max(8px, var(--safe-left));
+    padding-right: max(8px, var(--safe-right));
   }
   main[data-compact] > footer {
     box-sizing: border-box;
-    padding-left: max(16px, env(safe-area-inset-left));
-    padding-right: max(16px, env(safe-area-inset-right));
+    padding-left: max(16px, var(--safe-left));
+    padding-right: max(16px, var(--safe-right));
   }
   main[data-compact] .empty {
-    padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    padding: 0 var(--safe-right) 0 var(--safe-left);
   }
   /* In portrait the reading tools move to the bottom of the screen, within reach of a thumb. */
   main[data-compact="narrow"][data-reading="true"] > header {
@@ -2041,24 +2240,24 @@
     position: fixed;
     left: 0;
     right: 0;
-    bottom: env(safe-area-inset-bottom);
+    bottom: var(--safe-bottom);
     height: 52px;
     justify-content: space-around;
     padding: 0 8px;
   }
   main[data-compact="narrow"][data-reading="true"] > footer {
-    height: calc(104px + env(safe-area-inset-bottom));
-    padding-bottom: calc(52px + env(safe-area-inset-bottom));
+    height: calc(104px + var(--safe-bottom));
+    padding-bottom: calc(52px + var(--safe-bottom));
   }
   main[data-compact="narrow"][data-reading="true"] .note {
-    bottom: calc(116px + env(safe-area-inset-bottom));
+    bottom: calc(116px + var(--safe-bottom));
   }
   /* Sheets and full-screen drawers cover the toolbars, and have their own close buttons. */
   main[data-compact]:has(.body.sheet) > header {
     z-index: 10;
   }
   main[data-compact="narrow"] .popover {
-    top: calc(env(safe-area-inset-top) + 8px);
+    top: calc(var(--safe-top) + 8px);
     left: 0;
     right: 0;
     bottom: var(--keyboard, 0px);
@@ -2069,13 +2268,13 @@
     width: 100%;
     border-width: 1px 0 0;
     border-radius: 16px 16px 0 0;
-    padding-bottom: calc(18px + env(safe-area-inset-bottom));
+    padding-bottom: calc(18px + var(--safe-bottom));
   }
   main[data-compact="short"] .popover {
-    top: max(8px, env(safe-area-inset-top));
-    left: max(12px, env(safe-area-inset-left));
-    right: max(12px, env(safe-area-inset-right));
-    bottom: calc(max(8px, env(safe-area-inset-bottom)) + var(--keyboard, 0px));
+    top: max(8px, var(--safe-top));
+    left: max(12px, var(--safe-left));
+    right: max(12px, var(--safe-right));
+    bottom: calc(max(8px, var(--safe-bottom)) + var(--keyboard, 0px));
   }
   main[data-compact] .body > :global(aside.drawer) {
     position: fixed;
@@ -2084,8 +2283,8 @@
     z-index: 8;
     box-sizing: border-box;
     max-width: none;
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-top: var(--safe-top);
+    padding-bottom: var(--safe-bottom);
   }
   main[data-compact="narrow"] .body > :global(aside.drawer) {
     left: 0;
@@ -2095,13 +2294,13 @@
   }
   main[data-compact="short"] .body > :global(aside[data-testid="toc"]) {
     left: 0;
-    width: calc(340px + env(safe-area-inset-left));
-    padding-left: env(safe-area-inset-left);
+    width: calc(340px + var(--safe-left));
+    padding-left: var(--safe-left);
   }
   main[data-compact="short"] .body > :global(aside[data-testid="annotations-panel"]) {
     right: 0;
-    width: calc(360px + env(safe-area-inset-right));
-    padding-right: env(safe-area-inset-right);
+    width: calc(360px + var(--safe-right));
+    padding-right: var(--safe-right);
   }
   main[data-compact] .drawer-scrim {
     display: block;
@@ -2112,7 +2311,7 @@
     background: rgba(0, 0, 0, 0.35);
   }
   :global(html[data-compact]) .nudge {
-    bottom: calc(env(safe-area-inset-bottom) + 116px);
+    bottom: calc(var(--safe-bottom) + 116px);
     width: max-content;
     max-width: calc(100vw - 24px);
     box-sizing: border-box;
@@ -2120,7 +2319,7 @@
   main[data-compact] .error {
     left: 12px;
     right: 12px;
-    bottom: calc(env(safe-area-inset-bottom) + 116px);
+    bottom: calc(var(--safe-bottom) + 116px);
     transform: none;
   }
   .aa-themes {

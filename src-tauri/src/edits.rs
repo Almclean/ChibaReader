@@ -170,14 +170,30 @@ pub async fn book_set_cover_file<R: tauri::Runtime>(
     key: String,
     path: String,
 ) -> Result<(), String> {
-    let source = crate::import::path_from_picker(&path);
     let temp = app.path().temp_dir().ok();
     let cache = app.path().cache_dir().ok();
     tauri::async_runtime::spawn_blocking(move || {
-        let res = read_image_file(&source).and_then(|bytes| set_cover(&app, &key, &bytes));
-        let in_scratch = temp
-            .as_deref()
-            .is_some_and(|d| crate::import::is_inside(&source, d))
+        #[cfg(target_os = "android")]
+        let (source, staged_by_us) = if path.starts_with("content://") {
+            let stage = temp
+                .as_deref()
+                .or(cache.as_deref())
+                .ok_or_else(|| "Could not access temporary storage for cover.".to_string())?;
+            let local = crate::android_bridge::copy_content_uri(&path, &stage.join("cover"))?;
+            (std::path::PathBuf::from(local), true)
+        } else {
+            (crate::import::path_from_picker(&path), false)
+        };
+        #[cfg(not(target_os = "android"))]
+        let (source, staged_by_us) = (crate::import::path_from_picker(&path), false);
+
+        let scratch = temp.as_deref().or(cache.as_deref());
+        let res = read_image_file_with_scratch(&source, scratch)
+            .and_then(|bytes| set_cover(&app, &key, &bytes));
+        let in_scratch = staged_by_us
+            || temp
+                .as_deref()
+                .is_some_and(|d| crate::import::is_inside(&source, d))
             || cache
                 .as_deref()
                 .is_some_and(|d| crate::import::is_inside(&source, d));
@@ -190,35 +206,96 @@ pub async fn book_set_cover_file<R: tauri::Runtime>(
     .map_err(err)?
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageKind {
+    Standard,
+    Heif,
+}
+
+fn sniff_image_bytes(head: &[u8]) -> Option<ImageKind> {
+    if head.starts_with(&[0xFF, 0xD8, 0xFF])
+        || head.starts_with(&[0x89, 0x50, 0x4E, 0x47])
+        || head.starts_with(b"GIF8")
+        || (head.len() >= 12 && &head[0..4] == b"RIFF" && &head[8..12] == b"WEBP")
+    {
+        return Some(ImageKind::Standard);
+    }
+    if head.len() >= 12 && &head[4..8] == b"ftyp" {
+        let brand = &head[8..12];
+        if matches!(brand, b"heic" | b"heix" | b"mif1" | b"msf1") {
+            return Some(ImageKind::Heif);
+        }
+    }
+    None
+}
+
 fn is_heic(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("heic") || e.eq_ignore_ascii_case("heif"))
 }
 
+fn unsupported_image_err() -> String {
+    if cfg!(any(target_os = "ios", target_os = "android")) {
+        "Choose a JPEG, PNG, WebP, GIF or HEIC image.".into()
+    } else {
+        "Choose a JPEG, PNG, WebP or GIF image.".into()
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn read_image_file(path: &Path) -> Result<Vec<u8>, String> {
-    let heic = cfg!(target_os = "ios") && is_heic(path);
-    let ok = heic
-        || path.extension().is_some_and(|e| {
-            ["jpg", "jpeg", "png", "webp", "gif"]
-                .iter()
-                .any(|x| e.eq_ignore_ascii_case(x))
-        });
-    if !ok {
-        return Err(if cfg!(target_os = "ios") {
-            "Choose a JPEG, PNG, WebP, GIF or HEIC image.".into()
-        } else {
-            "Choose a JPEG, PNG, WebP or GIF image.".into()
-        });
+    read_image_file_with_scratch(path, None)
+}
+
+fn read_image_file_with_scratch(
+    path: &Path,
+    #[cfg_attr(not(target_os = "android"), allow(unused_variables))] scratch_dir: Option<&Path>,
+) -> Result<Vec<u8>, String> {
+    let allow_heic = cfg!(any(target_os = "ios", target_os = "android"));
+    let has_ext = path.extension().is_some();
+    let heic_ext = is_heic(path);
+    if has_ext {
+        let ok = (allow_heic && heic_ext)
+            || path.extension().is_some_and(|e| {
+                ["jpg", "jpeg", "png", "webp", "gif"]
+                    .iter()
+                    .any(|x| e.eq_ignore_ascii_case(x))
+            });
+        if !ok {
+            return Err(unsupported_image_err());
+        }
     }
     let md = std::fs::metadata(path).map_err(err)?;
     if md.len() > 32 * 1024 * 1024 {
         return Err("That image is too large.".into());
     }
     let bytes = std::fs::read(path).map_err(err)?;
+    let sniffed = sniff_image_bytes(&bytes);
+    if !has_ext {
+        let valid = match sniffed {
+            Some(ImageKind::Standard) => true,
+            Some(ImageKind::Heif) => allow_heic,
+            None => false,
+        };
+        if !valid {
+            return Err(unsupported_image_err());
+        }
+    }
+    let is_heif = allow_heic && (heic_ext || sniffed == Some(ImageKind::Heif));
     #[cfg(target_os = "ios")]
-    if heic {
+    if is_heif {
         return heic_to_jpeg(&bytes);
     }
+    #[cfg(target_os = "android")]
+    if is_heif {
+        let dir = scratch_dir
+            .or_else(|| path.parent())
+            .unwrap_or_else(|| Path::new("."));
+        let out_jpg = dir.join(format!("chiba-heic-{}.jpg", crate::store::now()));
+        return crate::android_bridge::decode_image_to_jpeg(path, &out_jpg);
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    let _ = is_heif;
     Ok(bytes)
 }
 
@@ -424,6 +501,47 @@ mod tests {
             read_image_file(&crate::import::path_from_picker(&url)).unwrap(),
             b"pngbytes"
         );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn extensionless_images_and_heif_sniff_by_magic_bytes() {
+        let dir = std::env::temp_dir().join(format!("chiba-edit-magic-{}", crate::store::now()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let jpg = dir.join("saf-item-1");
+        std::fs::write(&jpg, [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]).unwrap();
+        assert_eq!(
+            read_image_file(&jpg).unwrap(),
+            [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]
+        );
+
+        let png = dir.join("saf-item-2");
+        std::fs::write(&png, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).unwrap();
+        assert_eq!(
+            read_image_file(&png).unwrap(),
+            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        );
+
+        let gif = dir.join("saf-item-3");
+        std::fs::write(&gif, b"GIF89a\x01\x00").unwrap();
+        assert_eq!(read_image_file(&gif).unwrap(), b"GIF89a\x01\x00");
+
+        let webp = dir.join("saf-item-4");
+        std::fs::write(&webp, b"RIFF\x24\x00\x00\x00WEBP").unwrap();
+        assert_eq!(read_image_file(&webp).unwrap(), b"RIFF\x24\x00\x00\x00WEBP");
+
+        let unknown = dir.join("saf-item-5");
+        std::fs::write(&unknown, b"not an image").unwrap();
+        assert!(read_image_file(&unknown).is_err());
+
+        for brand in [b"heic", b"heix", b"mif1", b"msf1"] {
+            let mut hdr = b"\x00\x00\x00\x18ftyp".to_vec();
+            hdr.extend_from_slice(brand);
+            assert_eq!(sniff_image_bytes(&hdr), Some(ImageKind::Heif));
+        }
+        assert_eq!(sniff_image_bytes(b"\x00\x00\x00\x18ftypmp42"), None);
+
         std::fs::remove_dir_all(dir).ok();
     }
 }

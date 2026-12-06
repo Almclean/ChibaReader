@@ -159,7 +159,7 @@
   /* iPad: docked at the foot of the screen, clear of the text being selected. */
   :global(html[data-touch="on"]) .toolbar {
     left: 50%;
-    bottom: calc(max(14px, env(safe-area-inset-bottom)) + var(--keyboard, 0px));
+    bottom: calc(max(14px, var(--safe-bottom)) + var(--keyboard, 0px));
     transform: translateX(-50%);
     max-width: calc(100vw - 24px);
     box-sizing: border-box;
@@ -194,7 +194,7 @@
     width: max-content;
   }
   :global(html[data-compact]) .toolbar.top {
-    top: calc(max(8px, env(safe-area-inset-top)) + 4px);
+    top: calc(max(8px, var(--safe-top)) + 4px);
     bottom: auto;
   }
   :global(html[data-compact="narrow"]) .sep {
