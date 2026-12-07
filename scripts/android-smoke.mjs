@@ -253,6 +253,7 @@ function openNetWebSocket(url) {
 
 async function connectCdp(wsUrl) {
   let socket;
+  let closed = false;
   if (typeof globalThis.WebSocket === "function") {
     socket = await new Promise((resolveConn, rejectConn) => {
       const ws = new globalThis.WebSocket(wsUrl);
@@ -260,8 +261,12 @@ async function connectCdp(wsUrl) {
       ws.addEventListener("open", () => {
         clearTimeout(timer);
         resolveConn({
+          isOpen: () => !closed && ws.readyState === globalThis.WebSocket.OPEN,
           send: (text) => ws.send(text),
-          close: () => ws.close(),
+          close: () => {
+            closed = true;
+            ws.close();
+          },
           on: (event, fn) => {
             if (event === "message") ws.addEventListener("message", (ev) => fn(String(ev.data)));
             else ws.addEventListener(event, fn);
@@ -270,15 +275,25 @@ async function connectCdp(wsUrl) {
       });
       ws.addEventListener("error", (ev) => {
         clearTimeout(timer);
+        closed = true;
         rejectConn(new Error(`WebSocket error connecting to ${wsUrl}: ${ev?.message ?? "connection failed"}`));
       });
     });
   } else {
     socket = await openNetWebSocket(wsUrl);
+    socket.isOpen = () => !closed;
   }
 
   let nextId = 1;
   const pending = new Map();
+
+  const rejectAll = (err) => {
+    for (const entry of pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(err);
+    }
+    pending.clear();
+  };
 
   socket.on("message", (raw) => {
     let msg;
@@ -288,31 +303,56 @@ async function connectCdp(wsUrl) {
       return;
     }
     if (msg.id && pending.has(msg.id)) {
-      const { resolve: res, reject: rej } = pending.get(msg.id);
+      const entry = pending.get(msg.id);
       pending.delete(msg.id);
-      if (msg.error) rej(new Error(`CDP error ${msg.error.code}: ${msg.error.message}`));
-      else res(msg.result);
+      clearTimeout(entry.timer);
+      if (msg.error) entry.reject(new Error(`CDP error ${msg.error.code}: ${msg.error.message}`));
+      else entry.resolve(msg.result);
     }
   });
 
   socket.on("close", () => {
-    for (const { reject: rej } of pending.values()) rej(new Error("CDP WebSocket closed"));
-    pending.clear();
+    closed = true;
+    rejectAll(new Error("CDP WebSocket closed"));
   });
 
-  const send = (method, params = {}) =>
+  socket.on("error", (err) => {
+    closed = true;
+    rejectAll(err instanceof Error ? err : new Error(String(err)));
+  });
+
+  const send = (method, params = {}, timeoutMs = 10_000) =>
     new Promise((res, rej) => {
+      if (closed || (socket.isOpen && !socket.isOpen())) {
+        rej(new Error("CDP WebSocket is closed"));
+        return;
+      }
       const id = nextId++;
-      pending.set(id, { resolve: res, reject: rej });
-      socket.send(JSON.stringify({ id, method, params }));
+      const timer = setTimeout(() => {
+        if (!pending.has(id)) return;
+        pending.delete(id);
+        rej(new Error(`CDP ${method} timed out after ${timeoutMs} ms`));
+      }, timeoutMs);
+      pending.set(id, { resolve: res, reject: rej, timer });
+      try {
+        socket.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        pending.delete(id);
+        clearTimeout(timer);
+        rej(err);
+      }
     });
 
-  const evaluate = async (expression) => {
-    const res = await send("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
+  const evaluate = async (expression, timeoutMs = 10_000) => {
+    const res = await send(
+      "Runtime.evaluate",
+      {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      },
+      timeoutMs,
+    );
     if (res?.exceptionDetails) {
       const ex = res.exceptionDetails;
       throw new Error(ex.exception?.description || ex.text || "CDP evaluation exception");
@@ -323,7 +363,11 @@ async function connectCdp(wsUrl) {
   return {
     send,
     evaluate,
-    close: () => socket.close(),
+    close: () => {
+      closed = true;
+      rejectAll(new Error("CDP WebSocket closed"));
+      socket.close();
+    },
   };
 }
 
@@ -400,7 +444,7 @@ async function main() {
   let modifiedSettings = false;
   try {
     // 5. Poll pidof + /proc/net/unix for webview_devtools_remote_<pid>, forward, and evaluate CDP checks
-    const connectAppCdp = async () => {
+    const connectAppCdp = async ({ excludeTargetId = null, targetTimeoutMs = 20_000 } = {}) => {
       const pid = await waitFor(
         "WebView DevTools socket",
         () => {
@@ -425,6 +469,7 @@ async function main() {
       adb(["forward", `tcp:${CDP_PORT}`, `localabstract:${socketName}`]);
       forwarded = true;
 
+      let discoveredPages = [];
       const target = await waitFor(
         "CDP page target",
         async () => {
@@ -441,11 +486,16 @@ async function main() {
             }
           }
           if (!Array.isArray(list)) return null;
-          const pages = list.filter((t) => t.type === "page");
+          const allPages = list.filter((t) => t.type === "page");
+          discoveredPages = allPages;
+          const pages = allPages.filter((t) => !excludeTargetId || t.id !== excludeTargetId);
           return pages.find((t) => t.url && !t.url.startsWith("about:blank")) ?? pages[0] ?? null;
         },
-        20_000,
+        targetTimeoutMs,
         400,
+      );
+      console.log(
+        `Discovered CDP page targets: ${JSON.stringify(discoveredPages.map((t) => ({ id: t.id, url: t.url })))}`,
       );
 
       const parsedWs = target.webSocketDebuggerUrl
@@ -454,8 +504,9 @@ async function main() {
       parsedWs.hostname = "127.0.0.1";
       parsedWs.port = String(CDP_PORT);
 
-      console.log(`Connecting CDP: ${parsedWs.toString()} (${target.url})`);
-      return connectCdp(parsedWs.toString());
+      console.log(`Connecting CDP: ${parsedWs.toString()} (id=${target.id}, url=${target.url})`);
+      const client = await connectCdp(parsedWs.toString());
+      return { ...client, targetId: target.id };
     };
 
     const getViewportMetrics = (client) =>
@@ -474,6 +525,18 @@ async function main() {
           safeLeft: rs.getPropertyValue("--safe-left").trim(),
         };
       })()`);
+
+    const waitForPaint = async (client, settleMs = 3000) => {
+      try {
+        await client.evaluate(
+          `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`,
+          5_000,
+        );
+      } catch {
+        // ignore if WebView is navigating
+      }
+      await sleep(settleMs);
+    };
 
     cdp = await connectAppCdp();
 
@@ -635,32 +698,67 @@ async function main() {
       300,
     );
     console.log("Landscape metrics:", JSON.stringify(landscapeMetrics));
-    await sleep(1000);
+    await waitForPaint(cdp, 3000);
     captureScreenshot("phone-landscape.png");
 
+    const prevTargetId = cdp?.targetId ?? null;
     adb(["shell", "wm", "size", "1600x2560"]);
     adb(["shell", "wm", "density", "320"]);
-    await sleep(1500);
-    const tabletMetrics = await waitFor(
-      "tablet viewport",
-      async () => {
-        let m;
+    try {
+      cdp?.close();
+    } catch {
+      // ignore
+    }
+    cdp = null;
+    await sleep(2000);
+
+    const reconnectTabletCdp = async (targetTimeoutMs) => {
+      if (cdp) {
         try {
-          m = await getViewportMetrics(cdp);
+          cdp.close();
         } catch {
-          try {
-            cdp.close();
-          } catch {
-            // ignore
-          }
-          cdp = await connectAppCdp();
-          m = await getViewportMetrics(cdp);
+          // ignore
         }
-        return m && m.innerWidth >= 1000 && !m.compact && m.headerWidth >= m.innerWidth - 4 ? m : null;
-      },
-      25_000,
-      400,
-    );
+        cdp = null;
+      }
+      if (prevTargetId) {
+        try {
+          return await connectAppCdp({ excludeTargetId: prevTargetId, targetTimeoutMs });
+        } catch (err) {
+          console.warn(
+            `No distinct CDP target after ${targetTimeoutMs} ms (${err instanceof Error ? err.message : err}); retrying any page target...`,
+          );
+        }
+      }
+      return connectAppCdp({ targetTimeoutMs });
+    };
+
+    cdp = await reconnectTabletCdp(15_000);
+
+    let lastTabletMetrics = null;
+    let tabletMetrics;
+    try {
+      tabletMetrics = await waitFor(
+        "tablet viewport",
+        async () => {
+          let m;
+          try {
+            if (!cdp) cdp = await reconnectTabletCdp(10_000);
+            m = await getViewportMetrics(cdp);
+          } catch {
+            cdp = await reconnectTabletCdp(10_000);
+            m = await getViewportMetrics(cdp);
+          }
+          lastTabletMetrics = m;
+          return m && m.innerWidth >= 1000 && !m.compact && m.headerWidth >= m.innerWidth - 4 ? m : null;
+        },
+        30_000,
+        500,
+      );
+    } catch (err) {
+      console.error(`Last tablet metrics: ${JSON.stringify(lastTabletMetrics)}`);
+      throw err;
+    }
     if (tabletMetrics.reading !== "true") {
       await waitFor(
         "library book card after density recreate",
@@ -677,7 +775,7 @@ async function main() {
       await waitFor("book open after density recreate", checkBookRendered, 15_000, 400);
     }
     console.log("Tablet metrics:", JSON.stringify(await getViewportMetrics(cdp)));
-    await sleep(1200);
+    await waitForPaint(cdp, 3000);
     captureScreenshot("tablet-landscape.png");
   } catch (err) {
     runError = err;

@@ -126,12 +126,16 @@ class MainActivity : TauriActivity() {
         val wv = webView
         if (wv != null) {
             wv.requestLayout()
+            wv.invalidate()
             wv.post {
                 ViewCompat.requestApplyInsets(wv)
+                wv.requestLayout()
+                wv.invalidate()
                 pushCachedMetrics()
             }
             wv.postDelayed({
                 ViewCompat.requestApplyInsets(wv)
+                wv.invalidate()
                 pushCachedMetrics()
             }, 250L)
         }
