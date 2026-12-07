@@ -400,61 +400,82 @@ async function main() {
   let modifiedSettings = false;
   try {
     // 5. Poll pidof + /proc/net/unix for webview_devtools_remote_<pid>, forward, and evaluate CDP checks
-    const pid = await waitFor(
-      "WebView DevTools socket",
-      () => {
-        let rawPid;
-        try {
-          rawPid = adb(["shell", "pidof", APP_ID]).trim();
-        } catch {
-          return null;
-        }
-        const firstPid = rawPid.split(/\s+/).find((p) => /^\d+$/.test(p));
-        if (!firstPid) return null;
-        const unixSockets = adb(["shell", "cat", "/proc/net/unix"]);
-        const rx = new RegExp(`webview_devtools_remote_${firstPid}\\b`);
-        return rx.test(unixSockets) ? firstPid : null;
-      },
-      45_000,
-      500,
-    );
-
-    const socketName = `webview_devtools_remote_${pid}`;
-    console.log(`Forwarding tcp:${CDP_PORT} -> localabstract:${socketName}`);
-    adb(["forward", `tcp:${CDP_PORT}`, `localabstract:${socketName}`]);
-    forwarded = true;
-
-    const target = await waitFor(
-      "CDP page target",
-      async () => {
-        let list;
-        for (const path of ["/json/list", "/json"]) {
+    const connectAppCdp = async () => {
+      const pid = await waitFor(
+        "WebView DevTools socket",
+        () => {
+          let rawPid;
           try {
-            const resp = await fetch(`http://127.0.0.1:${CDP_PORT}${path}`);
-            if (resp.ok) {
-              list = await resp.json();
-              break;
-            }
+            rawPid = adb(["shell", "pidof", APP_ID]).trim();
           } catch {
-            // keep polling
+            return null;
           }
-        }
-        if (!Array.isArray(list)) return null;
-        const pages = list.filter((t) => t.type === "page");
-        return pages.find((t) => t.url && !t.url.startsWith("about:blank")) ?? pages[0] ?? null;
-      },
-      20_000,
-      400,
-    );
+          const firstPid = rawPid.split(/\s+/).find((p) => /^\d+$/.test(p));
+          if (!firstPid) return null;
+          const unixSockets = adb(["shell", "cat", "/proc/net/unix"]);
+          const rx = new RegExp(`webview_devtools_remote_${firstPid}\\b`);
+          return rx.test(unixSockets) ? firstPid : null;
+        },
+        45_000,
+        500,
+      );
 
-    const parsedWs = target.webSocketDebuggerUrl
-      ? new URL(target.webSocketDebuggerUrl)
-      : new URL(`ws://127.0.0.1:${CDP_PORT}/devtools/page/${target.id}`);
-    parsedWs.hostname = "127.0.0.1";
-    parsedWs.port = String(CDP_PORT);
+      const socketName = `webview_devtools_remote_${pid}`;
+      console.log(`Forwarding tcp:${CDP_PORT} -> localabstract:${socketName}`);
+      adb(["forward", `tcp:${CDP_PORT}`, `localabstract:${socketName}`]);
+      forwarded = true;
 
-    console.log(`Connecting CDP: ${parsedWs.toString()} (${target.url})`);
-    cdp = await connectCdp(parsedWs.toString());
+      const target = await waitFor(
+        "CDP page target",
+        async () => {
+          let list;
+          for (const path of ["/json/list", "/json"]) {
+            try {
+              const resp = await fetch(`http://127.0.0.1:${CDP_PORT}${path}`);
+              if (resp.ok) {
+                list = await resp.json();
+                break;
+              }
+            } catch {
+              // keep polling
+            }
+          }
+          if (!Array.isArray(list)) return null;
+          const pages = list.filter((t) => t.type === "page");
+          return pages.find((t) => t.url && !t.url.startsWith("about:blank")) ?? pages[0] ?? null;
+        },
+        20_000,
+        400,
+      );
+
+      const parsedWs = target.webSocketDebuggerUrl
+        ? new URL(target.webSocketDebuggerUrl)
+        : new URL(`ws://127.0.0.1:${CDP_PORT}/devtools/page/${target.id}`);
+      parsedWs.hostname = "127.0.0.1";
+      parsedWs.port = String(CDP_PORT);
+
+      console.log(`Connecting CDP: ${parsedWs.toString()} (${target.url})`);
+      return connectCdp(parsedWs.toString());
+    };
+
+    const getViewportMetrics = (client) =>
+      client.evaluate(`(() => {
+        const header = document.querySelector('[data-testid="main"] > header');
+        const main = document.querySelector('[data-testid="main"]');
+        const rs = getComputedStyle(document.documentElement);
+        return {
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          dpr: window.devicePixelRatio,
+          compact: document.documentElement.dataset.compact || null,
+          headerWidth: header ? Math.round(header.getBoundingClientRect().width) : 0,
+          reading: main?.dataset.reading || null,
+          safeTop: rs.getPropertyValue("--safe-top").trim(),
+          safeLeft: rs.getPropertyValue("--safe-left").trim(),
+        };
+      })()`);
+
+    cdp = await connectAppCdp();
 
     await waitFor(
       "dataset.touch === 'on'",
@@ -547,7 +568,7 @@ async function main() {
         const appDir = adb(["shell", "run-as", APP_ID, "pwd"]).trim();
         execFileSync(
           "adb",
-          ["shell", "-T", "run-as", APP_ID, "sh", "-c", "mkdir -p cache && cat > cache/smoke-basic.epub"],
+          ["shell", "-T", `run-as ${APP_ID} sh -c 'mkdir -p cache && cat > cache/smoke-basic.epub'`],
           {
             cwd: root,
             input: readFileSync(basicEpub),
@@ -597,23 +618,65 @@ async function main() {
     await sleep(1200);
 
     // 6. Capture screenshots across phone portrait, phone landscape, and tablet landscape
+    const portraitMetrics = await getViewportMetrics(cdp);
+    console.log("Portrait metrics:", JSON.stringify(portraitMetrics));
     captureScreenshot("phone-portrait.png");
 
     modifiedSettings = true;
     adb(["shell", "settings", "put", "system", "accelerometer_rotation", "0"]);
     adb(["shell", "settings", "put", "system", "user_rotation", "1"]);
-    await waitFor("landscape viewport", () => cdp.evaluate("window.innerWidth > window.innerHeight"), 10_000, 300);
+    const landscapeMetrics = await waitFor(
+      "landscape viewport",
+      async () => {
+        const m = await getViewportMetrics(cdp);
+        return m && m.innerWidth > m.innerHeight && m.innerWidth >= 700 && m.headerWidth >= m.innerWidth - 4 ? m : null;
+      },
+      15_000,
+      300,
+    );
+    console.log("Landscape metrics:", JSON.stringify(landscapeMetrics));
     await sleep(1000);
     captureScreenshot("phone-landscape.png");
 
     adb(["shell", "wm", "size", "1600x2560"]);
     adb(["shell", "wm", "density", "320"]);
-    await waitFor(
+    await sleep(1500);
+    const tabletMetrics = await waitFor(
       "tablet viewport",
-      () => cdp.evaluate("window.innerWidth >= 1000 && !document.documentElement.dataset.compact"),
-      12_000,
-      300,
+      async () => {
+        let m;
+        try {
+          m = await getViewportMetrics(cdp);
+        } catch {
+          try {
+            cdp.close();
+          } catch {
+            // ignore
+          }
+          cdp = await connectAppCdp();
+          m = await getViewportMetrics(cdp);
+        }
+        return m && m.innerWidth >= 1000 && !m.compact && m.headerWidth >= m.innerWidth - 4 ? m : null;
+      },
+      25_000,
+      400,
     );
+    if (tabletMetrics.reading !== "true") {
+      await waitFor(
+        "library book card after density recreate",
+        () =>
+          cdp.evaluate(`(() => {
+            const card = document.querySelector('[data-testid="book-card"]');
+            if (!card) return false;
+            card.click();
+            return true;
+          })()`),
+        10_000,
+        300,
+      );
+      await waitFor("book open after density recreate", checkBookRendered, 15_000, 400);
+    }
+    console.log("Tablet metrics:", JSON.stringify(await getViewportMetrics(cdp)));
     await sleep(1200);
     captureScreenshot("tablet-landscape.png");
   } catch (err) {

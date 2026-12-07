@@ -470,7 +470,7 @@ class ChibaAndroidPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setSystemBars(invoke: Invoke) {
         val args = invoke.parseArgs(SetSystemBarsArgs::class.java)
-        (activity as? MainActivity)?.setSystemBars(args.dark, args.reading ?: false)
+        (MainActivity.currentActivity() ?: activity as? MainActivity)?.setSystemBars(args.dark, args.reading ?: false)
         invoke.resolve(JSObject())
     }
 

@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.view.ActionMode
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
@@ -14,9 +15,17 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
 class MainActivity : TauriActivity() {
+    companion object {
+        @Volatile
+        private var currentRef: WeakReference<MainActivity>? = null
+
+        fun currentActivity(): MainActivity? = currentRef?.get()
+    }
+
     class ChibaWebBridge(private val onEditingChanged: (Boolean) -> Unit) {
         @JavascriptInterface
         fun setEditing(editing: Boolean) {
@@ -38,6 +47,7 @@ class MainActivity : TauriActivity() {
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         super.onCreate(savedInstanceState)
+        currentRef = WeakReference(this)
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
         }
@@ -51,10 +61,14 @@ class MainActivity : TauriActivity() {
 
     override fun onResume() {
         super.onResume()
+        currentRef = WeakReference(this)
         pushCachedMetrics()
     }
 
     override fun onDestroy() {
+        if (currentRef?.get() === this) {
+            currentRef = null
+        }
         intentExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -68,6 +82,12 @@ class MainActivity : TauriActivity() {
         }
 
         webView.settings.textZoom = 100
+        webView.settings.useWideViewPort = true
+        webView.settings.loadWithOverviewMode = true
+        webView.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
         webView.addJavascriptInterface(ChibaWebBridge { editingText = it }, "ChibaAndroid")
 
         // Register back handler here (after Tauri's AppPlugin init) because OnBackPressedDispatcher is LIFO.
@@ -88,12 +108,12 @@ class MainActivity : TauriActivity() {
             }
         })
 
-        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
             lastInsets = insets
             pushInsetsToWebView(insets)
             ViewCompat.onApplyWindowInsets(view, insets)
         }
-        ViewCompat.requestApplyInsets(window.decorView)
+        ViewCompat.requestApplyInsets(webView)
 
         webView.post { pushCachedMetrics() }
         webView.postDelayed({ pushCachedMetrics() }, 400L)
@@ -103,7 +123,18 @@ class MainActivity : TauriActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         pushFontScaleToWebView(newConfig.fontScale)
-        ViewCompat.requestApplyInsets(window.decorView)
+        val wv = webView
+        if (wv != null) {
+            wv.requestLayout()
+            wv.post {
+                ViewCompat.requestApplyInsets(wv)
+                pushCachedMetrics()
+            }
+            wv.postDelayed({
+                ViewCompat.requestApplyInsets(wv)
+                pushCachedMetrics()
+            }, 250L)
+        }
         setSystemBars(lastDarkChrome, lastReading)
     }
 
@@ -131,12 +162,15 @@ class MainActivity : TauriActivity() {
             }
             controller.isAppearanceLightStatusBars = lightBars
             controller.isAppearanceLightNavigationBars = lightBars
-            pushCachedMetrics()
+            val targetView = webView ?: window.decorView
+            ViewCompat.requestApplyInsets(targetView)
+            webView?.postDelayed({ pushCachedMetrics() }, 150L)
         }
     }
 
     private fun pushCachedMetrics() {
-        val currentInsets = lastInsets ?: ViewCompat.getRootWindowInsets(window.decorView)
+        val targetView = webView ?: window.decorView
+        val currentInsets = ViewCompat.getRootWindowInsets(targetView) ?: lastInsets
         if (currentInsets != null) {
             pushInsetsToWebView(currentInsets)
         }
