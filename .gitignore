@@ -33,6 +33,9 @@ blob-report/
 *.cer
 *.mobileprovision
 *.provisionprofile
+*.jks
+*.keystore
+key.properties
 
 # Env / OS / editors
 .env

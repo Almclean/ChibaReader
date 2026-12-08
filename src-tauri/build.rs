@@ -29,5 +29,10 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=ImageIO");
         println!("cargo:rustc-link-lib=framework=PDFKit");
         println!("cargo:rustc-link-lib=framework=Foundation");
+    } else if target_os == "android" {
+        let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+        if matches!(arch.as_str(), "aarch64" | "x86_64") {
+            println!("cargo:rustc-cdylib-link-arg=-Wl,-z,max-page-size=16384");
+        }
     }
 }

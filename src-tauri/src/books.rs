@@ -172,13 +172,13 @@ pub struct PendingOpen {
     state: Arc<(Mutex<PendingState>, Condvar)>,
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(mobile, test))]
 pub struct PendingImportGuard {
     state: Arc<(Mutex<PendingState>, Condvar)>,
     done: bool,
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(mobile, test))]
 impl PendingImportGuard {
     pub fn finish(mut self, path: Option<String>) {
         let (lock, cv) = &*self.state;
@@ -192,7 +192,7 @@ impl PendingImportGuard {
     }
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(mobile, test))]
 impl Drop for PendingImportGuard {
     fn drop(&mut self) {
         if !self.done {
@@ -212,7 +212,7 @@ impl PendingOpen {
         cv.notify_all();
     }
 
-    #[cfg(any(target_os = "ios", test))]
+    #[cfg(any(mobile, test))]
     pub fn begin_import(&self) -> PendingImportGuard {
         let (lock, _) = &*self.state;
         lock.lock().unwrap().in_flight += 1;

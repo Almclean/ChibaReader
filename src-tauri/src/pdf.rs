@@ -162,7 +162,11 @@ pub fn write_pdf_cover(pdf_path: &Path, out_jpg: &Path) -> bool {
     {
         apple::render_cover(pdf_path, out_jpg, THUMB_HEIGHT)
     }
-    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        crate::android_bridge::pdf_render_cover(pdf_path, out_jpg, THUMB_HEIGHT)
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     {
         let _ = (pdf_path, out_jpg, THUMB_HEIGHT);
         false

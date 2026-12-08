@@ -142,7 +142,7 @@
     width: min(640px, 100vw);
     max-height: 60dvh;
     border-radius: 16px 16px 0 0;
-    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+    padding-bottom: calc(12px + var(--safe-bottom));
   }
   :global(html[data-touch="on"]) .icon {
     width: 44px;

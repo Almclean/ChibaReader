@@ -180,11 +180,9 @@ pub async fn library_import_data<R: tauri::Runtime>(
     app: AppHandle<R>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<ImportResult, String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("The dropped file could not be read.".into());
-    };
+    let bytes = crate::annotations::request_bytes(request.body())
+        .map_err(|_| "The dropped file could not be read.".to_string())?;
     let temp = app.path().temp_dir().map_err(|e| e.to_string())?;
-    let bytes = bytes.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let ext = if crate::pdf::looks_like_pdf_bytes(&bytes) {
             "pdf"
@@ -256,31 +254,88 @@ fn import_paths<R: tauri::Runtime>(app: &AppHandle<R>, paths: &[String]) -> Impo
     } else {
         None
     };
-    let result = import_paths_with_limit(&store, &dir, &covers, temp.as_deref(), paths, free_limit);
+
+    #[cfg(target_os = "android")]
+    let (resolved_paths, staged_files, copy_errors): (
+        std::borrow::Cow<'_, [String]>,
+        Vec<String>,
+        Vec<String>,
+    ) = {
+        let staging_dir = temp
+            .clone()
+            .or_else(|| app.path().cache_dir().ok())
+            .map(|d| d.join("picked"));
+        let mut resolved = Vec::with_capacity(paths.len());
+        let mut staged = Vec::new();
+        let mut errors = Vec::new();
+        for picked in paths {
+            if picked.starts_with("content://") {
+                if let Some(stage) = staging_dir.as_deref() {
+                    match crate::android_bridge::copy_content_uri(picked, stage) {
+                        Ok(local) => {
+                            staged.push(local.clone());
+                            resolved.push(local);
+                        }
+                        Err(e) => errors.push(format!("Could not import “{picked}”: {e}")),
+                    }
+                } else {
+                    errors.push("Could not access temporary storage for import.".into());
+                }
+            } else {
+                resolved.push(picked.clone());
+            }
+        }
+        (std::borrow::Cow::Owned(resolved), staged, errors)
+    };
+    #[cfg(not(target_os = "android"))]
+    let resolved_paths = std::borrow::Cow::Borrowed(paths);
+
+    let result = import_paths_with_limit(
+        &store,
+        &dir,
+        &covers,
+        temp.as_deref(),
+        &resolved_paths,
+        free_limit,
+    );
+
+    #[cfg(target_os = "android")]
+    let result = {
+        for staged in staged_files {
+            let _ = std::fs::remove_file(staged);
+        }
+        let mut result = result;
+        if !copy_errors.is_empty() {
+            let mut combined = copy_errors;
+            combined.append(&mut result.errors);
+            result.errors = combined;
+        }
+        result
+    };
+
     crate::search::kick(app);
     result
 }
 
-/// iPad: a book opened from another app. iOS puts a copy in the app's Inbox, which is imported and
-/// opened like one picked inside the app.
-#[cfg(target_os = "ios")]
-pub fn open_from_system<R: tauri::Runtime>(app: &AppHandle<R>, urls: &[tauri::Url]) {
+/// Mobile: a book opened from another app (iOS Inbox or Android `openIntent` inbox copy),
+/// imported into app storage and opened like one picked inside the app.
+#[cfg(mobile)]
+pub fn open_from_system_paths<R: tauri::Runtime>(app: &AppHandle<R>, paths: Vec<String>) {
     use tauri::Emitter;
-    let paths: Vec<String> = urls
-        .iter()
-        .filter_map(|u| u.to_file_path().ok())
-        .filter(|p| crate::pdf::is_book_ext(p))
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect();
     if paths.is_empty() {
         return;
     }
     let guard = app.state::<crate::books::PendingOpen>().begin_import();
     let app = app.clone();
+    let inbox_dir = app.path().cache_dir().ok().map(|d| d.join("inbox"));
     tauri::async_runtime::spawn_blocking(move || {
         let result = import_paths(&app, &paths);
         for path in &paths {
-            let _ = std::fs::remove_file(path);
+            let p = Path::new(path);
+            if cfg!(target_os = "ios") || inbox_dir.as_deref().is_some_and(|dir| is_inside(p, dir))
+            {
+                let _ = std::fs::remove_file(p);
+            }
         }
         if result.limit_reached {
             crate::pro::present_paywall();
@@ -293,6 +348,19 @@ pub fn open_from_system<R: tauri::Runtime>(app: &AppHandle<R>, urls: &[tauri::Ur
             drop(guard);
         }
     });
+}
+
+/// iPad: a book opened from another app. iOS puts a copy in the app's Inbox, which is imported and
+/// opened like one picked inside the app.
+#[cfg(target_os = "ios")]
+pub fn open_from_system<R: tauri::Runtime>(app: &AppHandle<R>, urls: &[tauri::Url]) {
+    let paths: Vec<String> = urls
+        .iter()
+        .filter_map(|u| u.to_file_path().ok())
+        .filter(|p| crate::pdf::is_book_ext(p))
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    open_from_system_paths(app, paths);
 }
 
 /// Delete an imported book for good. Only for platforms that import: a desktop library reads the

@@ -22,26 +22,26 @@
     ],
     "security": {
       "csp": {
-        "default-src": "'self' ipc: http://ipc.localhost",
+        "default-src": "'self' ipc: http://ipc.localhost https://ipc.localhost",
         "script-src": "'self'",
         "worker-src": "'self' blob:",
         "style-src": "'self' 'unsafe-inline' blob:",
-        "img-src": "'self' blob: data: book: http://book.localhost",
+        "img-src": "'self' blob: data: book: http://book.localhost https://book.localhost",
         "font-src": "'self' blob: data:",
         "media-src": "'self' blob:",
         "frame-src": "blob:",
-        "connect-src": "'self' ipc: http://ipc.localhost book: http://book.localhost"
+        "connect-src": "'self' ipc: http://ipc.localhost https://ipc.localhost book: http://book.localhost https://book.localhost"
       },
       "devCsp": {
-        "default-src": "'self' ipc: http://ipc.localhost",
+        "default-src": "'self' ipc: http://ipc.localhost https://ipc.localhost",
         "script-src": "'self' 'unsafe-inline'",
         "worker-src": "'self' blob:",
         "style-src": "'self' 'unsafe-inline' blob:",
-        "img-src": "'self' blob: data: book: http://book.localhost",
+        "img-src": "'self' blob: data: book: http://book.localhost https://book.localhost",
         "font-src": "'self' blob: data:",
         "media-src": "'self' blob:",
         "frame-src": "blob:",
-        "connect-src": "'self' ipc: http://ipc.localhost book: http://book.localhost ws://localhost:1420 ws://127.0.0.1:1420"
+        "connect-src": "'self' ipc: http://ipc.localhost https://ipc.localhost book: http://book.localhost https://book.localhost ws://localhost:1420 ws://127.0.0.1:1420"
       }
     }
   },
@@ -78,6 +78,9 @@
     "iOS": {
       "developmentTeam": "4A9SDGY88J",
       "bundleVersion": "15"
+    },
+    "android": {
+      "minSdkVersion": 26
     },
     "resources": ["resources/dictionary-en.tsv.gz"]
   },

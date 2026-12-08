@@ -2,7 +2,7 @@
 //! (resources/dictionary-en.tsv.gz, built by scripts/build-dictionary.mjs). Nothing leaves the
 //! machine, so unlike the online lookup it needs no permission. Loaded on first use.
 
-use std::io::{BufReader, Read};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -66,9 +66,15 @@ impl Dict {
 
     pub fn load(path: &Path) -> std::io::Result<Self> {
         // Decompressed straight from the file: the compressed bytes are never held in memory.
-        let file = BufReader::new(std::fs::File::open(path)?);
+        // Android's AAPT2 strips `.gz` and decompresses bundled assets transparently, so sniff
+        // the gzip magic header instead of assuming compression from the filename.
+        let mut file = BufReader::new(std::fs::File::open(path)?);
         let mut text = String::new();
-        flate2::read::GzDecoder::new(file).read_to_string(&mut text)?;
+        if file.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
+            flate2::read::GzDecoder::new(file).read_to_string(&mut text)?;
+        } else {
+            file.read_to_string(&mut text)?;
+        }
         text.shrink_to_fit();
         Ok(Self::from_text(text))
     }
@@ -189,18 +195,40 @@ pub async fn dictionary_define(app: tauri::AppHandle, word: String) -> Vec<Sense
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Dictionary>();
         let dict = state.0.get_or_init(|| {
-            let path = [
-                "resources/dictionary-en.tsv.gz",
-                "assets/resources/dictionary-en.tsv.gz",
-            ]
-            .into_iter()
-            .find_map(|rel| {
-                app.path()
-                    .resolve(rel, tauri::path::BaseDirectory::Resource)
-                    .ok()
-                    .filter(|p| p.is_file())
-            })?;
-            Dict::load(&path).ok()
+            #[cfg(target_os = "android")]
+            {
+                let cached = app
+                    .path()
+                    .cache_dir()
+                    .ok()?
+                    .join(format!("dictionary-en-{}.tsv", env!("CARGO_PKG_VERSION")));
+                if !cached.is_file() {
+                    let ok = crate::android_bridge::extract_asset(
+                        "resources/dictionary-en.tsv.gz",
+                        &cached,
+                    )
+                    .unwrap_or(false);
+                    if !ok {
+                        return None;
+                    }
+                }
+                Dict::load(&cached).ok()
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                let path = [
+                    "resources/dictionary-en.tsv.gz",
+                    "assets/resources/dictionary-en.tsv.gz",
+                ]
+                .into_iter()
+                .find_map(|rel| {
+                    app.path()
+                        .resolve(rel, tauri::path::BaseDirectory::Resource)
+                        .ok()
+                        .filter(|p| p.is_file())
+                })?;
+                Dict::load(&path).ok()
+            }
         });
         dict.as_ref().map(|d| d.define(&word)).unwrap_or_default()
     })
@@ -309,5 +337,49 @@ mod tests {
         );
         assert!(d.define("zzz").is_empty());
         assert!(d.define("  ").is_empty());
+    }
+
+    #[test]
+    fn loads_both_gzip_and_plain_tsv_dictionaries() {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+        use std::io::Write;
+
+        let sample = "lantern\tnoun\tlight in a transparent protective case\n";
+        let stamp = format!(
+            "chibareader-dict-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        );
+        let dir = std::env::temp_dir().join(stamp);
+        std::fs::create_dir_all(&dir).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _guard = Cleanup(dir.clone());
+
+        let plain_path = dir.join("dictionary-en.tsv");
+        std::fs::write(&plain_path, sample).unwrap();
+        let plain = Dict::load(&plain_path).unwrap();
+        assert_eq!(
+            plain.define("lantern")[0].definitions[0],
+            "light in a transparent protective case"
+        );
+
+        let gz_path = dir.join("dictionary-en.tsv.gz");
+        let mut enc = GzEncoder::new(
+            std::fs::File::create(&gz_path).unwrap(),
+            Compression::default(),
+        );
+        enc.write_all(sample.as_bytes()).unwrap();
+        enc.finish().unwrap();
+        let gzipped = Dict::load(&gz_path).unwrap();
+        assert_eq!(
+            gzipped.define("lantern")[0].definitions[0],
+            "light in a transparent protective case"
+        );
     }
 }

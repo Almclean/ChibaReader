@@ -1,7 +1,7 @@
 name: Release
 
 # Push a version tag (e.g. v0.1.0) on a commit whose CI is green. Builds installers for all
-# three platforms and attaches them to a draft release for review before publishing (#72).
+# desktop platforms and Android and attaches them to a draft release for review before publishing (#72).
 #
 # Run it by hand (Actions → Release → Run workflow) for a dry run: the same builds, uploaded as
 # workflow artifacts instead of a release.
@@ -195,4 +195,101 @@ jobs:
         with:
           name: ChibaReader-Linux-Flatpak
           path: dist-flatpak
+          if-no-files-found: error
+
+  android:
+    name: Build (Android)
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      HAS_ANDROID_SIGNING: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: android-release
+      - name: Android NDK
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          NDK="$SDK/ndk/27.3.13750724"
+          if [ ! -d "$NDK" ]; then
+            set +o pipefail
+            yes | "$SDKMANAGER" --licenses >/dev/null
+            set -o pipefail
+            "$SDKMANAGER" "ndk;27.3.13750724"
+          fi
+          {
+            echo "ANDROID_HOME=$SDK"
+            echo "NDK_HOME=$NDK"
+            echo "ANDROID_NDK_HOME=$NDK"
+          } >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: Android signing
+        if: env.HAS_ANDROID_SIGNING == 'true'
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYSTORE="${{ runner.temp }}/release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE"
+          {
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE"
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+      - name: Build Android APK
+        run: npx tauri android build --apk --target aarch64 armv7
+      - name: Collect and publish Android APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk/universal/release -maxdepth 1 -name '*.apk' ! -name '*androidTest*' | head -n 1)
+          if [ -z "$apk" ] || [ ! -f "$apk" ]; then
+            echo "No universal release APK found under src-tauri/gen/android/app/build/outputs/apk/universal/release" >&2
+            exit 1
+          fi
+          version=$(node -p 'require("./package.json").version')
+          mkdir -p dist-android
+          out="ChibaReader_${version}_android.apk"
+          cp "$apk" "dist-android/$out"
+          (cd dist-android && sha256sum "$out" > "${out}.sha256")
+          ls -la dist-android
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              pre=""
+              if [[ "$GITHUB_REF_NAME" == *-* ]]; then pre="--prerelease"; fi
+              gh release create "$GITHUB_REF_NAME" --draft $pre \
+                --title "ChibaReader $GITHUB_REF_NAME" \
+                --notes "Release notes are being prepared." || true
+            fi
+            gh release upload "$GITHUB_REF_NAME" \
+              "dist-android/$out" \
+              "dist-android/${out}.sha256" \
+              --clobber
+          fi
+      - name: Upload dry-run Android APK
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChibaReader-Android
+          path: dist-android
           if-no-files-found: error

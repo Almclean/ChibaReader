@@ -3,6 +3,9 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { getPlatformInfo } from "./platform";
+
+export { getPlatformInfo, setSystemBars, type PlatformInfo } from "./platform";
 
 export interface SavedBook {
   cfi: string | null;
@@ -46,13 +49,19 @@ export async function pickBookPath(): Promise<string | null> {
   return typeof picked === "string" ? picked : null;
 }
 
-/** Ask the user for EPUBs or PDFs to import (iPad/iPhone). Resolves to an empty list when cancelled. */
-export async function pickBooksToImport(): Promise<string[]> {
-  const picked = await open({
-    multiple: true,
-    directory: false,
-    filters: [{ name: "Books (EPUB, PDF)", extensions: ["epub", "pdf"] }],
-  });
+/** Ask the user for EPUBs or PDFs to import (iPad/iPhone/Android). Resolves to an empty list when cancelled. */
+export async function pickBooksToImport(android = false): Promise<string[]> {
+  // Android's DialogPlugin calls MimeTypeMap.getMimeTypeFromExtension, which drops/greys out
+  // .epub on many OEMs; Rust validates EPUB/PDF headers on import.
+  const picked = await open(
+    android
+      ? { multiple: true, directory: false }
+      : {
+          multiple: true,
+          directory: false,
+          filters: [{ name: "Books (EPUB, PDF)", extensions: ["epub", "pdf"] }],
+        },
+  );
   return picked ?? [];
 }
 
@@ -240,17 +249,27 @@ export const annotationsList = (key?: string) => invoke<Ann[]>("annotations_list
 export const annotationSave = (annotation: Ann) => invoke<Ann>("annotation_save", { annotation });
 export const annotationDelete = (id: string) => invoke("annotation_delete", { id });
 
-/** iPad: exports go through the system share sheet. Resolves to false when cancelled. */
-async function shareExport(name: string, ext: "md" | "csv" | "png", data: string | Uint8Array) {
-  const types = { md: "text/markdown", csv: "text/csv", png: "image/png" };
-  const file = new File([data as BlobPart], name, { type: types[ext] });
-  try {
-    await navigator.share({ files: [file] });
-    return true;
-  } catch (e) {
-    if (e instanceof DOMException && e.name === "AbortError") return false;
-    throw e;
+/** Mobile: exports go through the system share sheet. Resolves to false when cancelled. */
+async function shareExport(
+  defaultName: string,
+  ext: "md" | "csv" | "png",
+  data: string | Uint8Array,
+): Promise<boolean> {
+  const platform = document.documentElement.dataset.platform ?? (await getPlatformInfo()).os;
+  if (platform !== "android" && typeof navigator.share === "function") {
+    const types = { md: "text/markdown", csv: "text/csv", png: "image/png" };
+    const file = new File([data as BlobPart], defaultName, { type: types[ext] });
+    try {
+      await navigator.share({ files: [file] });
+      return true;
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return false;
+      throw e;
+    }
   }
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+  // Raw body: as JSON the bytes would be an array of numbers. Header values must be ASCII.
+  return invoke<boolean>("share_export", bytes, { headers: { name: encodeURIComponent(defaultName), ext } });
 }
 
 /** Ask where to save, then write. Resolves to false when cancelled. */

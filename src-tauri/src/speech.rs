@@ -3,9 +3,10 @@
 //! WebKitGTK has no Web Speech voices. Elsewhere, `tts_available` is false and the app uses Web Speech.
 
 use std::path::PathBuf;
-#[cfg(not(any(target_os = "ios", target_os = "macos")))]
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
 use std::process::Command;
 
+#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
 use crate::speech_process;
 
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,10 @@ pub struct NativeVoice {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(not(any(target_os = "ios", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "ios", target_os = "macos", target_os = "android")),
+    allow(dead_code)
+)]
 pub struct NativeSpeechProgress {
     pub queue_id: u64,
     pub index: i32,
@@ -328,8 +332,132 @@ mod apple {
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 pub use apple::install_remote_events;
 
+#[cfg(target_os = "android")]
+pub mod android {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::mpsc::SyncSender;
+    use std::sync::{Mutex, OnceLock};
+
+    use tauri::Manager;
+
+    use super::{NativeSpeechState, NativeVoice};
+
+    static QUEUE_WAITERS: OnceLock<Mutex<HashMap<u64, SyncSender<()>>>> = OnceLock::new();
+    static NEXT_SINGLE_ID: AtomicU64 = AtomicU64::new(1_000_000_000_000);
+
+    fn waiters() -> &'static Mutex<HashMap<u64, SyncSender<()>>> {
+        QUEUE_WAITERS.get_or_init(Default::default)
+    }
+
+    pub fn on_queue_done(queue_id: u64) {
+        let tx = waiters().lock().unwrap().remove(&queue_id);
+        if let Some(tx) = tx {
+            let _ = tx.try_send(());
+        }
+    }
+
+    fn wake_all_waiters() {
+        let pending = std::mem::take(&mut *waiters().lock().unwrap());
+        for (_, tx) in pending {
+            let _ = tx.try_send(());
+        }
+    }
+
+    pub fn voices() -> Vec<NativeVoice> {
+        crate::android_bridge::tts_voices()
+    }
+
+    pub fn speak(
+        text: &str,
+        lang: Option<&str>,
+        rate: f64,
+        voice: Option<&str>,
+    ) -> Result<(), String> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let id = NEXT_SINGLE_ID.fetch_add(1, Ordering::Relaxed);
+        speak_queue(id, &[text.to_owned()], lang, rate, voice)
+    }
+
+    pub fn speak_queue(
+        queue_id: u64,
+        items: &[String],
+        lang: Option<&str>,
+        rate: f64,
+        voice: Option<&str>,
+    ) -> Result<(), String> {
+        wake_all_waiters();
+        if items.is_empty() {
+            crate::android_bridge::tts_stop();
+            return Ok(());
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+        waiters().lock().unwrap().insert(queue_id, tx);
+        match crate::android_bridge::tts_speak_queue(queue_id, items, lang, rate, voice) {
+            Ok(true) => {
+                let _ = rx.recv();
+                Ok(())
+            }
+            Ok(false) => {
+                waiters().lock().unwrap().remove(&queue_id);
+                Ok(())
+            }
+            Err(e) => {
+                waiters().lock().unwrap().remove(&queue_id);
+                Err(e)
+            }
+        }
+    }
+
+    pub fn pause() {
+        crate::android_bridge::tts_pause();
+    }
+
+    pub fn resume() {
+        crate::android_bridge::tts_resume();
+    }
+
+    pub fn seek(delta: i32) {
+        crate::android_bridge::tts_seek(delta);
+    }
+
+    pub fn set_prefs(lang: Option<&str>, rate: f64, voice: Option<&str>) {
+        crate::android_bridge::tts_set_prefs(lang, rate, voice);
+    }
+
+    pub fn state() -> NativeSpeechState {
+        crate::android_bridge::tts_state()
+    }
+
+    pub fn stop() {
+        wake_all_waiters();
+        crate::android_bridge::tts_stop();
+    }
+
+    pub fn now_playing<R: tauri::Runtime>(
+        app: &tauri::AppHandle<R>,
+        title: Option<&str>,
+        author: Option<&str>,
+        key: Option<&str>,
+        playing: bool,
+        rate: f64,
+    ) {
+        let cover_path = key.and_then(|k| {
+            let dir = &app.state::<crate::library::CoverDir>().0;
+            let p = crate::edits::cover_path(dir, k);
+            p.is_file().then(|| p.to_string_lossy().into_owned())
+        });
+        crate::android_bridge::tts_now_playing(title, author, cover_path.as_deref(), playing, rate);
+    }
+}
+
 /// The `spd-say` on PATH (Linux only).
-#[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "ios", target_os = "macos", target_os = "android"),
+    allow(dead_code)
+)]
 fn spd_say() -> Option<PathBuf> {
     if !cfg!(target_os = "linux") {
         return None;
@@ -343,7 +471,10 @@ fn spd_say() -> Option<PathBuf> {
 
 /// Arguments for one utterance, read from stdin (`-e`) so text can't be mistaken for options;
 /// `-w` waits until it has been spoken. Web Speech rates (0.5–2, 1 normal) map to -100..100.
-#[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "ios", target_os = "macos", target_os = "android"),
+    allow(dead_code)
+)]
 pub fn speak_args(lang: Option<&str>, rate: f64, voice: Option<&str>) -> Vec<String> {
     let mut args = vec!["-w".to_string(), "-e".to_string()];
     let rate = ((rate - 1.0) * 100.0).round().clamp(-100.0, 100.0) as i64;
@@ -360,7 +491,10 @@ pub fn speak_args(lang: Option<&str>, rate: f64, voice: Option<&str>) -> Vec<Str
 }
 
 /// Parse `spd-say -L`: a header line, then "NAME LANGUAGE VARIANT" columns.
-#[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))]
+#[cfg_attr(
+    any(target_os = "ios", target_os = "macos", target_os = "android"),
+    allow(dead_code)
+)]
 pub fn parse_voices(output: &str) -> Vec<NativeVoice> {
     output
         .lines()
@@ -391,17 +525,26 @@ pub fn parse_voices(output: &str) -> Vec<NativeVoice> {
 
 #[derive(Default)]
 pub struct Speaking(
-    #[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(dead_code))] speech_process::Slot,
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+    crate::speech_process::Slot,
 );
 
 #[tauri::command]
 pub fn tts_available() -> bool {
-    cfg!(any(target_os = "ios", target_os = "macos")) || spd_say().is_some()
+    cfg!(any(
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "android"
+    )) || spd_say().is_some()
 }
 
 #[tauri::command]
 pub fn tts_queue_supported() -> bool {
-    cfg!(any(target_os = "ios", target_os = "macos"))
+    cfg!(any(
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "android"
+    ))
 }
 
 #[tauri::command]
@@ -412,7 +555,13 @@ pub async fn tts_voices() -> Vec<NativeVoice> {
             .await
             .unwrap_or_default()
     }
-    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(android::voices)
+            .await
+            .unwrap_or_default()
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     {
         let Some(spd) = spd_say() else { return vec![] };
         tauri::async_runtime::spawn_blocking(move || {
@@ -430,7 +579,10 @@ pub async fn tts_voices() -> Vec<NativeVoice> {
 /// Speak one sentence and resolve when it has been spoken, or stopped.
 #[tauri::command]
 pub async fn tts_speak(
-    #[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(unused_variables))]
+    #[cfg_attr(
+        any(target_os = "ios", target_os = "macos", target_os = "android"),
+        allow(unused_variables)
+    )]
     state: tauri::State<'_, Speaking>,
     text: String,
     lang: Option<String>,
@@ -445,7 +597,15 @@ pub async fn tts_speak(
         .await
         .map_err(|e| e.to_string())?
     }
-    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            android::speak(&text, lang.as_deref(), rate, voice.as_deref())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     {
         let spd = spd_say().ok_or("speech-dispatcher (spd-say) isn't installed")?;
         let args = speak_args(lang.as_deref(), rate, voice.as_deref());
@@ -459,31 +619,31 @@ pub async fn tts_speak(
     }
 }
 
-/// Speak a queue of sentences natively on Apple platforms and resolve when finished or stopped.
+/// Speak a queue of sentences natively on Apple and Android platforms and resolve when finished or stopped.
 #[tauri::command]
 pub async fn tts_speak_queue(
     #[cfg_attr(
-        not(any(target_os = "ios", target_os = "macos")),
+        not(any(target_os = "ios", target_os = "macos", target_os = "android")),
         allow(unused_variables)
     )]
     queue_id: u64,
     #[cfg_attr(
-        not(any(target_os = "ios", target_os = "macos")),
+        not(any(target_os = "ios", target_os = "macos", target_os = "android")),
         allow(unused_variables)
     )]
     items: Vec<String>,
     #[cfg_attr(
-        not(any(target_os = "ios", target_os = "macos")),
+        not(any(target_os = "ios", target_os = "macos", target_os = "android")),
         allow(unused_variables)
     )]
     lang: Option<String>,
     #[cfg_attr(
-        not(any(target_os = "ios", target_os = "macos")),
+        not(any(target_os = "ios", target_os = "macos", target_os = "android")),
         allow(unused_variables)
     )]
     rate: f64,
     #[cfg_attr(
-        not(any(target_os = "ios", target_os = "macos")),
+        not(any(target_os = "ios", target_os = "macos", target_os = "android")),
         allow(unused_variables)
     )]
     voice: Option<String>,
@@ -496,7 +656,15 @@ pub async fn tts_speak_queue(
         .await
         .map_err(|e| e.to_string())?
     }
-    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            android::speak_queue(queue_id, &items, lang.as_deref(), rate, voice.as_deref())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     {
         Err("queue not supported".into())
     }
@@ -506,46 +674,54 @@ pub async fn tts_speak_queue(
 pub fn tts_pause() {
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     apple::pause();
+    #[cfg(target_os = "android")]
+    android::pause();
 }
 
 #[tauri::command]
 pub fn tts_resume() {
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     apple::resume();
+    #[cfg(target_os = "android")]
+    android::resume();
 }
 
 #[tauri::command]
 pub fn tts_seek(
     #[cfg_attr(
-        not(any(target_os = "ios", target_os = "macos")),
+        not(any(target_os = "ios", target_os = "macos", target_os = "android")),
         allow(unused_variables)
     )]
     delta: i32,
 ) {
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     apple::seek(delta);
+    #[cfg(target_os = "android")]
+    android::seek(delta);
 }
 
 #[tauri::command]
 pub fn tts_set_prefs(
     #[cfg_attr(
-        not(any(target_os = "ios", target_os = "macos")),
+        not(any(target_os = "ios", target_os = "macos", target_os = "android")),
         allow(unused_variables)
     )]
     lang: Option<String>,
     #[cfg_attr(
-        not(any(target_os = "ios", target_os = "macos")),
+        not(any(target_os = "ios", target_os = "macos", target_os = "android")),
         allow(unused_variables)
     )]
     rate: f64,
     #[cfg_attr(
-        not(any(target_os = "ios", target_os = "macos")),
+        not(any(target_os = "ios", target_os = "macos", target_os = "android")),
         allow(unused_variables)
     )]
     voice: Option<String>,
 ) {
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     apple::set_prefs(lang.as_deref(), rate, voice.as_deref());
+    #[cfg(target_os = "android")]
+    android::set_prefs(lang.as_deref(), rate, voice.as_deref());
 }
 
 #[tauri::command]
@@ -556,7 +732,13 @@ pub async fn tts_state() -> NativeSpeechState {
             .await
             .unwrap_or_default()
     }
-    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(android::state)
+            .await
+            .unwrap_or_default()
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     {
         NativeSpeechState::default()
     }
@@ -565,26 +747,64 @@ pub async fn tts_state() -> NativeSpeechState {
 /// Stop speaking now: end the waiting client and cancel what the native engine is saying.
 #[tauri::command]
 pub fn tts_stop(
-    #[cfg_attr(any(target_os = "ios", target_os = "macos"), allow(unused_variables))]
+    #[cfg_attr(
+        any(target_os = "ios", target_os = "macos", target_os = "android"),
+        allow(unused_variables)
+    )]
     state: tauri::State<'_, Speaking>,
 ) {
     #[cfg(any(target_os = "ios", target_os = "macos"))]
     apple::stop();
-    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    android::stop();
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     speech_process::stop(spd_say().as_deref(), &state.0);
 }
 
 #[tauri::command]
 pub fn tts_now_playing<R: tauri::Runtime>(
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] app: tauri::AppHandle<R>,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] title: Option<String>,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] author: Option<String>,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] key: Option<String>,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] playing: bool,
-    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] rate: f64,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "android")),
+        allow(unused_variables)
+    )]
+    app: tauri::AppHandle<R>,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "android")),
+        allow(unused_variables)
+    )]
+    title: Option<String>,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "android")),
+        allow(unused_variables)
+    )]
+    author: Option<String>,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "android")),
+        allow(unused_variables)
+    )]
+    key: Option<String>,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "android")),
+        allow(unused_variables)
+    )]
+    playing: bool,
+    #[cfg_attr(
+        not(any(target_os = "ios", target_os = "android")),
+        allow(unused_variables)
+    )]
+    rate: f64,
 ) {
     #[cfg(target_os = "ios")]
     apple::now_playing(
+        &app,
+        title.as_deref(),
+        author.as_deref(),
+        key.as_deref(),
+        playing,
+        rate,
+    );
+    #[cfg(target_os = "android")]
+    android::now_playing(
         &app,
         title.as_deref(),
         author.as_deref(),
@@ -651,7 +871,8 @@ mod tests {
         if !cfg!(any(
             target_os = "linux",
             target_os = "ios",
-            target_os = "macos"
+            target_os = "macos",
+            target_os = "android"
         )) {
             assert!(!tts_available());
         }
