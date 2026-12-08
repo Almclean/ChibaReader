@@ -176,7 +176,7 @@ Distributing through Google Play is a follow-up phase on top of this APK pipelin
 
 - **Android App Bundle (`.aab`):** Google Play requires `.aab` uploads (`npx tauri android build --aab --target aarch64 armv7`),
   with `targetSdk = 35`+, 64-bit ABI support (`arm64-v8a` + `armeabi-v7a`), and 16 KB ELF/JNI page alignment (already
-  configured in `src-tauri/.cargo/config.toml` and `useLegacyPackaging = false`).
+  configured in `src-tauri/build.rs` and `useLegacyPackaging = false`).
 - **Play App Signing & Store listing:** Enroll in Play App Signing (keeping the CI keystore as the upload key), align the
   Play Console Data safety form with `docs/app-store-privacy.md` (local-first, no analytics or tracking), and upload
   store graphics/privacy policy links.

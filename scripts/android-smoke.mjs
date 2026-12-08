@@ -761,19 +761,21 @@ async function main() {
     }
     if (tabletMetrics.reading !== "true") {
       await waitFor(
-        "library book card after density recreate",
+        "book reopen or library book card after density recreate",
         () =>
           cdp.evaluate(`(() => {
+            const main = document.querySelector('[data-testid="main"]');
+            if (main?.dataset.reading === "true") return "reading";
             const card = document.querySelector('[data-testid="book-card"]');
             if (!card) return false;
             card.click();
-            return true;
+            return "clicked";
           })()`),
-        10_000,
+        15_000,
         300,
       );
-      await waitFor("book open after density recreate", checkBookRendered, 15_000, 400);
     }
+    await waitFor("book open after density recreate", checkBookRendered, 15_000, 400);
     console.log("Tablet metrics:", JSON.stringify(await getViewportMetrics(cdp)));
     await waitForPaint(cdp, 3000);
     captureScreenshot("tablet-landscape.png");
