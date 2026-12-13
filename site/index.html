@@ -6,21 +6,21 @@
     <title>ChibaReader — Neon in the Chrome, Calm on the Page</title>
     <meta
       name="description"
-      content="A local-first EPUB and PDF reader for iPhone, iPad, Windows, macOS, and Linux. Zero accounts, zero tracking, comfort-checked typography."
+      content="A local-first EPUB and PDF reader for iPhone, iPad, Android, Windows, macOS, and Linux. Zero accounts, zero tracking, comfort-checked typography."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://almclean.github.io/ChibaReader/" />
     <meta property="og:title" content="ChibaReader — Neon in the Chrome, Calm on the Page" />
     <meta
       property="og:description"
-      content="Local-first EPUB & PDF reader for iPhone, iPad, Windows, macOS, and Linux. Free & MIT open-source on desktop; free up to 10 books on iOS with a one-time $4.99 Pro unlock."
+      content="Local-first EPUB & PDF reader for iPhone, iPad, Android, Windows, macOS, and Linux. Free & MIT open-source on desktop and Android; free up to 10 books on iOS with a one-time $4.99 Pro unlock."
     />
     <meta property="og:image" content="https://almclean.github.io/ChibaReader/preview.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="ChibaReader — Neon in the Chrome, Calm on the Page" />
     <meta
       name="twitter:description"
-      content="Local-first EPUB & PDF reader for iPhone, iPad, Windows, macOS, and Linux. Zero accounts, zero subscriptions."
+      content="Local-first EPUB & PDF reader for iPhone, iPad, Android, Windows, macOS, and Linux. Zero accounts, zero subscriptions."
     />
     <meta name="twitter:image" content="https://almclean.github.io/ChibaReader/preview.png" />
     <link rel="icon" href="favicon.png" />
@@ -32,18 +32,19 @@
         <div class="brand">
           <img src="icon.png" alt="ChibaReader icon" width="44" height="44" class="brand-icon" />
           <span class="brand-name">ChibaReader</span>
-          <span class="badge">v1.0.2 · Local-First</span>
+          <span class="badge">v1.1.0 · Local-First</span>
         </div>
 
         <h1>Neon in the chrome,<br />calm on the page.</h1>
         <p class="lead">
-          A fast, privacy-first EPUB and PDF reader for <strong>iPhone, iPad, Windows, macOS, and Linux</strong>. Built
-          for long reading sessions with comfort-checked contrast, zero accounts, and zero telemetry.
+          A fast, privacy-first EPUB and PDF reader for
+          <strong>iPhone, iPad, Android, Windows, macOS, and Linux</strong>. Built for long reading sessions with
+          comfort-checked contrast, zero accounts, and zero telemetry.
         </p>
 
         <div class="cta-row">
           <a class="btn btn-primary" href="https://github.com/Almclean/ChibaReader/releases/latest" rel="noopener">
-            Download Desktop (Free · MIT)
+            Download Desktop &amp; Android (Free · MIT)
           </a>
           <a class="btn btn-secondary" href="https://apps.apple.com/app/id6832300454" rel="noopener">
             iPhone &amp; iPad (App Store)
@@ -51,8 +52,8 @@
           <a class="btn btn-ghost" href="https://github.com/Almclean/ChibaReader" rel="noopener"> Source on GitHub </a>
         </div>
         <p class="sub-note">
-          Desktop: Windows, macOS (Universal), Linux (AppImage, .deb, .rpm, Flatpak) · iOS: Free up to 10 books,
-          optional $4.99 one-time Pro unlock.
+          Desktop &amp; Android: Windows, macOS (Universal), Linux (AppImage, .deb, .rpm, Flatpak), Android (Signed
+          Universal APK) · iOS: Free up to 10 books, optional $4.99 one-time Pro unlock.
         </p>
       </header>
 
@@ -109,8 +110,9 @@
           <article class="card">
             <h3>The Stacks &amp; Calibre</h3>
             <p>
-              Folder watching on desktop, instant full-text search across your entire library, custom &amp; smart
-              shelves, and read-only support for Calibre libraries.
+              Folder watching on desktop, SAF <code>content://</code> file import &amp; native PDF covers on mobile,
+              instant full-text search across your entire library, custom &amp; smart shelves, and read-only support for
+              Calibre libraries.
             </p>
           </article>
           <article class="card">
@@ -124,7 +126,8 @@
             <h3>Read Aloud &amp; Focus Aids</h3>
             <p>
               Zero-chrome mode, focus dimming, reading ruler, 20-20-20 break reminders, and read aloud with sentence
-              highlighting — plus iOS background playback &amp; Lock Screen controls.
+              highlighting — native <code>AVSpeechSynthesizer</code> on iOS &amp; macOS (Enhanced/Premium voices),
+              Android <code>TextToSpeech</code> with notification controls, and iOS Lock Screen playback.
             </p>
           </article>
           <article class="card">
@@ -155,13 +158,15 @@
         </div>
 
         <div class="panel">
-          <h2>Desktop Releases (Windows, macOS, Linux)</h2>
+          <h2>Desktop &amp; Android Releases</h2>
           <p>
-            All desktop builds are 100% free and open-source on
+            Windows, macOS, Linux, and Android builds are 100% free and open-source on
             <a href="https://github.com/Almclean/ChibaReader/releases/latest" rel="noopener">GitHub Releases</a>, with
-            cryptographically signed auto-updates.
+            cryptographically signed auto-updates on desktop.
           </p>
           <p class="panel-note">
+            <strong>Android (v1.1.0):</strong> Signed universal APK (<code>arm64-v8a</code> + <code>armeabi-v7a</code>,
+            minSdk 26, targetSdk 35, 16 KB page aligned) with <code>.sha256</code> verification.<br />
             <strong>macOS:</strong> Developer ID signed &amp; Apple notarized.<br />
             <strong>Windows (unsigned installer):</strong> Click <strong>More info</strong> →
             <strong>Run anyway</strong> in SmartScreen.

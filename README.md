@@ -1,6 +1,6 @@
 # ChibaReader
 
-A cross-platform EPUB and PDF reader for **Windows, macOS, Linux, iPad and iPhone**, built for long reading
+A cross-platform EPUB and PDF reader for **Windows, macOS, Linux, iPad, iPhone and Android**, built for long reading
 sessions — with a futuristic "Neon Archive" look: neon in the chrome, calm on the page.
 
 Built with Tauri 2 (Rust), Svelte 5, foliate-js and PDF.js. Every platform renders through its own system WebView, so
@@ -8,13 +8,14 @@ every layout change is tested in both engines those WebViews use: **Chromium** a
 
 ![ChibaReader in the Neon Noir theme: Moby-Dick in a two-page spread with the progress rail below](docs/screenshots/themes/noir.png)
 
-- Download: [Desktop Releases (Windows, macOS, Linux — Free, MIT)](https://github.com/Almclean/ChibaReader/releases/latest) · [iPhone & iPad (App Store)](https://apps.apple.com/app/id6832300454)
+- Download: [Desktop & Android APK Releases (Windows, macOS, Linux, Android — Free, MIT)](https://github.com/Almclean/ChibaReader/releases/latest) · [iPhone & iPad (App Store)](https://apps.apple.com/app/id6832300454)
 - Website & Privacy Policy: [almclean.github.io/ChibaReader](https://almclean.github.io/ChibaReader/)
 - Product requirements: [docs/PRD.md](docs/PRD.md) · design notes: [docs/design/inspiration.md](docs/design/inspiration.md)
 - Roadmap: GitHub milestones and issues
 
-> Version **1.0.0** covers Windows, macOS, Linux, iPad and iPhone for DRM-free EPUBs and PDFs. Sync and neural-voice
-> read-aloud are planned post-v1.0.
+> Version **1.1.0** adds full Android support (signed universal APK, native TextToSpeech, SAF import, and 16 KB page
+> alignment) alongside Windows, macOS, Linux, iPad and iPhone for DRM-free EPUBs and PDFs. Sync and neural-voice
+> read-aloud are planned for future releases.
 
 ## Features
 
@@ -31,14 +32,16 @@ Everything works offline for DRM-free EPUBs and PDFs.
 - Contents drawer and a progress rail with chapter ticks
 - Footnote popovers, search inside the book, and an image lightbox with rotation
 - Focus aids: zero-chrome mode, focus dimming, a reading ruler, break reminders and a session timer
-- Read aloud with system voices and sentence highlighting (plus native `AVSpeechSynthesizer`, background playback and
-  Lock Screen controls on iOS)
+- Read aloud with system voices and sentence highlighting — native `AVSpeechSynthesizer` on iOS and macOS (including
+  Enhanced and Premium voices), background playback and Lock Screen controls on iOS, and native Android `TextToSpeech`
+  with foreground `MediaSession` notification controls
 - Book scripts are always blocked by the content security policy
 
 ### Library ("The Stacks")
 
-- Add folders on desktop or import files on iOS; books are indexed with their covers and shown as a grid or a list,
-  and desktop folders are watched for changes
+- Add folders on desktop, or import files on iOS and Android (via Storage Access Framework `content://` URI import,
+  with native `PdfRenderer` covers and `FileProvider` export); books are indexed with their covers and shown as a grid
+  or a list, and desktop folders are watched for changes
 - Shelves: your own collections, smart shelves and series labels
 - Full-text search across every book in the library
 - Edit a book's details, set a custom cover, or look one up on Open Library (opt-in)
@@ -107,8 +110,9 @@ from the IDPF EPUB 3 samples. Regenerate desktop screenshots with `npm run scree
 | Linux    | WebKitGTK (WebKit)  | ✓ Chromium + WebKit    | ✓ tauri-driver + WebKitWebDriver               | ✓         |
 | macOS    | WKWebView (WebKit)  | covered by WebKit runs | not yet: no WebDriver for WKWebView apps (#12) | ✓         |
 
-All of this runs in CI on every pull request. iPad and iPhone builds (WKWebView) come from the same code and are in
-TestFlight testing; see [docs/mobile-spike.md](docs/mobile-spike.md).
+All of this runs in CI on every pull request. iPad and iPhone builds (WKWebView) and Android builds (Android System
+WebView, minSdk 26 / targetSdk 35, 16 KB page aligned) come from the same codebase; see
+[docs/mobile-spike.md](docs/mobile-spike.md).
 
 ## Testing
 
@@ -168,17 +172,19 @@ npm run test:e2e
 
 ## How ChibaReader is distributed
 
-- **Desktop (Windows, macOS, Linux) is free.** Installers are published on the Releases page. **macOS** builds are
-  Developer ID signed and Apple notarized (and auto-updates are cryptographically signed); **Windows** installers are
-  currently unsigned (SmartScreen: click **More info** → **Run anyway**).
+- **Desktop (Windows, macOS, Linux) and Android are free.** Installers and the signed universal Android APK
+  (`arm64-v8a` + `armeabi-v7a`, with `.sha256` checksum) are published on the
+  [Releases page](https://github.com/Almclean/ChibaReader/releases/latest). **macOS** builds are Developer ID signed and
+  Apple notarized (and auto-updates are cryptographically signed); **Windows** installers are currently unsigned
+  (SmartScreen: click **More info** → **Run anyway**).
 - **iPhone & iPad (iOS) on the App Store is free to download** for up to **10 books** in your library, with an optional
   one-time **ChibaReader Pro** in-app purchase (\$4.99, no subscription, verified locally via StoreKit 2) to unlock
   unlimited books.
 - **Optional post-v1.0 paid modules are planned, sold one by one:** read-aloud with neural voices, sync, and the AI
   companion. Their source will live in a separate private repository, not here. A build from this repo has every free
   feature.
-- **You may build the app from source yourself,** for any platform including your own iOS device, under the MIT
-  License.
+- **You may build the app from source yourself,** for any platform including your own iOS or Android device, under the
+  MIT License.
 
 The details are in [docs/PRD.md §6.1](docs/PRD.md).
 
