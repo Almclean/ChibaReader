@@ -5,6 +5,7 @@ import {
   displayTitle,
   filterCounts,
   highlight,
+  libraryRowHeight,
   onShelf,
   parseRule,
   scanRefresher,
@@ -210,4 +211,36 @@ test("scan progress reloads the library only when books were added, throttled, a
   assert.equal(needs(p(1, 1), 5000), true);
   assert.equal(needs(p(1, 1, true), 5100), true);
   assert.equal(needs(p(1, 1), 6000), true, "after finishing, a new scan starts from zero");
+});
+
+test("libraryRowHeight preserves exact defaults at textZoom=1", () => {
+  assert.equal(libraryRowHeight({ view: "grid", cardW: 140 }), 316);
+  assert.equal(libraryRowHeight({ view: "grid", cardW: 140, textZoom: 1 }), 316);
+  assert.equal(libraryRowHeight({ view: "grid", cardW: 180, textZoom: 1 }), 376);
+  assert.equal(libraryRowHeight({ view: "list", cardW: 140 }), 60);
+  assert.equal(libraryRowHeight({ view: "list", cardW: 180, textZoom: 1 }), 60);
+});
+
+test("libraryRowHeight grows monotonically for larger text zoom", () => {
+  const g1 = libraryRowHeight({ view: "grid", cardW: 140, textZoom: 1 });
+  const g12 = libraryRowHeight({ view: "grid", cardW: 140, textZoom: 1.2 });
+  const g14 = libraryRowHeight({ view: "grid", cardW: 140, textZoom: 1.4 });
+  assert.ok(g1 < g12 && g12 < g14, `expected ${g1} < ${g12} < ${g14}`);
+  assert.equal(g14 - g1, 42);
+
+  const l1 = libraryRowHeight({ view: "list", cardW: 140, textZoom: 1 });
+  const l12 = libraryRowHeight({ view: "list", cardW: 140, textZoom: 1.2 });
+  const l14 = libraryRowHeight({ view: "list", cardW: 140, textZoom: 1.4 });
+  assert.ok(l1 < l12 && l12 < l14, `expected ${l1} < ${l12} < ${l14}`);
+  assert.equal(l14, 84);
+});
+
+test("libraryRowHeight clamps out-of-range and non-finite textZoom values", () => {
+  assert.equal(libraryRowHeight({ view: "grid", cardW: 140, textZoom: 0.5 }), 316);
+  assert.equal(libraryRowHeight({ view: "grid", cardW: 140, textZoom: 2.5 }), 358);
+  assert.equal(libraryRowHeight({ view: "grid", cardW: 140, textZoom: Number.NaN }), 316);
+  assert.equal(libraryRowHeight({ view: "grid", cardW: 140, textZoom: Number.POSITIVE_INFINITY }), 316);
+  assert.equal(libraryRowHeight({ view: "list", cardW: 140, textZoom: 0.5 }), 60);
+  assert.equal(libraryRowHeight({ view: "list", cardW: 140, textZoom: 2.5 }), 84);
+  assert.equal(libraryRowHeight({ view: "list", cardW: 140, textZoom: Number.NaN }), 60);
 });
