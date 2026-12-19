@@ -51,6 +51,7 @@
   } from "$lib/books";
   import { getPlatformInfo, setSystemBars } from "$lib/platform";
   import { scanRefresher } from "$lib/library";
+  import { createProgressSaver } from "$lib/progress-saver";
   import { getProStatus, onProStatusChanged, presentPaywall, restorePurchases, type ProStatus } from "$lib/pro";
   import { fontById, fontFaceCss } from "$lib/fonts";
   import {
@@ -171,6 +172,7 @@
   let platformOs = $state("unknown");
   let webviewNotice = $state(false);
   let androidFontScale: number | null = null;
+  let textZoom = $state(1);
   let nativeInsetsKeyboard = false;
   let syncEditingHook: (() => void) | null = null;
   /** Mobile builds are touch-first. Desktop never turns this on, even on a touchscreen. */
@@ -539,6 +541,7 @@
     settingsOpen = false;
     try {
       const { book, url } = await registerBook(path);
+      await progressSaver.flush();
       closeBook();
       bookKey = book.key;
       bookPath = path;
@@ -619,6 +622,7 @@
       markers = reader.tocMarkers();
       // Awaited so the first saved position always has a library row to land in.
       await bookOpened(book.key, path, info.title, info.authors.join(" & ")).catch(() => {});
+      progressSaver.markReady(book.key);
       applyTint(book.key, effects.tint);
     } catch (e) {
       closeBook();
@@ -629,6 +633,8 @@
   }
 
   function closeBook() {
+    void progressSaver.flush();
+    progressSaver.clearReady();
     applyTint(null, false);
     reader?.close();
     reader?.view.remove();
@@ -711,6 +717,7 @@
     if (!Number.isFinite(scale) || scale <= 0) return;
     androidFontScale = scale;
     const zoom = Math.min(1.4, Math.max(1, scale));
+    textZoom = zoom;
     document.documentElement.style.setProperty("--text-zoom", zoom.toFixed(2));
   }
 
@@ -726,6 +733,7 @@
     const size = parseFloat(getComputedStyle(probe).fontSize);
     probe.remove();
     const zoom = Math.min(1.4, Math.max(1, (size || 17) / 17));
+    textZoom = zoom;
     document.documentElement.style.setProperty("--text-zoom", zoom.toFixed(2));
   }
 
@@ -787,13 +795,12 @@
   }
 
   async function backToLibrary() {
+    await progressSaver.flush();
     closeBook();
     panel = "none";
     await refreshRecent();
   }
 
-  // Save the reading position shortly after it settles (#16).
-  let saveTimer: ReturnType<typeof setTimeout> | undefined;
   // Comfort and focus (#48, #49, #51) ---------------------------------------------------------
   let ruler = $state<Selection["rect"] | null>(null);
   let chromeHidden = $state(false);
@@ -918,16 +925,17 @@
     onPageTurn();
     location = loc;
     columnCount = reader?.columnCount ?? 1;
-    const key = bookKey;
-    clearTimeout(saveTimer);
-    if (key)
-      saveTimer = setTimeout(() => {
-        if (import.meta.env.VITE_E2E === "true") e2eLog.push({ t: Math.round(performance.now()), save: loc.cfi });
-        saveProgress(key, loc.cfi, loc.fraction).catch(() => {});
-      }, 400);
+    if (bookKey) progressSaver.schedule(bookKey, loc.cfi, loc.fraction);
   }
   /** E2E builds only: what the reader did, for diagnosing position and bookmark failures (#42). */
   const e2eLog: Record<string, unknown>[] = [];
+  const progressSaver = createProgressSaver({
+    persist: ({ key, cfi, fraction }) => saveProgress(key, cfi, fraction),
+    delayMs: 400,
+    onSave: ({ cfi }) => {
+      if (import.meta.env.VITE_E2E === "true") e2eLog.push({ t: Math.round(performance.now()), save: cfi });
+    },
+  });
 
   const friendly = (e: unknown) => {
     // Rust registration errors (strings) are already written for people; pass them through.
@@ -1359,9 +1367,34 @@
       if (document.visibilityState === "visible") {
         pageOpenedAt = performance.now();
         void reader?.syncReading();
+      } else if (document.visibilityState === "hidden") {
+        void progressSaver.flush();
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
+    const onPageHide = () => {
+      void progressSaver.flush();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    let closing = false;
+    let unlistenClose: Promise<() => void> = Promise.resolve(() => {});
+    try {
+      const winHandle = getCurrentWindow();
+      unlistenClose = winHandle
+        .onCloseRequested(async (event) => {
+          if (closing || !progressSaver.hasPendingOrInFlight()) return;
+          event.preventDefault();
+          closing = true;
+          try {
+            await Promise.race([progressSaver.flush(), new Promise((r) => setTimeout(r, 1500))]);
+          } finally {
+            await winHandle.destroy();
+          }
+        })
+        .catch(() => () => {});
+    } catch {
+      // Non-Tauri or platform without close-requested event.
+    }
     // Schedules (#50): the clock ticks each minute; the system's dark mode is followed live.
     const tick = setInterval(() => (clock = Date.now()), 60_000);
     const darkQuery = matchMedia("(prefers-color-scheme: dark)");
@@ -1411,6 +1444,7 @@
         __chibaTest: {
           openPath,
           backToLibrary,
+          flushProgress: () => progressSaver.flush(),
           // Book documents live in foliate's shadow DOM; expose what tests need to assert.
           bookFontSize: () => {
             const doc = reader?.contents()[0]?.doc;
@@ -1535,12 +1569,15 @@
       unlistenScan.then((fn) => fn());
       unlistenText.then((fn) => fn());
       unlistenPro.then((fn) => fn());
+      unlistenClose.then((fn) => fn()).catch(() => {});
       ro.disconnect();
       reduced.removeEventListener("change", onReduced);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
       clearInterval(tick);
       clearTimeout(updateTimer);
       darkQuery.removeEventListener("change", onDark);
+      void progressSaver.flush();
       closeBook();
     };
   });
@@ -1733,6 +1770,7 @@
               onremovefolder={removeFolder}
               ondeletebook={removeBook}
               onrescan={() => rescanLibrary()}
+              {textZoom}
             />
           {/if}
         </div>

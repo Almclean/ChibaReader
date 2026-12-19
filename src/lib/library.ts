@@ -178,6 +178,27 @@ export const visibleRows = (opts: {
   return { rows, first, last: Math.max(first - 1, last), height: rows * rowHeight };
 };
 
+export const CARD_W = 140;
+export const GRID_ROW = 316;
+export const LIST_ROW = 60;
+
+/** Row height for the virtualised library, adding caption/row space as textZoom grows (clamped to 1..1.4). */
+export const libraryRowHeight = ({
+  view,
+  cardW,
+  textZoom = 1,
+}: {
+  view: "grid" | "list";
+  cardW: number;
+  textZoom?: number;
+}): number => {
+  const scale = Number.isFinite(textZoom) ? Math.min(1.4, Math.max(1, textZoom)) : 1;
+  if (view === "list") return Math.round(LIST_ROW * scale);
+  const coverDelta = (cardW - CARD_W) * 1.5;
+  const extraCaption = Math.round((GRID_ROW - CARD_W * 1.5) * (scale - 1));
+  return GRID_ROW + coverDelta + extraCaption;
+};
+
 /** Decides when scan progress should reload the library: when a folder has added books since the
  *  last reload (at most once per `interval` ms), and whenever a scan finishes (it may also have
  *  pruned or relabelled books). Several folders scan at once, each with its own counters, and a

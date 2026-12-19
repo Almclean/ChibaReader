@@ -12,12 +12,14 @@
     type TextHit,
   } from "$lib/books";
   import {
+    CARD_W,
     displayTitle,
     filterCounts,
     filters,
     FINISHED,
     highlight,
     isPdfPath,
+    libraryRowHeight,
     onShelf,
     parseRule,
     seriesLabel,
@@ -36,6 +38,7 @@
     folders,
     scan,
     shelves = [],
+    textZoom = 1,
     onopen,
     onopenfile,
     onaddfolder,
@@ -55,6 +58,8 @@
     folders: LibraryFolder[];
     scan: ScanProgress | null;
     shelves?: ShelfDef[];
+    /** System text-size zoom factor (1..1.4) so virtualised row heights grow with larger text. */
+    textZoom?: number;
     onopen: (path: string) => void;
     onopenfile: () => void;
     onaddfolder: () => void;
@@ -210,10 +215,7 @@
   const showContinue = $derived(filter === "all" && !query.trim() && continueReading.length > 0);
 
   // Virtualisation ---------------------------------------------------------------------------
-  const CARD_W = 140;
   const GAP_X = 26;
-  const GRID_ROW = 316;
-  const LIST_ROW = 60;
   let scroller: HTMLDivElement;
   let scrollTop = $state(0);
   let viewport = $state(600);
@@ -224,7 +226,7 @@
   const columns = $derived(view === "grid" ? Math.max(1, Math.floor((gridWidth + GAP_X) / (CARD_W + GAP_X))) : 1);
   // iPad: covers grow to fill the row instead of leaving a strip of empty screen.
   const cardW = $derived(importMode && view === "grid" ? (gridWidth - (columns - 1) * GAP_X) / columns : CARD_W);
-  const rowHeight = $derived(view === "grid" ? GRID_ROW + (cardW - CARD_W) * 1.5 : LIST_ROW);
+  const rowHeight = $derived(libraryRowHeight({ view, cardW, textZoom }));
   const win = $derived(
     visibleRows({
       count: shelved.length,
@@ -910,7 +912,7 @@
   }
   .kicker {
     margin: 0;
-    font-size: 11px;
+    font-size: calc(11px * var(--text-zoom, 1));
     font-weight: 600;
     letter-spacing: 0.14em;
     color: var(--muted);
@@ -1092,7 +1094,7 @@
     border-radius: 6px;
     background: transparent;
     color: var(--muted);
-    font-size: 13px;
+    font-size: calc(13px * var(--text-zoom, 1));
   }
   .shelves > button[aria-checked="true"] {
     color: var(--ui);
@@ -1110,7 +1112,7 @@
     border-radius: 6px;
     background: transparent;
     color: var(--muted);
-    font-size: 12px;
+    font-size: calc(12px * var(--text-zoom, 1));
   }
   .newshelf {
     display: inline-flex;
@@ -1135,7 +1137,7 @@
   }
   .shelfinfo {
     margin-left: 8px;
-    font-size: 12px;
+    font-size: calc(12px * var(--text-zoom, 1));
     color: var(--muted);
   }
   .s {
@@ -1143,6 +1145,7 @@
       12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
+    font-size: calc(12px * var(--text-zoom, 1));
     color: var(--accentB);
     letter-spacing: 0.04em;
   }
@@ -1221,7 +1224,7 @@
     background: transparent;
     color: var(--muted);
     font: inherit;
-    font-size: 12px;
+    font-size: calc(12px * var(--text-zoom, 1));
     cursor: pointer;
   }
   .chips button[aria-checked="true"] {
@@ -1231,7 +1234,7 @@
   }
   .n {
     font-family: "JetBrains Mono Variable", ui-monospace, monospace;
-    font-size: 12px;
+    font-size: calc(12px * var(--text-zoom, 1));
     color: var(--muted);
     margin-left: 4px;
   }
@@ -1244,6 +1247,7 @@
       12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
+    font-size: calc(12px * var(--text-zoom, 1));
     color: var(--muted);
   }
   .scan .bar {
@@ -1328,6 +1332,7 @@
       12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
+    font-size: calc(12px * var(--text-zoom, 1));
     color: var(--accent);
   }
   .t {
@@ -1335,6 +1340,7 @@
       600 14px/1.25 "Literata Variable",
       Georgia,
       serif;
+    font-size: calc(14px * var(--text-zoom, 1));
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -1342,7 +1348,7 @@
     overflow: hidden;
   }
   .a {
-    font-size: 12px;
+    font-size: calc(12px * var(--text-zoom, 1));
     color: var(--muted);
     overflow: hidden;
     white-space: nowrap;
@@ -1396,6 +1402,7 @@
       13px/1.45 "Literata Variable",
       Georgia,
       serif;
+    font-size: calc(13px * var(--text-zoom, 1));
     color: var(--muted);
     display: -webkit-box;
     -webkit-line-clamp: 3;
@@ -1574,6 +1581,7 @@
       600 12px/1.2 "Literata Variable",
       Georgia,
       serif;
+    font-size: calc(12px * var(--text-zoom, 1));
     overflow: hidden;
   }
   .pht {
@@ -1581,6 +1589,7 @@
       600 15px/1.25 "Literata Variable",
       Georgia,
       serif;
+    font-size: calc(15px * var(--text-zoom, 1));
     color: var(--ui);
     display: -webkit-box;
     -webkit-line-clamp: 5;
@@ -1593,6 +1602,7 @@
       12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
+    font-size: calc(12px * var(--text-zoom, 1));
     letter-spacing: 0.08em;
     color: var(--muted);
     text-transform: uppercase;
@@ -1638,7 +1648,7 @@
     flex-direction: row;
     align-items: center;
     width: 100%;
-    height: 52px;
+    height: calc(52px * var(--text-zoom, 1));
     gap: 14px;
     padding: 4px 8px;
     border-radius: 6px;
@@ -1674,15 +1684,18 @@
   .rows.list .t {
     -webkit-line-clamp: 1;
     line-clamp: 1;
-    font-size: 14px;
+    font-size: calc(14px * var(--text-zoom, 1));
   }
   .lpct {
     font:
       12px "JetBrains Mono Variable",
       ui-monospace,
       monospace;
+    font-size: calc(12px * var(--text-zoom, 1));
     color: var(--accent);
-    width: 44px;
+    width: calc(44px * var(--text-zoom, 1));
+    flex: none;
+    white-space: nowrap;
     text-align: right;
   }
   button:focus-visible,
